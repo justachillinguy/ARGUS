@@ -11,6 +11,7 @@ import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
 import { DorksPage } from '../pages/DorksPage'
 import { GraphPage } from '../pages/GraphPage'
 import { PalantirImageGeoPanel } from '../components/PalantirImageGeoPanel'
+import { InvestigationsPage } from '../pages/InvestigationsPage'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
@@ -121,8 +122,9 @@ describe('ARGUS 2.0 Frontend Components', () => {
       }),
     }))
 
-    render(wrap(<AIModePanel investigationId={1} />))
+    render(wrap(<AIModePanel investigationId={7} target="alice@gmail.com" targetType="email" />))
     expect(await screen.findByText(/Endpoint blocked in Full AI/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Investigation ID: #7/i)).toBeInTheDocument()
     expect(await screen.findByText(/Full AI Agent Setup Prompt & Anti-Drift Playbook/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Copy Master Setup Prompt/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Manual/i })).toBeInTheDocument()
@@ -225,5 +227,17 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(await screen.findByText(/Palantir Multi-INT OSINT Fusion Matrix/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Run Evidence-Based Image2Location/i })).toBeInTheDocument()
     expect(await screen.findByText(/Check EXIF OffsetTime \+09:00 meridian band/i)).toBeInTheDocument()
+  })
+
+  it('renders InvestigationsPage with Export all and Import buttons', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ items: [], total: 0, hidden_count: 0 }),
+    }))
+    render(wrap(<InvestigationsPage />))
+    expect(await screen.findByRole('button', { name: /Export all/i })).toBeInTheDocument()
+    expect(screen.getByText(/^Import$/i)).toBeInTheDocument()
   })
 })

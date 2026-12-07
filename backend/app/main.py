@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import re
+from typing import Any
 import uuid
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Query, UploadFile
@@ -45,6 +46,7 @@ from app.schemas import (
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.palantir_fusion import build_palantir_fusion_dossier
+from app.services.portability import export_investigations_bundle, import_investigations_bundle
 from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
 )
@@ -520,6 +522,32 @@ def list_investigations(
         "total": total,
         "hidden_count": hidden_count,
     }
+
+
+@app.get("/api/v1/investigations/export")
+def export_all_investigations(
+    include_hidden: bool = Query(True),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    bundle = export_investigations_bundle(db, user.id, include_hidden=include_hidden)
+    return Response(
+        content=json.dumps(bundle, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="argus-investigations-export.json"'},
+    )
+
+
+@app.post("/api/v1/investigations/import", status_code=201)
+def import_all_investigations(
+    payload: dict[str, Any] | list[Any] = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        return import_investigations_bundle(db, user.id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/investigations", status_code=201)

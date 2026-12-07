@@ -7,11 +7,12 @@ import {
   Phone, Play, Plug, Plus, RefreshCw, RotateCcw, Search, SearchCheck, ShieldAlert, ShieldCheck, Smartphone, Sparkles,
   StopCircle, Target, Trash2, User, X,
 } from 'lucide-react'
-import { useParams, Link, useNavigate } from 'react-router-dom'
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   api, BreachDetailItem, downloadReport, Entity, ImportantAppItem, InvestigationDetail, investigationEventsUrl,
   InvestigationMode, mediaUrl, PlayCatalogItem,
 } from '../lib/api'
+import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -130,9 +131,12 @@ function EntityExtras({ entity }: { entity: Entity }) {
 
 export function WorkspacePage() {
   const id = Number(useParams().id)
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview')
+  const requestedTab = searchParams.get('tab') as WorkspaceTab | null
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
+  const [copiedAiSetup, setCopiedAiSetup] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<number | null>(null)
   const [entityFilter, setEntityFilter] = useState<string>('all')
   const [runMode, setRunMode] = useState<InvestigationMode>('standard')
@@ -370,9 +374,9 @@ export function WorkspacePage() {
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
     <div className="workspace-heading">
       <div>
-        <div className="eyebrow">INVESTIGATION / #{item.public_id.slice(0, 8).toUpperCase()}</div>
+        <div className="eyebrow">INVESTIGATION ID #{item.id} · #{item.public_id.slice(0, 8).toUpperCase()}</div>
         <h1>{item.title}</h1>
-        <p><Target size={14}/><span className="mono">{item.target}</span><span className="divider-dot">·</span>{item.target_type.toUpperCase()}<span className="divider-dot">·</span>{item.mode || 'standard'}</p>
+        <p><Target size={14}/><span className="mono">{item.target}</span><span className="divider-dot">·</span>{item.target_type.toUpperCase()}<span className="divider-dot">·</span>{item.mode || 'standard'}<span className="divider-dot">·</span>ID #{item.id}</p>
       </div>
       <div className="workspace-actions">
         <select className="input mode-select" value={runMode} onChange={(e) => setRunMode(e.target.value as InvestigationMode)} disabled={running}>
@@ -415,6 +419,33 @@ export function WorkspacePage() {
         </Button>
       </div>
     </div>
+
+    {item.ai_mode === 'ai_only' && (
+      <div className="ai-setup-card">
+        <div className="ai-setup-card-head">
+          <b><BrainCircuit size={14}/> Full AI Mode Active — Investigation ID #{item.id} ({item.target})</b>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="pivot-btn active"
+              onClick={() => {
+                navigator.clipboard?.writeText(buildFullAISetupPrompt({ investigationId: item.id, target: item.target, targetType: item.target_type }))
+                setCopiedAiSetup(true)
+                setTimeout(() => setCopiedAiSetup(false), 1600)
+              }}
+            >
+              {copiedAiSetup ? `Copied Setup Prompt (#${item.id})!` : `Copy Agent Setup Prompt (ID #${item.id})`}
+            </button>
+            {activeTab !== 'ai_mode' && (
+              <button type="button" className="pivot-btn" onClick={() => setActiveTab('ai_mode')}>Open AI Mode &amp; Task Prompts</button>
+            )}
+          </div>
+        </div>
+        <small className="muted">
+          Tell your AI agent to lock onto <code>Investigation ID #{item.id}</code> — click <b>Copy Agent Setup Prompt (ID #{item.id})</b> so it connects via <code>argus mcp</code> / <code>argus ai</code> with the exact ID and target pre-filled.
+        </small>
+      </div>
+    )}
 
     {(item.is_hidden || item.exclude_from_correlation) && (
       <div className="description-banner">
@@ -460,7 +491,7 @@ export function WorkspacePage() {
     </div>
 
     {activeTab === 'ai_mode' && (
-      <AIModePanel key={`aimode-${id}-${aiTargetApp}`} investigationId={id} initialTargetApp={aiTargetApp}/>
+      <AIModePanel key={`aimode-${id}-${aiTargetApp}`} investigationId={id} initialTargetApp={aiTargetApp} target={item.target} targetType={item.target_type}/>
     )}
 
     {activeTab === 'intel_engine' && (

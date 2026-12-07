@@ -130,7 +130,7 @@ def _upsert_prompt(
         existing.category = category
         existing.target_app = target_app
         existing.execution_mode = mode
-        existing.prompt_text = prompt_text
+        existing.prompt_text = prompt_text.replace("<TASK_ID>", str(existing.id))
         existing.context_json = json.dumps(context_slice, ensure_ascii=False)
         existing.proposed_actions_json = json.dumps(suggested_actions, ensure_ascii=False)
         existing.updated_at = _now()
@@ -149,6 +149,8 @@ def _upsert_prompt(
     )
     db.add(row)
     db.flush()
+    if "<TASK_ID>" in row.prompt_text:
+        row.prompt_text = row.prompt_text.replace("<TASK_ID>", str(row.id))
     return row
 
 

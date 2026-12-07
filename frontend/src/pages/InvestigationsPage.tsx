@@ -1,8 +1,8 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { ArrowRight, Download, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, AIInteractionMode, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
+import { api, AIInteractionMode, getToken, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -35,6 +35,9 @@ export function InvestigationsPage() {
   const [collectionName, setCollectionName] = useState('')
   const [selectedInvIds, setSelectedInvIds] = useState<number[]>([])
   const [activeCollectionId, setActiveCollectionId] = useState<number | null>(null)
+  const [portabilityMsg, setPortabilityMsg] = useState('')
+  const [portabilityError, setPortabilityError] = useState('')
+  const [exportingAll, setExportingAll] = useState(false)
 
   const queryClient = useQueryClient()
   const { data, isLoading } = useQuery({
@@ -66,7 +69,7 @@ export function InvestigationsPage() {
       queryClient.invalidateQueries({ queryKey: ['investigations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       closeModal()
-      navigate(`/investigations/${created.id}`)
+      navigate(created.ai_mode === 'ai_only' ? `/investigations/${created.id}?tab=ai_mode` : `/investigations/${created.id}`)
     },
   })
 
@@ -99,6 +102,51 @@ export function InvestigationsPage() {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
+
+  const importBundle = useMutation({
+    mutationFn: async (file: File) => {
+      const raw = await file.text()
+      const parsed = JSON.parse(raw)
+      return api<{ imported_count: number; investigations: { id: number; title: string }[] }>(
+        '/api/v1/investigations/import',
+        { method: 'POST', body: JSON.stringify(parsed) },
+      )
+    },
+    onSuccess: (res) => {
+      setPortabilityError('')
+      setPortabilityMsg(`Imported ${res.imported_count} investigation(s): ${res.investigations.map((i) => `#${i.id} ${i.title}`).join(', ')}`)
+      queryClient.invalidateQueries({ queryKey: ['investigations'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+    onError: (err: Error) => {
+      setPortabilityMsg('')
+      setPortabilityError(err.message || 'Failed to import investigation JSON bundle')
+    },
+  })
+
+  const exportAllInvestigations = async () => {
+    setExportingAll(true)
+    setPortabilityError('')
+    try {
+      const token = getToken()
+      const res = await fetch('/api/v1/investigations/export', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      if (!res.ok) throw new Error(`Export failed (${res.status})`)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `argus-investigations-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      setPortabilityMsg('Exported all investigations into JSON bundle.')
+    } catch (err: any) {
+      setPortabilityError(err.message || 'Export failed')
+    } finally {
+      setExportingAll(false)
+    }
+  }
 
   const launchTarget = (targetType: TargetType, normalized: string) => {
     if (targetType === 'email') {
@@ -140,10 +188,29 @@ export function InvestigationsPage() {
     <div className="page-heading">
       <div><div className="eyebrow">INTELLIGENCE WORKSPACES</div><h1>Investigations</h1><p>Universal indicator detection, adaptive multi-hop collection, and cross-investigation collections.</p></div>
       <div className="workspace-actions">
+        <Button variant="secondary" onClick={exportAllInvestigations} disabled={exportingAll || !(data?.items?.length)}>
+          <Download size={15}/> {exportingAll ? 'Exporting...' : 'Export all'}
+        </Button>
+        <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+          <Upload size={15}/> {importBundle.isPending ? 'Importing...' : 'Import'}
+          <input
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) importBundle.mutate(f)
+              e.target.value = ''
+            }}
+          />
+        </label>
         <Button variant="secondary" onClick={() => setShowCollections(!showCollections)}><FolderKanban size={15}/> {showCollections ? 'Hide collections' : 'Collections & compare'}</Button>
         <Button onClick={() => setCreating(true)}><Plus size={16}/> New investigation</Button>
       </div>
     </div>
+
+    {portabilityMsg && <div className="description-banner">{portabilityMsg}</div>}
+    {portabilityError && <div className="error-message">{portabilityError}</div>}
 
     <Card className="omni-card">
       <form className="omni-form" onSubmit={quickLaunch}>
@@ -428,7 +495,7 @@ function CreateModal({
             </div>
           </div>
           <small className="muted">
-            Paste this prompt into Claude, ChatGPT, Gemini, Antigravity, Cursor, or your local AI agent so it connects via <code>argus mcp</code> or <code>argus ai</code>, stays anchored to Evidence IDs, and never loses context.
+            Clicking <b>Create &amp; run</b> opens this workspace with the <b>exact numeric Investigation ID</b> auto-filled into this prompt for Claude, ChatGPT, Gemini, Antigravity, Cursor, or your CLI/MCP agent.
           </small>
           {showSetupPrompt && <pre className="ai-setup-pre">{setupPromptText}</pre>}
         </div>

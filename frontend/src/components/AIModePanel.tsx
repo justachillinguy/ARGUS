@@ -31,9 +31,13 @@ const MODE_META: Record<AIInteractionMode, { label: string; desc: string; badgeC
 export function AIModePanel({
   investigationId,
   initialTargetApp = '',
+  target = '',
+  targetType = '',
 }: {
   investigationId: number
   initialTargetApp?: string
+  target?: string
+  targetType?: string
 }) {
   const queryClient = useQueryClient()
   const [customGoal, setCustomGoal] = useState('')
@@ -146,6 +150,7 @@ export function AIModePanel({
       </div>
 
       <div className="ai-mode-status-row">
+        <Badge className="status-running">Investigation ID: #{investigationId}</Badge>
         <Badge className={MODE_META[activeMode].badgeClass}>{MODE_META[activeMode].label}</Badge>
         <Badge className={ws?.endpoint_allowed && ws?.endpoint_configured ? 'status-completed' : 'status-muted'}>
           {activeMode === 'ai_only'
@@ -161,11 +166,11 @@ export function AIModePanel({
       </div>
 
       {activeMode === 'ai_only' && (() => {
-        const setupPrompt = buildFullAISetupPrompt({ investigationId })
+        const setupPrompt = buildFullAISetupPrompt({ investigationId, target, targetType })
         return (
           <div className="ai-setup-card">
             <div className="ai-setup-card-head">
-              <b><Bot size={13}/> Full AI Agent Setup Prompt &amp; Anti-Drift Playbook</b>
+              <b><Bot size={13}/> Full AI Agent Setup Prompt &amp; Anti-Drift Playbook (Investigation #{investigationId})</b>
               <div className="row-actions">
                 <button
                   type="button"
