@@ -338,6 +338,37 @@ def build_task_prompts(
             prompt_text=prompt_text, context_slice=ctx_slice, suggested_actions=suggested,
         ))
 
+    # 3B. Universal Intelligence Extraction & Decoding Audit (when ingested records exist)
+    intel_records = ctx.get("intelligence_records") or []
+    if want("intelligence_extraction_audit") and intel_records:
+        ctx_slice = {
+            "target": {"value": inv.target, "type": inv.target_type},
+            "intelligence_records": intel_records[:15],
+            "contradictions": contradictions[:10],
+        }
+        suggested = [
+            {"action": "add_annotation", "note": "Verified extracted attributes, decoded layers, and historical diffs."},
+        ]
+        prompt_text = _format_task_prompt(
+            inv,
+            task_key="intelligence_extraction_audit",
+            title="Extracted Intelligence, Decoded Obfuscation & Historical Diff Audit",
+            objective="Analyze ingested intelligence records, candidate decoded payloads, defanged URLs, and field-level historical diffs while separating source timestamps from collection timestamps.",
+            instructions=[
+                "Inspect semantic roles (developer vs creator vs author vs publisher vs owner vs maintainer) without conflating distinct roles.",
+                "Verify candidate decoded transformations (Base64, hex, URL, ROT13/Caesar, nested layers) and flag false positives.",
+                "Highlight changed attributes, timestamp inconsistencies, and high-value URL/domain pivots citing Evidence IDs.",
+            ],
+            context_slice=ctx_slice,
+            suggested_actions=suggested,
+        )
+        created_or_updated.append(_upsert_prompt(
+            db, inv, task_key="intelligence_extraction_audit",
+            title="Extracted Intelligence, Decoded Obfuscation & Historical Diff Audit",
+            category="intelligence", target_app="",
+            prompt_text=prompt_text, context_slice=ctx_slice, suggested_actions=suggested,
+        ))
+
     # 4. Contradictions & Competing Hypotheses Reconciliation
     if want("contradictions_and_hypotheses") and (contradictions or hypotheses or evidence_items):
         ctx_slice = {

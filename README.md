@@ -63,6 +63,11 @@ The Compose deployment binds the application to `127.0.0.1:8000`. Configure TLS 
   - `manual`: Pure human analyst workflow.
   - `hybrid`: Combines human approval with optional OpenAI-compatible, Anthropic, or Ollama LLM endpoints and task prompts.
   - `ai_only` (**Full AI Mode**): Compiles tailored, task-specific prompts for external/local AI agents via `argus ai ...` CLI or `argus mcp` (Model Context Protocol stdio server) without invoking LLM HTTP endpoints directly.
+- **Universal Intelligence Extraction, Decoding & Correlation Engine (`/intelligence` & `/api/v1/intelligence/*`):**
+  - Ingests JSON, nested JSON, HTML, XML, Markdown, CSV, and plain text into immutable `Evidence` + `IntelligenceRecord` + `ExtractedAttribute` tables (preserving original field names/values, semantic role distinctions, `collection_timestamp` vs `source_timestamp`, and SHA-256 raw hashes).
+  - Multi-candidate encoding & obfuscation analysis (Base64, Base32, hex, URL encoding, HTML entities, Unicode escapes, ROT13/Caesar shifts, reversed strings, leetspeak, gzip/zlib inside Base64/hex, nested layers, entropy & frequency statistics).
+  - Advanced URL & defanged reference extraction (`hxxps://`, `[.]`, redirect params, platform identifiers) with strict private-network SSRF protections.
+  - Field-level historical diffs, contradiction flagging, cross-platform correlation, and exports.
 - Background module execution with per-module status/error records and cancellation between modules.
 - Entity normalization/deduplication and explanatory relationships.
 - Evidence ledger with source URL, timestamps, verification class, confidence and SHA-256 fingerprint.

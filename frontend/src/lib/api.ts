@@ -79,6 +79,38 @@ export type AIModeWorkspace = {
   investigation_id: number; ai_mode: AIInteractionMode; endpoint_configured: boolean;
   endpoint_allowed: boolean; cli_hint: string; mcp_command: string; tasks: AITaskPromptItem[];
 }
+export type ExtractedAttributeItem = {
+  id?: number; record_id?: number; evidence_id?: number | null;
+  original_field_name: string; normalized_field_name: string; semantic_type: string;
+  original_value: string; normalized_value: string; source_platform: string; source_url: string;
+  collection_timestamp?: string | null; source_timestamp?: string | null;
+  extraction_method: string; confidence: number; language: string; is_duplicate?: boolean;
+  metadata?: Record<string, unknown>;
+}
+export type EncodingCandidate = {
+  original_text: string; candidate_decoded_text: string; transformation: string;
+  transformation_chain?: string[]; layer_depth?: number; confidence: number;
+  explanation: string; reversibility: string; validation_status: string;
+}
+export type ExtractedUrlItem = {
+  raw_reference: string; normalized_url: string; scheme: string; domain: string;
+  hostname: string; subdomain: string; path: string; is_defanged: boolean;
+  extraction_kind: string; origin: string; safe_public_host: boolean;
+  platform: string; platform_identifier_type: string; platform_identifier: string;
+  redirect_targets?: string[]; enrichment?: Record<string, unknown>;
+}
+export type IntelligenceRecordItem = {
+  id: number; investigation_id: number; evidence_id?: number | null; title: string;
+  content_format: string; source_platform: string; source_url: string; source_key: string;
+  collection_timestamp?: string | null; source_timestamp?: string | null;
+  raw_content: string; raw_hash: string; language: string;
+  source_reliability: number; extraction_confidence: number; version: number;
+  analysis: Record<string, any>;
+  encoding_analysis: { statistics?: Record<string, any>; candidates_count?: number; candidates?: EncodingCandidate[]; decoded_layers?: any[]; has_nested_encoding?: boolean };
+  extracted_urls: ExtractedUrlItem[];
+  historical_diff: { has_previous?: boolean; previous_record_id?: number; version?: number; added_fields?: any[]; removed_fields?: any[]; changed_attributes?: any[]; timestamp_inconsistencies?: string[] };
+  attributes?: ExtractedAttributeItem[];
+}
 export type TimelineEvent = {
   kind: 'evidence' | 'change'; id: number; timestamp: string; title: string;
   detail: string; severity: string; corroborated?: boolean

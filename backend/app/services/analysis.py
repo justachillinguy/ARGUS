@@ -14,7 +14,7 @@ from app.services.ip_classification import classify_public_ip
 from app.services.probability import probability_assessment
 from app.models import (
     ChangeEvent, Contradiction, Entity, EntityResolution, Evidence,
-    Hypothesis, Investigation, InvestigationSummary, Relationship,
+    ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation, InvestigationSummary, Relationship,
 )
 
 
@@ -41,6 +41,7 @@ def build_evidence_summary(db: Session, investigation: Investigation) -> dict:
     contradictions = db.query(Contradiction).filter_by(investigation_id=investigation.id).order_by(Contradiction.detected_at.desc()).all()
     hypotheses = db.query(Hypothesis).filter_by(investigation_id=investigation.id).order_by(Hypothesis.confidence.desc()).all()
     changes = db.query(ChangeEvent).filter_by(investigation_id=investigation.id).order_by(ChangeEvent.detected_at.desc()).limit(15).all()
+    intel_records = db.query(IntelligenceRecord).filter_by(investigation_id=investigation.id).order_by(IntelligenceRecord.id.desc()).limit(25).all()
     entity_by_id = {entity.id: entity for entity in entities}
     return {
         "investigation": {
@@ -135,6 +136,24 @@ def build_evidence_summary(db: Session, investigation: Investigation) -> dict:
                 "detected_at": ch.detected_at.isoformat() if ch.detected_at else None,
             }
             for ch in changes
+        ],
+        "intelligence_records": [
+            {
+                "id": rec.id,
+                "title": rec.title,
+                "source_platform": rec.source_platform,
+                "content_format": rec.content_format,
+                "language": rec.language,
+                "version": rec.version,
+                "evidence_id": rec.evidence_id,
+                "collection_timestamp": rec.collection_timestamp.isoformat() if rec.collection_timestamp else None,
+                "source_timestamp": rec.source_timestamp.isoformat() if rec.source_timestamp else None,
+                "analysis": _safe_json(rec.analysis_json),
+                "encoding_candidates": _safe_json(rec.encoding_analysis_json).get("candidates_count", 0),
+                "urls_count": len(_safe_list(rec.extracted_urls_json)),
+                "historical_diff": _safe_json(rec.historical_diff_json),
+            }
+            for rec in intel_records
         ],
     }
 

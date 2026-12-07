@@ -162,3 +162,30 @@ class AITaskExecuteRequest(BaseModel):
 class AITaskApproveRequest(BaseModel):
     decision: Literal["approved", "rejected"] = "approved"
     action_indices: list[int] | None = None
+
+
+class IntelligenceIngestRequest(BaseModel):
+    investigation_id: int | None = None
+    title: str = Field(default="Intelligence Record", min_length=1, max_length=200)
+    raw_content: str = Field(min_length=1, max_length=500000)
+    content_format: Literal["auto", "json", "html", "xml", "markdown", "csv", "text"] = "auto"
+    source_platform: str = Field(default="manual", max_length=120)
+    source_url: str = Field(default="", max_length=2000)
+    source_key: str = Field(default="", max_length=255)
+    source_timestamp: str | None = Field(default=None, max_length=120)
+    source_reliability: float = Field(default=0.82, ge=0.0, le=1.0)
+    correlate: bool = True
+
+
+class IntelligenceTextRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=500000)
+    content_format: Literal["auto", "json", "html", "xml", "markdown", "csv", "text"] = "auto"
+    source_platform: str = Field(default="manual", max_length=120)
+    source_url: str = Field(default="", max_length=2000)
+    max_depth: int = Field(default=3, ge=1, le=5)
+
+
+class IntelligenceCorrelateRequest(BaseModel):
+    investigation_id: int
+    record_ids: list[int] = Field(default_factory=list)
+    enrich_urls: bool = False

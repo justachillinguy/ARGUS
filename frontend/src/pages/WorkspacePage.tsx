@@ -19,8 +19,9 @@ import { Input } from '../components/ui/Input'
 import { EmptyState } from '../components/EmptyState'
 import { FindingGuideModal } from '../components/FindingGuideModal'
 import { AIModePanel } from '../components/AIModePanel'
+import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
 
-type WorkspaceTab = 'overview' | 'ai_mode' | 'intelligence' | 'timeline' | 'apps' | 'pictures' | 'entities' | 'evidence'
+type WorkspaceTab = 'overview' | 'ai_mode' | 'intel_engine' | 'intelligence' | 'timeline' | 'apps' | 'pictures' | 'entities' | 'evidence'
 
 const statusClass: Record<string, string> = {
   running: 'status-running',
@@ -427,6 +428,7 @@ export function WorkspacePage() {
     <div className="workspace-tabs">
       <button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>Overview & AI</button>
       <button className={activeTab === 'ai_mode' ? 'active' : ''} onClick={() => setActiveTab('ai_mode')}>AI Mode & Agents</button>
+      <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>
       <button className={activeTab === 'intelligence' ? 'active' : ''} onClick={() => setActiveTab('intelligence')}>Hypotheses, Conflicts & Matches ({hypotheses.length + contradictions.length + resolutions.length})</button>
       <button className={activeTab === 'timeline' ? 'active' : ''} onClick={() => setActiveTab('timeline')}>Timeline & Monitoring ({timeline.length})</button>
       <button className={activeTab === 'apps' ? 'active' : ''} onClick={() => setActiveTab('apps')}>Apps, Play Games & GitHub ({appMatrix.length})</button>
@@ -437,6 +439,10 @@ export function WorkspacePage() {
 
     {activeTab === 'ai_mode' && (
       <AIModePanel key={`aimode-${id}-${aiTargetApp}`} investigationId={id} initialTargetApp={aiTargetApp}/>
+    )}
+
+    {activeTab === 'intel_engine' && (
+      <IntelligenceEnginePanel investigationId={id}/>
     )}
 
     {activeTab === 'overview' && <>

@@ -19,6 +19,8 @@ from app.services.ai_mode import (
     AI_MODES, build_task_prompts, execute_task_prompt, serialize_task_prompt,
 )
 from app.services.analysis import build_correlated_context
+from app.services.decoding import analyze_encodings_and_obfuscation
+from app.services.intelligence_engine import ingest_intelligence_record, serialize_intelligence_record
 from app.services.runner import execute_investigation, schedule_module_runs
 
 TOOLS: list[dict[str, Any]] = [
@@ -110,6 +112,34 @@ TOOLS: list[dict[str, Any]] = [
             "required": [],
         },
     },
+    {
+        "name": "argus_decode_text",
+        "description": "Analyze text for Base64, Base32, hex, URL/HTML/Unicode escapes, ROT13/Caesar, compression signatures, entropy, and nested encodings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "max_depth": {"type": "integer"},
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "name": "argus_ingest_intelligence",
+        "description": "Ingest structured/unstructured intelligence content into an ARGUS investigation for universal attribute extraction, decoding, URL parsing, and correlation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "integer"},
+                "title": {"type": "string"},
+                "raw_content": {"type": "string"},
+                "source_platform": {"type": "string"},
+                "source_url": {"type": "string"},
+                "source_key": {"type": "string"},
+            },
+            "required": ["investigation_id", "raw_content"],
+        },
+    },
 ]
 
 
@@ -138,10 +168,26 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> Any:
                 "modules_count": len(public_module_catalog()),
             }
 
+        if name == "argus_decode_text":
+            return analyze_encodings_and_obfuscation(str(args["content"]), max_depth=int(args.get("max_depth", 3)))
+
         inv_id = int(args["investigation_id"])
         inv = db.query(Investigation).filter_by(id=inv_id).first()
         if not inv:
             raise ValueError(f"Investigation #{inv_id} not found")
+
+        if name == "argus_ingest_intelligence":
+            rec = ingest_intelligence_record(
+                db,
+                owner_id=inv.owner_id,
+                investigation=inv,
+                title=str(args.get("title") or "Agent Ingested Record"),
+                raw_content=str(args["raw_content"]),
+                source_platform=str(args.get("source_platform") or "agent"),
+                source_url=str(args.get("source_url") or ""),
+                source_key=str(args.get("source_key") or ""),
+            )
+            return serialize_intelligence_record(db, rec, include_attributes=True)
 
         if name == "argus_get_investigation_context":
             return build_correlated_context(db, inv)

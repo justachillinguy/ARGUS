@@ -8,7 +8,7 @@ import json
 import re
 from sqlalchemy.orm import Session
 
-from app.models import Investigation, InvestigationSummary
+from app.models import ExtractedAttribute, IntelligenceRecord, Investigation, InvestigationSummary
 from app.services.analysis import build_correlated_context, serialize_summary
 from app.services.temporal import build_timeline
 
@@ -51,6 +51,23 @@ def build_report_data(db: Session, record: Investigation, *, redact: bool = Fals
     content["ai_summary"] = serialize_summary(summary_record) if summary_record else None
     timeline = build_timeline(db, record)
     content["timeline"] = timeline[:40]
+    intel_recs = db.query(IntelligenceRecord).filter_by(investigation_id=record.id).order_by(IntelligenceRecord.id.desc()).limit(25).all()
+    intel_attrs = db.query(ExtractedAttribute).filter_by(investigation_id=record.id).order_by(ExtractedAttribute.id.asc()).limit(250).all()
+    content["extracted_attributes"] = [
+        {
+            "record_id": a.record_id,
+            "original_field_name": a.original_field_name,
+            "normalized_field_name": a.normalized_field_name,
+            "semantic_type": a.semantic_type,
+            "original_value": redact_value(a.original_value, a.semantic_type) if redact else a.original_value,
+            "normalized_value": redact_value(a.normalized_value, a.semantic_type) if redact else a.normalized_value,
+            "source_platform": a.source_platform,
+            "extraction_method": a.extraction_method,
+            "confidence": a.confidence,
+            "evidence_id": a.evidence_id,
+        }
+        for a in intel_attrs
+    ]
     content["redacted"] = redact
 
     entities = content["entities"]
@@ -107,6 +124,20 @@ def build_report_data(db: Session, record: Investigation, *, redact: bool = Fals
     lines += ["", f"6. DISCOVERED ENTITIES ({len(entities)})"]
     for item in entities:
         lines.append(f"- [{item['type']}] {item['value']} (confidence {item['confidence']:.2f}, sources {item.get('source_count', 1)})")
+
+    if intel_recs:
+        lines += ["", f"6B. INGESTED INTELLIGENCE RECORDS & EXTRACTED ATTRIBUTES ({len(intel_recs)} records, {len(intel_attrs)} attributes)"]
+        for rec in intel_recs[:10]:
+            lines.append(
+                f"- Record #{rec.id}: {rec.title} [{rec.content_format}/{rec.language}] | Platform: {rec.source_platform} | "
+                f"Collected: {rec.collection_timestamp.isoformat() if rec.collection_timestamp else 'n/a'} | "
+                f"Source TS: {rec.source_timestamp.isoformat() if rec.source_timestamp else 'n/a'} | Evidence E{rec.evidence_id}"
+            )
+        for attr in content["extracted_attributes"][:25]:
+            lines.append(
+                f"  * {attr['original_field_name']} -> {attr['normalized_field_name']} ({attr['semantic_type']}): "
+                f"{attr['normalized_value'][:100]} [conf {attr['confidence']:.2f}, {attr['extraction_method']}, E{attr['evidence_id']}]"
+            )
 
     lines += ["", f"7. INTELLIGENCE RELATIONSHIPS ({len(rels)})"]
     for item in rels:

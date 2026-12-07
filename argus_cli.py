@@ -172,6 +172,8 @@ from app.core.database import SessionLocal, engine
 from app.core.migrations import migrate_schema
 from app.models import AITaskPrompt, Investigation
 from app.services.ai_mode import AI_MODES, build_task_prompts, execute_task_prompt, serialize_task_prompt
+from app.services.decoding import analyze_encodings_and_obfuscation
+from app.services.intelligence_engine import ingest_intelligence_record, serialize_intelligence_record
 from app.collectors.apps_catalog import search_important_apps
 from app.collectors.registry import COLLECTORS
 from app.services.runner import execute_investigation, schedule_module_runs
@@ -187,6 +189,8 @@ sp_pr = sub.add_parser("prompt"); sp_pr.add_argument("inv_id", type=int); sp_pr.
 sp_sub = sub.add_parser("submit"); sp_sub.add_argument("inv_id", type=int); sp_sub.add_argument("task_id", type=int); sp_sub.add_argument("--response", required=True); sp_sub.add_argument("--agent-name", default="argus-cli-agent"); sp_sub.add_argument("--auto-apply", action="store_true")
 sp_mod = sub.add_parser("run-module"); sp_mod.add_argument("inv_id", type=int); sp_mod.add_argument("module_id")
 sp_apps = sub.add_parser("apps"); sp_apps.add_argument("query", nargs="?", default="")
+sp_dec = sub.add_parser("decode"); sp_dec.add_argument("text")
+sp_ing = sub.add_parser("ingest"); sp_ing.add_argument("inv_id", type=int); sp_ing.add_argument("--title", default="CLI Ingested Record"); sp_ing.add_argument("--content", required=True); sp_ing.add_argument("--platform", default="cli")
 
 ns = p.parse_args(sys.argv[1:])
 with SessionLocal() as db:
@@ -195,11 +199,16 @@ with SessionLocal() as db:
         print(json.dumps([{"id": r.id, "title": r.title, "target": r.target, "target_type": r.target_type, "status": r.status, "ai_mode": getattr(r, "ai_mode", "hybrid")} for r in rows], indent=2))
     elif ns.cmd == "apps":
         print(json.dumps(search_important_apps(ns.query, limit=50), indent=2))
+    elif ns.cmd == "decode":
+        print(json.dumps(analyze_encodings_and_obfuscation(ns.text), indent=2))
     else:
         inv = db.query(Investigation).filter_by(id=ns.inv_id).first()
         if not inv:
             print(f"Investigation #{ns.inv_id} not found", file=sys.stderr); raise SystemExit(1)
-        if ns.cmd == "mode":
+        if ns.cmd == "ingest":
+            rec = ingest_intelligence_record(db, owner_id=inv.owner_id, investigation=inv, title=ns.title, raw_content=ns.content, source_platform=ns.platform)
+            print(json.dumps(serialize_intelligence_record(db, rec, include_attributes=True), indent=2))
+        elif ns.cmd == "mode":
             inv.ai_mode = ns.ai_mode; db.commit()
             print(json.dumps({"investigation_id": inv.id, "ai_mode": inv.ai_mode}, indent=2))
         elif ns.cmd == "build-prompts":

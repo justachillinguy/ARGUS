@@ -179,6 +179,10 @@
 .ai-task-list { display: grid; gap: 10px; }
 .ai-task-body { display: grid; gap: 10px; margin-top: 6px; }
 .task-prompt-pre { margin: 0; padding: 12px; border-radius: 8px; background: #070d17; border: 1px solid #22334c; color: #c7daf5; font: 10px/1.6 'DM Mono', monospace; white-space: pre-wrap; max-height: 320px; overflow-y: auto; }
+.intel-ingest-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.intel-compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.intel-compare-grid span { display: block; font: 500 8px 'DM Mono', monospace; letter-spacing: .8px; color: #7e93b0; margin-bottom: 5px; }
+@media(max-width:720px){ .intel-ingest-grid, .intel-compare-grid { grid-template-columns: 1fr; } }
 
 
 

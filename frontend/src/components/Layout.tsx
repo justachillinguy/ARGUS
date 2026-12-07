@@ -1,12 +1,13 @@
 import { ReactNode, useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { Activity, Bell, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Users } from 'lucide-react'
+import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Users } from 'lucide-react'
 import { useAuth } from '../store/auth'
 import { setToken } from '../lib/api'
 
 const nav = [
   { label: 'Overview', path: '/', icon: LayoutDashboard },
   { label: 'Investigations', path: '/investigations', icon: BriefcaseBusiness },
+  { label: 'Intelligence engine', path: '/intelligence', icon: Binary },
   { label: 'Intelligence graph', path: '/graph', icon: GitFork },
   { label: 'Entity explorer', path: '/entities', icon: Globe2 },
   { label: 'Search center', path: '/search', icon: Search },

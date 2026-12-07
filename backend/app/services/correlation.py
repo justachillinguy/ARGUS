@@ -167,6 +167,7 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
     for record in all_entities:
         entity_map[(record.entity_type, record.normalized_value)] = record.id
 
+    seen_rels: dict[tuple[int, int, str], Relationship] = {}
     for item in result.relationships:
         source_norm = _normalize(item["source"])
         target_norm = _normalize(item["target"])
@@ -175,7 +176,8 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
         if source_id is None or target_id is None or source_id == target_id:
             continue
         relationship_type = item.get("type", "related_to")
-        record = db.query(Relationship).filter_by(
+        rel_key = (source_id, target_id, relationship_type)
+        record = seen_rels.get(rel_key) or db.query(Relationship).filter_by(
             investigation_id=investigation_id,
             source_entity_id=source_id,
             target_entity_id=target_id,
@@ -198,7 +200,9 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
                 last_seen=now,
             )
             db.add(record)
+            seen_rels[rel_key] = record
         else:
+            seen_rels[rel_key] = record
             record.last_seen = now
             record.observation_count = (record.observation_count or 1) + 1
             record.confidence = max(record.confidence, float(item.get("confidence", 0.5)))

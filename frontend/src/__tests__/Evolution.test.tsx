@@ -7,6 +7,7 @@ import { AnalystPage } from '../pages/AnalystPage'
 import { ModulesPage } from '../pages/ModulesPage'
 import { FindingGuideModal } from '../components/FindingGuideModal'
 import { AIModePanel } from '../components/AIModePanel'
+import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
 
 function wrap(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -114,5 +115,13 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(screen.getByRole('button', { name: /Manual/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Hybrid/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Full AI \(Agent\)/i })).toBeInTheDocument()
+  })
+
+  it('renders IntelligenceEnginePanel with ingestion form and decode preview', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
+    render(wrap(<IntelligenceEnginePanel investigationId={1} />))
+    expect(screen.getByText(/Universal Intelligence Ingestion, Decoding & Extraction/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Preview decode & extract/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Ingest, store evidence & correlate/i })).toBeInTheDocument()
   })
 })

@@ -28,19 +28,26 @@ from app.core.migrations import migrate_schema
 from app.core.security import create_access_token, decode_access_token, get_current_user, get_current_user_sse, hash_password, verify_password
 from app.models import (
     AITaskPrompt, AnalystAnnotation, AuditLog, ChangeEvent, CollectionMember, Contradiction, Entity,
-    EntityResolution, Evidence, Hypothesis, Investigation, InvestigationCollection,
-    InvestigationSnapshot, InvestigationSummary, InvestigationTarget, InvestigationTask,
-    ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
+    EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
+    InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
+    InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
     AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest,
-    HypothesisCreateRequest, HypothesisUpdateRequest, InvestigationCreate, InvestigationRunRequest, InvestigationUpdateRequest,
-    LoginRequest, MonitoringScheduleRequest, NLSearchRequest, PluginRegisterRequest,
-    RegisterRequest, ResolutionDecisionRequest, SavedSearchCreateRequest, TargetAddRequest,
+    HypothesisCreateRequest, HypothesisUpdateRequest, IntelligenceCorrelateRequest,
+    IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate, InvestigationRunRequest,
+    InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest, NLSearchRequest,
+    PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest, SavedSearchCreateRequest,
+    TargetAddRequest,
 )
 from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
+)
+from app.services.decoding import analyze_encodings_and_obfuscation
+from app.services.intelligence_engine import (
+    analyze_content_preview, correlate_intelligence_record, ingest_intelligence_record,
+    reprocess_intelligence_record, serialize_intelligence_record,
 )
 from app.services.analysis import answer_question, generate_hypotheses, refresh_investigation_summary, serialize_summary
 from app.services.contradictions import detect_contradictions, serialize_contradiction
@@ -665,9 +672,9 @@ def delete_investigation(investigation_id: int, db: Session = Depends(get_db), u
         (EntityResolution.investigation_id == record.id) | (EntityResolution.target_investigation_id == record.id)
     ).delete(synchronize_session=False)
     for model in (
-        AITaskPrompt, AnalystAnnotation, ChangeEvent, InvestigationSnapshot, Contradiction, Hypothesis,
-        CollectionMember, MonitoringSchedule, InvestigationSummary, InvestigationTask,
-        ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
+        ExtractedAttribute, IntelligenceRecord, AITaskPrompt, AnalystAnnotation, ChangeEvent,
+        InvestigationSnapshot, Contradiction, Hypothesis, CollectionMember, MonitoringSchedule,
+        InvestigationSummary, InvestigationTask, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
     ):
         db.query(model).filter_by(investigation_id=record.id).delete(synchronize_session=False)
     db.delete(record)
@@ -1354,6 +1361,222 @@ def approve_ai_mode_task(
         background_tasks.add_task(execute_investigation, record.id, queued_mods)
     audit(db, user, "ai_mode.approve_task", "ai_task_prompt", prompt_row.id, {"decision": payload.decision})
     return res
+
+
+# ---------------------------------------------------------------------------
+# Universal Intelligence Extraction, Decoding & Correlation Engine endpoints
+# ---------------------------------------------------------------------------
+
+def _owned_record(db: Session, user: User, record_id: int) -> tuple[IntelligenceRecord, Investigation]:
+    rec = db.query(IntelligenceRecord).filter_by(id=record_id, owner_id=user.id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Intelligence record not found")
+    inv = owned_investigation(db, user, rec.investigation_id)
+    return rec, inv
+
+
+@app.get("/api/v1/investigations/{investigation_id}/intelligence")
+def list_investigation_intelligence(investigation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    record = owned_investigation(db, user, investigation_id)
+    rows = db.query(IntelligenceRecord).filter_by(investigation_id=record.id).order_by(IntelligenceRecord.id.desc()).all()
+    return {"items": [serialize_intelligence_record(db, r, include_attributes=False) for r in rows]}
+
+
+@app.post("/api/v1/intelligence/ingest", status_code=201)
+@app.post("/api/intelligence/ingest", status_code=201, include_in_schema=False)
+def intelligence_ingest(payload: IntelligenceIngestRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if payload.investigation_id is not None:
+        inv = owned_investigation(db, user, payload.investigation_id)
+    else:
+        inv = Investigation(
+            public_id=str(uuid.uuid4()),
+            owner_id=user.id,
+            title=f"Intel: {payload.title.strip()[:140]}",
+            description="Auto-created workspace for ingested intelligence records.",
+            target_type="organization",
+            target=payload.source_platform.strip() or "Intelligence",
+            status="completed",
+            mode="standard",
+            ai_mode="hybrid",
+        )
+        db.add(inv)
+        db.commit()
+        db.refresh(inv)
+
+    rec = ingest_intelligence_record(
+        db,
+        owner_id=user.id,
+        investigation=inv,
+        title=payload.title,
+        raw_content=payload.raw_content,
+        content_format=payload.content_format,
+        source_platform=payload.source_platform,
+        source_url=payload.source_url,
+        source_key=payload.source_key,
+        source_timestamp=payload.source_timestamp,
+        source_reliability=payload.source_reliability,
+        correlate=payload.correlate,
+    )
+    if payload.correlate:
+        refresh_investigation_summary(db, inv)
+    audit(db, user, "intelligence.ingest", "intelligence_record", rec.id, {"investigation_id": inv.id, "format": rec.content_format})
+    return serialize_intelligence_record(db, rec, include_attributes=True)
+
+
+@app.post("/api/v1/intelligence/analyze")
+@app.post("/api/intelligence/analyze", include_in_schema=False)
+def intelligence_analyze(payload: IntelligenceTextRequest, user: User = Depends(get_current_user)):
+    return analyze_content_preview(
+        payload.content,
+        content_format=payload.content_format,
+        source_platform=payload.source_platform,
+        source_url=payload.source_url,
+        max_depth=payload.max_depth,
+    )
+
+
+@app.post("/api/v1/intelligence/decode")
+@app.post("/api/intelligence/decode", include_in_schema=False)
+def intelligence_decode(payload: IntelligenceTextRequest, user: User = Depends(get_current_user)):
+    return analyze_encodings_and_obfuscation(payload.content, max_depth=payload.max_depth)
+
+
+@app.post("/api/v1/intelligence/extract")
+@app.post("/api/intelligence/extract", include_in_schema=False)
+def intelligence_extract(payload: IntelligenceTextRequest, user: User = Depends(get_current_user)):
+    preview = analyze_content_preview(
+        payload.content,
+        content_format=payload.content_format,
+        source_platform=payload.source_platform,
+        source_url=payload.source_url,
+        max_depth=payload.max_depth,
+    )
+    return {
+        "content_format": preview["content_format"],
+        "language": preview["language"],
+        "attributes": preview["attributes"],
+        "extracted_urls": preview["extracted_urls"],
+        "duplicate_count": preview["duplicate_count"],
+        "internal_conflicts": preview["internal_conflicts"],
+    }
+
+
+@app.post("/api/v1/intelligence/correlate")
+@app.post("/api/intelligence/correlate", include_in_schema=False)
+def intelligence_correlate(payload: IntelligenceCorrelateRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    inv = owned_investigation(db, user, payload.investigation_id)
+    query = db.query(IntelligenceRecord).filter_by(investigation_id=inv.id, owner_id=user.id)
+    if payload.record_ids:
+        query = query.filter(IntelligenceRecord.id.in_(payload.record_ids))
+    records = query.all()
+    if not records:
+        raise HTTPException(status_code=404, detail="No matching intelligence records found to correlate")
+    results = [correlate_intelligence_record(db, inv, rec, enrich_urls=payload.enrich_urls) for rec in records]
+    summary = refresh_investigation_summary(db, inv)
+    audit(db, user, "intelligence.correlate", "investigation", inv.id, {"records": [r.id for r in records]})
+    return {"investigation_id": inv.id, "correlated": results, "ai_summary": summary}
+
+
+@app.get("/api/v1/intelligence/{record_id}")
+@app.get("/api/intelligence/{record_id}", include_in_schema=False)
+def get_intelligence_record(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rec, _ = _owned_record(db, user, record_id)
+    return serialize_intelligence_record(db, rec, include_attributes=True)
+
+
+@app.get("/api/v1/intelligence/{record_id}/entities")
+@app.get("/api/intelligence/{record_id}/entities", include_in_schema=False)
+def get_intelligence_record_entities(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rec, inv = _owned_record(db, user, record_id)
+    attrs = db.query(ExtractedAttribute).filter_by(record_id=rec.id).all()
+    attr_vals = {a.normalized_value.lower() for a in attrs} | {a.original_value.strip().lower() for a in attrs}
+    all_ents = db.query(Entity).filter_by(investigation_id=inv.id).all()
+    matched = [
+        serialize_entity(e) for e in all_ents
+        if e.normalized_value in attr_vals or _safe_json(e.data_json).get("evidence_id") == rec.evidence_id
+    ]
+    return {"record_id": rec.id, "investigation_id": inv.id, "items": matched}
+
+
+@app.get("/api/v1/intelligence/{record_id}/relationships")
+@app.get("/api/intelligence/{record_id}/relationships", include_in_schema=False)
+def get_intelligence_record_relationships(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rec, inv = _owned_record(db, user, record_id)
+    entities = {e.id: e for e in db.query(Entity).filter_by(investigation_id=inv.id).all()}
+    rels = db.query(Relationship).filter_by(investigation_id=inv.id).all()
+    items = []
+    for r in rels:
+        ev_ids = _safe_list(r.evidence_ids_json)
+        if rec.evidence_id and rec.evidence_id not in ev_ids and r.collection_source != "intelligence.ingest":
+            continue
+        items.append({
+            "id": r.id,
+            "source": entities[r.source_entity_id].value if r.source_entity_id in entities else "?",
+            "target": entities[r.target_entity_id].value if r.target_entity_id in entities else "?",
+            "type": r.relationship_type,
+            "explanation": r.explanation,
+            "confidence": r.confidence,
+            "verification_status": r.verification_status,
+            "is_inferred": r.is_inferred,
+            "evidence_ids": ev_ids,
+        })
+    return {"record_id": rec.id, "investigation_id": inv.id, "items": items}
+
+
+@app.get("/api/v1/intelligence/{record_id}/timeline")
+@app.get("/api/intelligence/{record_id}/timeline", include_in_schema=False)
+def get_intelligence_record_timeline(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rec, _ = _owned_record(db, user, record_id)
+    history = (
+        db.query(IntelligenceRecord)
+        .filter_by(investigation_id=rec.investigation_id, source_key=rec.source_key)
+        .order_by(IntelligenceRecord.id.asc())
+        .all()
+    )
+    return {
+        "record_id": rec.id,
+        "source_key": rec.source_key,
+        "historical_diff": _safe_json(rec.historical_diff_json),
+        "versions": [
+            {
+                "id": h.id,
+                "version": h.version,
+                "title": h.title,
+                "collection_timestamp": h.collection_timestamp.isoformat() if h.collection_timestamp else None,
+                "source_timestamp": h.source_timestamp.isoformat() if h.source_timestamp else None,
+                "raw_hash": h.raw_hash,
+                "evidence_id": h.evidence_id,
+                "diff": _safe_json(h.historical_diff_json),
+            }
+            for h in history
+        ],
+    }
+
+
+@app.get("/api/v1/intelligence/{record_id}/evidence")
+@app.get("/api/intelligence/{record_id}/evidence", include_in_schema=False)
+def get_intelligence_record_evidence(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rec, _ = _owned_record(db, user, record_id)
+    ev = db.query(Evidence).filter_by(id=rec.evidence_id).first() if rec.evidence_id else None
+    attrs = db.query(ExtractedAttribute).filter_by(record_id=rec.id).all()
+    return {
+        "record_id": rec.id,
+        "raw_hash": rec.raw_hash,
+        "source_reliability": rec.source_reliability,
+        "extraction_confidence": rec.extraction_confidence,
+        "evidence": serialize_evidence(ev) if ev else None,
+        "attribute_provenance_count": len(attrs),
+    }
+
+
+@app.post("/api/v1/intelligence/{record_id}/reprocess")
+@app.post("/api/intelligence/{record_id}/reprocess", include_in_schema=False)
+def reprocess_record_route(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rec, inv = _owned_record(db, user, record_id)
+    updated = reprocess_intelligence_record(db, inv, rec)
+    refresh_investigation_summary(db, inv)
+    audit(db, user, "intelligence.reprocess", "intelligence_record", updated.id)
+    return serialize_intelligence_record(db, updated, include_attributes=True)
 
 
 @app.get("/api/v1/investigations/{investigation_id}/report.json")

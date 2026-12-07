@@ -13,8 +13,8 @@ from app.core.database import Base
 from app.models import SchemaMigration
 
 
-MIGRATION_VERSION = "2026_12_07_003_ai_mode_apps"
-MIGRATION_DESCRIPTION = "Adaptive planner, entity resolution, provenance, contradictions, hypotheses, temporal snapshots, collections, plugins, and ARGUS AI Mode"
+MIGRATION_VERSION = "2026_12_07_004_intelligence_engine"
+MIGRATION_DESCRIPTION = "Universal intelligence extraction records, normalized attributes, decoding, URL analysis, and historical diffs"
 
 COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
     "investigations": [
