@@ -148,6 +148,7 @@ export function WorkspacePage() {
   const [guideEntityId, setGuideEntityId] = useState<number | null>(null)
   const [expandedAppRow, setExpandedAppRow] = useState<number | null>(null)
   const [catalogQuery, setCatalogQuery] = useState('')
+  const [playLiveMode, setPlayLiveMode] = useState(false)
   const [importantQuery, setImportantQuery] = useState('')
   const [importantCategory, setImportantCategory] = useState('')
   const [importantGamesOnly, setImportantGamesOnly] = useState(false)
@@ -272,7 +273,14 @@ export function WorkspacePage() {
   const { data: playCatalog } = useQuery({
     queryKey: ['play-catalog', catalogQuery],
     queryFn: () => api<{ total_packages: number; catalog_available: boolean; items: PlayCatalogItem[] }>(`/api/v1/apps/catalog?q=${encodeURIComponent(catalogQuery)}&limit=24`),
-    enabled: activeTab === 'apps',
+    enabled: activeTab === 'apps' && !playLiveMode,
+  })
+  const { data: playLive } = useQuery({
+    queryKey: ['play-live', catalogQuery],
+    queryFn: () => api<{ total: number; catalog_size: number; items: { name: string; play_package: string; play_url: string; developer?: string; category?: string; installs?: number; source?: string }[] }>(
+      `/api/v1/apps/play-live?q=${encodeURIComponent(catalogQuery)}&limit=24`,
+    ),
+    enabled: activeTab === 'apps' && playLiveMode && catalogQuery.trim().length > 0,
   })
   const { data: importantAppsData } = useQuery({
     queryKey: ['important-apps', importantQuery, importantCategory, importantGamesOnly],
@@ -826,18 +834,26 @@ export function WorkspacePage() {
         </div>
 
         <div className="scope-note" style={{marginTop:'16px'}}>
-          <span>GOOGLE PLAY STORE VERIFIED CATALOG ({(playCatalog?.total_packages || 0).toLocaleString()} FAMOUS APPS)</span>
-          <p>Search the built-in verified dataset of {playCatalog?.total_packages?.toLocaleString() || '25,000+'} top Google Play apps by installs, package ID (e.g. <code>com.whatsapp</code>), category, or developer, and add directly to this investigation.</p>
-          <div className="inline-ask-form" style={{marginTop:'8px'}}>
+          <span>ALL GOOGLE PLAY STORE APPS ({(playCatalog?.total_packages || playLive?.catalog_size || 0).toLocaleString()} CATALOG + LIVE PLAY STORE SEARCH)</span>
+          <p>Search the built-in verified dataset of {playCatalog?.total_packages?.toLocaleString() || '25,000+'} top Google Play apps OR toggle Live Play Store Search to discover any public Android package ID (e.g. <code>com.whatsapp</code>, games, publisher apps) and add it directly.</p>
+          <div className="inline-ask-form" style={{marginTop:'8px', flexWrap:'wrap'}}>
             <Search size={14} className="muted-icon"/>
             <input
               className="input"
               value={catalogQuery}
               onChange={(e) => setCatalogQuery(e.target.value)}
-              placeholder="Search 25,000+ Play packages (e.g. com.whatsapp, spotify, telegram, finance, uber)..."
+              placeholder="Search ALL Play Store apps or package IDs (e.g. com.whatsapp, spotify, supercell)..."
             />
+            <button
+              type="button"
+              className={`pivot-btn ${playLiveMode ? 'active' : ''}`}
+              onClick={() => setPlayLiveMode((v) => !v)}
+            >
+              <Sparkles size={11}/> {playLiveMode ? 'Live Play Store: ON' : 'Search Live Play Store'}
+            </button>
+            <Link className="mini-link" to="/dorks">GHDB Dorks Workbench <ExternalLink size={10}/></Link>
           </div>
-          {playCatalog?.items && playCatalog.items.length > 0 && (
+          {!playLiveMode && playCatalog?.items && playCatalog.items.length > 0 && (
             <div className="catalog-grid">
               {playCatalog.items.map((pkg) => (
                 <div key={pkg.id} className="catalog-item">
@@ -853,6 +869,33 @@ export function WorkspacePage() {
                       className="pivot-btn"
                       disabled={importPlayApps.isPending}
                       onClick={() => importPlayApps.mutate(pkg.id)}
+                    >
+                      <Plus size={10}/> Add &amp; correlate
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {playLiveMode && playLive?.items && playLive.items.length > 0 && (
+            <div className="catalog-grid">
+              {playLive.items.map((pkg) => (
+                <div key={pkg.play_package} className="catalog-item">
+                  <div className="catalog-item-main">
+                    <div className="row-actions">
+                      <b>{pkg.name}</b>
+                      {pkg.source && <Badge className="status-running">{pkg.source}</Badge>}
+                    </div>
+                    <code className="mono">{pkg.play_package}</code>
+                    <small>{[pkg.category, pkg.developer, pkg.installs ? `${pkg.installs.toLocaleString()} installs` : ''].filter(Boolean).join(' · ')}</small>
+                  </div>
+                  <div className="catalog-item-actions">
+                    <a className="mini-link" href={pkg.play_url || `https://play.google.com/store/apps/details?id=${encodeURIComponent(pkg.play_package)}`} target="_blank" rel="noreferrer">Play <ExternalLink size={10}/></a>
+                    <button
+                      type="button"
+                      className="pivot-btn"
+                      disabled={importPlayApps.isPending}
+                      onClick={() => importPlayApps.mutate(pkg.play_package)}
                     >
                       <Plus size={10}/> Add &amp; correlate
                     </button>

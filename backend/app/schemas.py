@@ -189,3 +189,20 @@ class IntelligenceCorrelateRequest(BaseModel):
     investigation_id: int
     record_ids: list[int] = Field(default_factory=list)
     enrich_urls: bool = False
+
+
+class CustomDorkBuildRequest(BaseModel):
+    site: str = Field(default="", max_length=255)
+    inurl: str = Field(default="", max_length=255)
+    intitle: str = Field(default="", max_length=255)
+    intext: str = Field(default="", max_length=255)
+    filetype: str = Field(default="", max_length=40)
+    exact: str = Field(default="", max_length=255)
+    exclude: str = Field(default="", max_length=255)
+    raw: str = Field(default="", max_length=500)
+
+
+class DorkSearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=600)
+    limit: int = Field(default=12, ge=1, le=25)
+    enrich_urls: bool = False

@@ -10,7 +10,7 @@ import sys
 from typing import Any
 
 from app.collectors.apps_catalog import search_important_apps
-from app.collectors.apps_osint import search_play_catalog
+from app.collectors.apps_osint import search_all_play_store, search_play_catalog
 from app.collectors.registry import COLLECTORS, public_module_catalog
 from app.core.database import SessionLocal, engine
 from app.core.migrations import migrate_schema
@@ -20,6 +20,7 @@ from app.services.ai_mode import (
 )
 from app.services.analysis import build_correlated_context
 from app.services.decoding import analyze_encodings_and_obfuscation
+from app.services.dorks import compile_dorks_for_target
 from app.services.intelligence_engine import ingest_intelligence_record, serialize_intelligence_record
 from app.services.runner import execute_investigation, schedule_module_runs
 
@@ -140,6 +141,32 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["investigation_id", "raw_content"],
         },
     },
+    {
+        "name": "argus_compile_ghdb_dorks",
+        "description": "Compile Exploit-DB GHDB & Google OSINT dorks for a domain, email, username, app package, or phone target.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "target_type": {"type": "string"},
+                "category": {"type": "string"},
+                "query": {"type": "string"},
+            },
+            "required": ["target"],
+        },
+    },
+    {
+        "name": "argus_search_all_play_store",
+        "description": "Search across the 25,000+ Play Store catalog AND live Google Play Store listings for any Android app or package ID.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["query"],
+        },
+    },
 ]
 
 
@@ -170,6 +197,17 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> Any:
 
         if name == "argus_decode_text":
             return analyze_encodings_and_obfuscation(str(args["content"]), max_depth=int(args.get("max_depth", 3)))
+
+        if name == "argus_compile_ghdb_dorks":
+            return compile_dorks_for_target(
+                str(args.get("target") or ""),
+                target_type=str(args.get("target_type") or "domain"),
+                category=str(args.get("category") or ""),
+                query=str(args.get("query") or ""),
+            )
+
+        if name == "argus_search_all_play_store":
+            return search_all_play_store(str(args.get("query") or ""), limit=int(args.get("limit", 20)))
 
         inv_id = int(args["investigation_id"])
         inv = db.query(Investigation).filter_by(id=inv_id).first()

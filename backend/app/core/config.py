@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     otx_api_key: str = ""
     abusech_auth_key: str = ""
     google_play_oauth_token: str = ""
+    ghunt_oauth_token: str = ""
+    google_maps_api_key: str = ""
     openai_compatible_base_url: str = ""
     openai_compatible_api_key: str = ""
     openai_compatible_model: str = ""

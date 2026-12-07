@@ -15,6 +15,7 @@ from app.models import (
     AITaskPrompt, AnalystAnnotation, Contradiction, EntityResolution, Hypothesis, Investigation,
 )
 from app.services.analysis import _call_configured_llm, build_correlated_context
+from app.services.dorks import compile_dorks_for_target
 from app.services.runner import schedule_module_runs
 from app.services.targets import detect_target_type, normalize_target
 
@@ -396,6 +397,45 @@ def build_task_prompts(
             db, inv, task_key="contradictions_and_hypotheses",
             title="Contradictions & Competing Hypotheses Review",
             category="hypotheses", target_app="",
+            prompt_text=prompt_text, context_slice=ctx_slice, suggested_actions=suggested,
+        ))
+
+    # 4b. GHDB Dorks, Google Ecosystem (GHunt) & Live Play Store OSINT
+    if want("ghdb_dorks_and_google_osint"):
+        compiled_dorks = compile_dorks_for_target(inv.target, target_type=inv.target_type)[:10]
+        ctx_slice = {
+            "target": {"value": inv.target, "type": inv.target_type},
+            "compiled_ghdb_dorks": [
+                {"id": d["id"], "category": d["category"], "title": d["title"], "query": d["compiled_query"]}
+                for d in compiled_dorks
+            ],
+            "ghunt_oauth_configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token),
+            "app_matrix_rows": corr.get("app_matrix", [])[:20],
+        }
+        suggested = [
+            {"action": "run_module", "module_id": "dorks.osint_search", "reason": "Run passive GHDB OSINT search for target."},
+            {"action": "run_module", "module_id": "apps.google_ecosystem", "reason": "Check Google ecosystem / Calendar / YouTube / Sites / Play."},
+            {"action": "run_module", "module_id": "apps.store", "reason": "Search Play Store & App Store listings."},
+        ]
+        if inv.target_type in ("domain", "url"):
+            suggested.append({"action": "run_module", "module_id": "google.assetlinks", "reason": "Inspect Digital Asset Links (GHunt SpiderDAL) for Android/web linkage."})
+        prompt_text = _format_task_prompt(
+            inv,
+            task_key="ghdb_dorks_and_google_osint",
+            title="GHDB Dorks, GHunt Google Ecosystem & Live Play Store OSINT",
+            objective="Analyze compiled GHDB dorks, Google Digital Asset Links / Drive / Calendar / YouTube / Sites findings, and Play Store package associations for the target.",
+            instructions=[
+                "Prioritize the highest-signal GHDB dorks for lawful passive verification (never bypass CAPTCHAs or login gates).",
+                "Cross-reference any discovered Android package IDs, developer emails, Google Drive/Docs links, or AssetLinks fingerprints against existing entities.",
+                "Propose follow-up collector runs or analyst annotations backed by evidence IDs.",
+            ],
+            context_slice=ctx_slice,
+            suggested_actions=suggested,
+        )
+        created_or_updated.append(_upsert_prompt(
+            db, inv, task_key="ghdb_dorks_and_google_osint",
+            title="GHDB Dorks, GHunt Google Ecosystem & Live Play Store OSINT",
+            category="dorks", target_app="",
             prompt_text=prompt_text, context_slice=ctx_slice, suggested_actions=suggested,
         ))
 

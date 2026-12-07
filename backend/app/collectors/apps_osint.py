@@ -1,4 +1,5 @@
 import gzip
+import html
 import json
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ from app.collectors.base import Collector, CollectionResult, entity, evidence
 from app.collectors.safe_http import SafeFetchError, safe_http_get
 
 GPLAY_ID_RE = re.compile(r"/store/apps/details\?id=([A-Za-z0-9_.]+)")
+MAILTO_RE = re.compile(r"mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63})", re.I)
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "data" / "play_packages_catalog.json.gz"
 
 _CATALOG_CACHE: list[dict] | None = None
@@ -176,6 +178,99 @@ def lookup_public_app(term: str, limit: int = 2) -> list[dict]:
             apps.append(cat)
 
     return apps[:limit]
+
+
+def fetch_live_play_app(package_id: str) -> dict | None:
+    """Fetch live public Google Play Store listing metadata for any package ID."""
+    pkg = package_id.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.]{3,160}", pkg):
+        return None
+    play_url = f"https://play.google.com/store/apps/details?id={quote(pkg)}&hl=en&gl=US"
+    load_play_catalog()
+    cat_entry = _CATALOG_BY_ID.get(pkg.lower())
+    base = _format_catalog_entry(cat_entry) if cat_entry else {
+        "name": pkg,
+        "play_package": pkg,
+        "play_url": play_url,
+        "developer": "",
+        "developer_website": "",
+        "developer_email": "",
+        "category": "",
+        "source": "Google Play Live",
+    }
+    try:
+        st, _, body = safe_http_get(play_url, {"User-Agent": "Mozilla/5.0 (compatible; ARGUS-OSINT/2.0)"}, max_redirects=2, max_bytes=1_500_000)
+        if st != 200:
+            return base if cat_entry else None
+        text = body.decode("utf-8", errors="replace")
+        title_m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', text, re.I)
+        if not title_m:
+            title_m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+        icon_m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', text, re.I)
+        desc_m = re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']', text, re.I)
+        emails = MAILTO_RE.findall(text)
+        if title_m:
+            clean_title = html.unescape(re.sub(r"\s*-\s*Apps on Google Play$", "", title_m.group(1))).strip()
+            if clean_title:
+                base["name"] = clean_title[:140]
+        if icon_m:
+            base["icon_url"] = icon_m.group(1).strip()
+        if desc_m:
+            base["description"] = html.unescape(desc_m.group(1)).strip()[:300]
+        if emails and not base.get("developer_email"):
+            base["developer_email"] = emails[0].lower()
+        base["source"] = "Google Play Live"
+        base["live_verified"] = True
+        return base
+    except SafeFetchError:
+        return base if cat_entry else None
+
+
+def search_all_play_store(query: str, limit: int = 20) -> list[dict]:
+    """Search across the 25,000+ Play Store catalog AND live Google Play Store for any app."""
+    q = query.strip()
+    if not q:
+        return [_format_catalog_entry(r) for r in search_play_catalog("", limit=limit)]
+    # If exact package ID looks valid, inspect live Play Store first
+    results: list[dict] = []
+    seen_pkgs: set[str] = set()
+    if "." in q and " " not in q:
+        live = fetch_live_play_app(q)
+        if live:
+            results.append(live)
+            seen_pkgs.add(live["play_package"].lower())
+
+    # Query live Play Store search too so apps outside the 25k dataset are always discoverable
+    live_results: list[dict] = []
+    try:
+        gp_url = f"https://play.google.com/store/search?q={quote(q)}&c=apps&hl=en&gl=US"
+        st, _, body = safe_http_get(gp_url, {"User-Agent": "Mozilla/5.0 (compatible; ARGUS-OSINT/2.0)"}, max_redirects=2)
+        if st == 200:
+            pkg_ids = list(dict.fromkeys(GPLAY_ID_RE.findall(body.decode("utf-8", errors="replace"))))
+            for pkg in pkg_ids[:10]:
+                if pkg.lower() in seen_pkgs:
+                    continue
+                seen_pkgs.add(pkg.lower())
+                live_item = fetch_live_play_app(pkg) if len(live_results) < 6 else None
+                live_results.append(live_item or {
+                    "name": pkg,
+                    "play_package": pkg,
+                    "play_url": f"https://play.google.com/store/apps/details?id={pkg}",
+                    "source": "Google Play Store Live",
+                })
+    except SafeFetchError:
+        pass
+
+    # Merge exact package match + live search hits + curated 25k catalog
+    catalog_results: list[dict] = []
+    for r in search_play_catalog(q, limit=limit):
+        pkg_l = r["id"].lower()
+        if pkg_l not in seen_pkgs:
+            seen_pkgs.add(pkg_l)
+            catalog_results.append(_format_catalog_entry(r))
+
+    combined = results + live_results + catalog_results
+    return combined[:limit]
 
 
 class AppStoreCollector(Collector):

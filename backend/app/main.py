@@ -16,7 +16,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.collectors.apps_catalog import important_app_categories, search_important_apps
-from app.collectors.apps_osint import lookup_public_app, play_catalog_stats, search_play_catalog
+from app.collectors.apps_osint import (
+    fetch_live_play_app, lookup_public_app, play_catalog_stats, search_all_play_store, search_play_catalog,
+)
 from app.collectors.base import CollectionResult, entity as make_entity, evidence as make_evidence
 from app.collectors.registry import public_module_catalog
 from app.services.breach_intel import build_breach_remediation
@@ -34,8 +36,8 @@ from app.models import (
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
-    AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest,
-    HypothesisCreateRequest, HypothesisUpdateRequest, IntelligenceCorrelateRequest,
+    AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest, CustomDorkBuildRequest,
+    DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, IntelligenceCorrelateRequest,
     IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate, InvestigationRunRequest,
     InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest, NLSearchRequest,
     PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest, SavedSearchCreateRequest,
@@ -45,6 +47,9 @@ from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
 )
 from app.services.decoding import analyze_encodings_and_obfuscation
+from app.services.dorks import (
+    build_custom_dork, compile_dorks_for_target, ghdb_categories, run_safe_passive_dork_search,
+)
 from app.services.intelligence_engine import (
     analyze_content_preview, correlate_intelligence_record, ingest_intelligence_record,
     reprocess_intelligence_record, serialize_intelligence_record,
@@ -328,7 +333,7 @@ def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current
             {"id": "internetdb", "name": "Shodan InternetDB, GeoIP, OTX & RIPEstat", "configured": True, "status": "configured", "scope": "Built-in IP geolocation, ASN/BGP, open ports, CPEs, CVEs, AlienVault OTX pulses, Tor & Feodo feeds."},
             {"id": "nvd_kev", "name": "CISA KEV & NVD Vulnerability Feeds", "configured": True, "status": "configured" if settings.nvd_api_key else "public_feed", "scope": "Built-in CISA Known Exploited Vulnerabilities feed; optional NVD_API_KEY raises NVD lookup quota."},
             {"id": "abusech", "name": "abuse.ch ThreatFox, MalwareBazaar & Feodo", "configured": bool(settings.abusech_auth_key), "status": "configured" if settings.abusech_auth_key else "optional", "scope": "Optional ABUSECH_AUTH_KEY for ThreatFox and MalwareBazaar IOC lookups; Feodo Tracker runs without a key."},
-            {"id": "google_play_games", "name": "Google Play Games / Installed Apps", "configured": bool(settings.google_play_oauth_token), "status": "configured" if settings.google_play_oauth_token else "requires_user_oauth", "scope": "Private installed-app histories require explicit user OAuth consent; public Google Play & Apple App Store metadata runs without a key."},
+            {"id": "google_play_games", "name": "GHunt Google Ecosystem / Play Games", "configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token), "status": "configured" if (settings.ghunt_oauth_token or settings.google_play_oauth_token) else "requires_user_oauth", "scope": "Private People/Play Games histories require explicit user OAuth consent (GHUNT_OAUTH_TOKEN / GOOGLE_PLAY_OAUTH_TOKEN); public Google Calendar, Drive, AssetLinks, Play Store & YouTube run without a key."},
             {"id": "ai", "name": "OpenAI-compatible / Anthropic / Ollama LLM", "configured": bool((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model), "status": "configured" if ((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model) else "not_configured"},
         ],
         "plugins": [
@@ -369,6 +374,69 @@ def important_apps(
 ):
     items = search_important_apps(q, category=category, games_only=games_only, limit=limit)
     return {"total": len(items), "categories": important_app_categories(), "items": items}
+
+
+@app.get("/api/v1/apps/play-live")
+def apps_play_live(
+    q: str = Query("", max_length=120),
+    limit: int = Query(20, ge=1, le=50),
+    user: User = Depends(get_current_user),
+):
+    stats = play_catalog_stats()
+    items = search_all_play_store(q, limit=limit)
+    live_app = fetch_live_play_app(q) if ("." in q and " " not in q) else None
+    return {"total": len(items), "catalog_size": stats["total_packages"], "live_app": live_app, "items": items}
+
+
+@app.get("/api/v1/dorks")
+def list_ghdb_dorks(
+    target: str = Query("", max_length=255),
+    target_type: str = Query("domain", max_length=32),
+    category: str = Query("", max_length=80),
+    q: str = Query("", max_length=120),
+    user: User = Depends(get_current_user),
+):
+    items = compile_dorks_for_target(target, target_type=target_type, category=category, query=q)
+    return {"categories": ghdb_categories(), "total": len(items), "items": items}
+
+
+@app.post("/api/v1/dorks/build")
+def build_dork(payload: CustomDorkBuildRequest, user: User = Depends(get_current_user)):
+    return build_custom_dork(
+        site=payload.site,
+        inurl=payload.inurl,
+        intitle=payload.intitle,
+        intext=payload.intext,
+        filetype=payload.filetype,
+        exact=payload.exact,
+        exclude=payload.exclude,
+        raw=payload.raw,
+    )
+
+
+@app.post("/api/v1/dorks/search")
+def search_dork_passive(payload: DorkSearchRequest, user: User = Depends(get_current_user)):
+    return run_safe_passive_dork_search(payload.query, limit=payload.limit)
+
+
+@app.get("/api/v1/investigations/{investigation_id}/dorks")
+def investigation_ghdb_dorks(
+    investigation_id: int,
+    category: str = Query("", max_length=80),
+    q: str = Query("", max_length=120),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    items = compile_dorks_for_target(inv.target, target_type=inv.target_type, category=category, query=q)
+    return {
+        "investigation_id": inv.id,
+        "target": inv.target,
+        "target_type": inv.target_type,
+        "categories": ghdb_categories(),
+        "total": len(items),
+        "items": items,
+    }
 
 
 @app.get("/api/v1/targets/detect")

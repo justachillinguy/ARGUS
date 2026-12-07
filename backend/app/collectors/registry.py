@@ -12,8 +12,11 @@ from app.collectors.phone_osint import PhoneIntelCollector
 from app.collectors.crypto_osint import CryptoBlockchainCollector
 from app.collectors.threat_intel import ThreatIntelCollector
 from app.collectors.apps_osint import AppStoreCollector
+from app.collectors.dorks_osint import DorksOSINTCollector
 from app.collectors.github_osint import GitHubDeepCollector
-from app.collectors.google_osint import GoogleEcosystemCollector
+from app.collectors.google_osint import (
+    GoogleDrivePublicCollector, GoogleEcosystemCollector, GoogleSpiderDALCollector,
+)
 from app.collectors.name_osint import NameIdentityCollector, SocialSearchCollector
 from app.collectors.indicators_osint import (
     ASNCollector, HashIntelCollector, CertificateFingerprintCollector,
@@ -46,6 +49,9 @@ COLLECTORS: dict[str, Collector] = {
         UsernameConnectionsCollector(),
         GitHubDeepCollector(),
         GoogleEcosystemCollector(),
+        GoogleSpiderDALCollector(),
+        GoogleDrivePublicCollector(),
+        DorksOSINTCollector(),
         PublicWebDiscoveryCollector(),
         SocialSearchCollector(),
         NameIdentityCollector(),

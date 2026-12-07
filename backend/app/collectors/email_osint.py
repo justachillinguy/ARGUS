@@ -396,9 +396,37 @@ class EmailPlatformsCollector(Collector):
                         return {"platform": "Google Workspace", "registered": True, "url": "https://workspace.google.com/", "display_name": dom}
                     if "protonmail.ch" in mx_vals or "proton.ch" in mx_vals:
                         return {"platform": "Proton Mail (Domain MX)", "registered": True, "url": "https://proton.me/", "display_name": dom}
+                    if "fastmail.com" in mx_vals:
+                        return {"platform": "Fastmail (Domain MX)", "registered": True, "url": "https://www.fastmail.com/", "display_name": dom}
+                    if "zoho." in mx_vals:
+                        return {"platform": "Zoho Mail (Domain MX)", "registered": True, "url": "https://www.zoho.com/mail/", "display_name": dom}
+                    if "icloud.com" in mx_vals:
+                        return {"platform": "Apple iCloud Mail (Domain MX)", "registered": True, "url": "https://www.icloud.com/mail", "display_name": dom}
+                    if "yandex." in mx_vals:
+                        return {"platform": "Yandex Mail (Domain MX)", "registered": True, "url": "https://mail.yandex.com/", "display_name": dom}
             except (SafeFetchError, json.JSONDecodeError):
                 pass
             return {"platform": "Google", "registered": None}
+
+        def check_google_calendar() -> dict:
+            url = f"https://calendar.google.com/calendar/ical/{quote(email_lower, safe='')}/public/basic.ics"
+            try:
+                st, _, body = safe_http_get(url, max_redirects=2, max_bytes=300_000)
+                if st == 200 and b"BEGIN:VCALENDAR" in body:
+                    return {"platform": "Google Calendar", "registered": True, "url": url}
+                return {"platform": "Google Calendar", "registered": False if st == 404 else None, "http_status": st}
+            except SafeFetchError as exc:
+                return {"platform": "Google Calendar", "registered": None, "error": str(exc)[:100]}
+
+        def check_mailvelope_pgp() -> dict:
+            url = f"https://keys.mailvelope.com/api/v1/key?email={quote(email_lower, safe='')}"
+            try:
+                st, _, body = safe_http_get(url, {"Accept": "application/json"})
+                if st == 200 and b"publicKeyArmored" in body:
+                    return {"platform": "Mailvelope PGP Keyserver", "registered": True, "url": url}
+                return {"platform": "Mailvelope PGP Keyserver", "registered": False if st == 404 else None, "http_status": st}
+            except SafeFetchError as exc:
+                return {"platform": "Mailvelope PGP Keyserver", "registered": None, "error": str(exc)[:100]}
 
         checks = [
             check_gravatar,
@@ -407,12 +435,14 @@ class EmailPlatformsCollector(Collector):
             check_gitlab,
             check_openpgp,
             check_ubuntu_keyserver,
+            check_mailvelope_pgp,
             check_proton_pks,
             check_spotify,
             check_chess,
             check_duolingo,
             check_microsoft_realm,
             check_google_provider,
+            check_google_calendar,
         ]
         with ThreadPoolExecutor(max_workers=6) as pool:
             for fut in as_completed([pool.submit(fn) for fn in checks]):

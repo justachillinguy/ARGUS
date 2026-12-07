@@ -8,6 +8,7 @@ import { ModulesPage } from '../pages/ModulesPage'
 import { FindingGuideModal } from '../components/FindingGuideModal'
 import { AIModePanel } from '../components/AIModePanel'
 import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
+import { DorksPage } from '../pages/DorksPage'
 
 function wrap(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -123,5 +124,37 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(screen.getByText(/Universal Intelligence Ingestion, Decoding & Extraction/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Preview decode & extract/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Ingest, store evidence & correlate/i })).toBeInTheDocument()
+  })
+
+  it('renders DorksPage with GHDB compiler and custom builder', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes('/api/v1/dorks')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            categories: ['Files Containing Passwords', 'Google Drive & Docs OSINT'],
+            total: 1,
+            items: [{
+              id: 'ghdb-01',
+              category: 'Files Containing Passwords',
+              title: 'Exposed .env secrets',
+              description: 'Finds exposed env files',
+              severity: 'high',
+              compiled_query: 'site:example.com ext:env DB_PASSWORD',
+              google_url: 'https://www.google.com/search?q=site%3Aexample.com',
+              duckduckgo_url: 'https://duckduckgo.com/?q=site%3Aexample.com',
+              bing_url: 'https://www.bing.com/search?q=site%3Aexample.com',
+              github_url: 'https://github.com/search?q=example.com&type=code',
+            }],
+          }),
+        })
+      }
+      return Promise.resolve({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => [] })
+    }))
+    render(wrap(<DorksPage />))
+    expect(await screen.findByText(/Exposed \.env secrets/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Build Custom Dork/i })).toBeInTheDocument()
   })
 })

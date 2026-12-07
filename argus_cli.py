@@ -175,7 +175,9 @@ from app.services.ai_mode import AI_MODES, build_task_prompts, execute_task_prom
 from app.services.decoding import analyze_encodings_and_obfuscation
 from app.services.intelligence_engine import ingest_intelligence_record, serialize_intelligence_record
 from app.collectors.apps_catalog import search_important_apps
+from app.collectors.apps_osint import search_all_play_store
 from app.collectors.registry import COLLECTORS
+from app.services.dorks import compile_dorks_for_target
 from app.services.runner import execute_investigation, schedule_module_runs
 
 migrate_schema(engine)
@@ -189,6 +191,8 @@ sp_pr = sub.add_parser("prompt"); sp_pr.add_argument("inv_id", type=int); sp_pr.
 sp_sub = sub.add_parser("submit"); sp_sub.add_argument("inv_id", type=int); sp_sub.add_argument("task_id", type=int); sp_sub.add_argument("--response", required=True); sp_sub.add_argument("--agent-name", default="argus-cli-agent"); sp_sub.add_argument("--auto-apply", action="store_true")
 sp_mod = sub.add_parser("run-module"); sp_mod.add_argument("inv_id", type=int); sp_mod.add_argument("module_id")
 sp_apps = sub.add_parser("apps"); sp_apps.add_argument("query", nargs="?", default="")
+sp_play = sub.add_parser("play-live"); sp_play.add_argument("query", nargs="?", default=""); sp_play.add_argument("--limit", type=int, default=20)
+sp_dorks = sub.add_parser("dorks"); sp_dorks.add_argument("target"); sp_dorks.add_argument("--type", default="domain"); sp_dorks.add_argument("--category", default=""); sp_dorks.add_argument("--query", default="")
 sp_dec = sub.add_parser("decode"); sp_dec.add_argument("text")
 sp_ing = sub.add_parser("ingest"); sp_ing.add_argument("inv_id", type=int); sp_ing.add_argument("--title", default="CLI Ingested Record"); sp_ing.add_argument("--content", required=True); sp_ing.add_argument("--platform", default="cli")
 
@@ -199,6 +203,10 @@ with SessionLocal() as db:
         print(json.dumps([{"id": r.id, "title": r.title, "target": r.target, "target_type": r.target_type, "status": r.status, "ai_mode": getattr(r, "ai_mode", "hybrid")} for r in rows], indent=2))
     elif ns.cmd == "apps":
         print(json.dumps(search_important_apps(ns.query, limit=50), indent=2))
+    elif ns.cmd == "play-live":
+        print(json.dumps(search_all_play_store(ns.query, limit=ns.limit), indent=2))
+    elif ns.cmd == "dorks":
+        print(json.dumps(compile_dorks_for_target(ns.target, target_type=ns.type, category=ns.category, query=ns.query), indent=2))
     elif ns.cmd == "decode":
         print(json.dumps(analyze_encodings_and_obfuscation(ns.text), indent=2))
     else:
