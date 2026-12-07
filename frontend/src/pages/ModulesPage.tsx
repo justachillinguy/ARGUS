@@ -1,0 +1,86 @@
+import { FormEvent, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, CircleAlert, KeyRound, Puzzle, RadioTower } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { api } from '../lib/api'
+import { Card } from '../components/ui/Card'
+import { Badge } from '../components/ui/Badge'
+import { Button } from '../components/ui/Button'
+
+const TYPE_FILTERS = ['all', 'domain', 'ip', 'url', 'email', 'username', 'name', 'organization', 'phone', 'crypto', 'hash', 'cert', 'asn', 'image']
+
+export function ModulesPage() {
+  const { data, isLoading } = useQuery({ queryKey: ['modules'], queryFn: () => api<any>('/api/v1/modules') })
+  const [typeFilter, setTypeFilter] = useState('all')
+  const [manifestText, setManifestText] = useState('')
+  const [entrypoint, setEntrypoint] = useState('')
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+
+  const registerPlugin = useMutation({
+    mutationFn: () => api('/api/v1/plugins', { method: 'POST', body: JSON.stringify({ manifest: JSON.parse(manifestText), entrypoint }) }),
+    onSuccess: () => { setManifestText(''); setEntrypoint(''); queryClient.invalidateQueries({ queryKey: ['modules'] }) },
+  })
+
+  const modules = (data?.modules || []).filter((m: any) => typeFilter === 'all' || (m.supported_types || []).includes(typeFilter))
+  const plugins = data?.plugins || []
+
+  const submitPlugin = (e: FormEvent) => {
+    e.preventDefault()
+    registerPlugin.mutate()
+  }
+
+  return <div className="page-stack">
+    <div className="page-heading"><div><div className="eyebrow">COLLECTION ECOSYSTEM</div><h1>Data sources, modules & plugins</h1><p>Inspect collector reliability, rate limits, data freshness, provider status, and isolated plugin contracts.</p></div><Badge className="status-completed"><i className="badge-dot"/> {data?.modules?.length || 0} Modules active</Badge></div>
+    <div className="entity-filter-pills">
+      {TYPE_FILTERS.map((f) => (
+        <button key={f} className={typeFilter === f ? 'active' : ''} onClick={() => setTypeFilter(f)}>{f}</button>
+      ))}
+    </div>
+    <div className="section-title"><div><h2>Built-in collection modules</h2><p>Each adapter exposes reliability scoring, rate limits, freshness, and supported target operations.</p></div><span>{modules.length} MODULES</span></div>
+    <div className="module-grid">
+      {isLoading ? <Card>Loading modules...</Card> : modules.map((module: any) => (
+        <Card className="module-card" key={module.id}>
+          <div className="module-card-top"><div className="module-icon"><RadioTower size={18}/></div><Badge className={module.configured ? 'status-completed' : 'status-warning'}>{module.status}</Badge></div>
+          <h3>{module.name}</h3>
+          <p>{module.description}</p>
+          <div className="module-meta"><span>MODULE ID</span><code>{module.id}</code></div>
+          <div className="module-telemetry">
+            <small>Reliability {Math.round((module.reliability || 0.85) * 100)}%</small>
+            <small>Rate {module.rate_limit_rpm || 30} rpm</small>
+            <small>{module.data_freshness || 'real-time'}</small>
+          </div>
+          <div className="module-footer">
+            <span>Supports {module.supported_types.join(', ')}</span>
+            <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=${encodeURIComponent(module.supported_types[0] || 'domain')}&title=${encodeURIComponent(module.name)}`)}>Launch <ArrowRight size={11}/></button>
+          </div>
+        </Card>
+      ))}
+    </div>
+
+    <div className="section-title provider-title"><div><h2>Provider integrations</h2><p>Optional external APIs. Credentials belong in the backend environment, never in the browser.</p></div></div>
+    <div className="provider-grid">{data?.provider_integrations?.map((provider: any) => <Card className="provider-card" key={provider.id}><div className="provider-icon"><KeyRound size={17}/></div><div className="provider-main"><b>{provider.name}</b><p>{provider.scope}</p><small>{provider.status.replace(/_/g, ' ')}</small></div><Badge className={provider.configured ? 'status-completed' : 'status-warning'}>{provider.configured ? 'Configured' : 'Optional'}</Badge></Card>)}</div>
+
+    <div className="section-title provider-title"><div><h2>Isolated Plugin SDK ({plugins.length})</h2><p>Plugins declare strict permissions and run inside isolated subprocess workers — never imported into the API process.</p></div></div>
+    <Card className="evidence-card">
+      {plugins.length > 0 && <div className="run-list">{plugins.map((p: any) => (
+        <div key={p.id} className="run-item">
+          <div className="run-main"><Puzzle size={14}/> <b>{p.name}</b> <code>{p.id} v{p.version}</code><small>Permissions: {(p.permissions || []).join(', ') || 'none'}</small></div>
+          <Badge className={p.enabled ? 'status-completed' : 'status-muted'}>{p.enabled ? 'Isolated worker ready' : 'Disabled'}</Badge>
+        </div>
+      ))}</div>}
+      <form className="modal-form" onSubmit={submitPlugin}>
+        <label>Register plugin manifest JSON (Admin)
+          <textarea className="input textarea" rows={4} value={manifestText} onChange={(e) => setManifestText(e.target.value)} placeholder='{"schema_version":"1.0","id":"custom.passive-dns","name":"Custom Passive DNS","version":"1.0.0","supported_entities":["domain"],"permissions":["evidence:write"],"execution":{"mode":"isolated-worker","timeout_seconds":15}}'/>
+        </label>
+        <div className="form-two">
+          <label>Worker script path inside backend/plugins/ (optional)<input className="input" value={entrypoint} onChange={(e) => setEntrypoint(e.target.value)} placeholder="my_plugin.py"/></label>
+          <div style={{display:'flex', alignItems:'flex-end'}}><Button type="submit" disabled={!manifestText.trim() || registerPlugin.isPending}>{registerPlugin.isPending ? 'Validating...' : 'Register plugin'}</Button></div>
+        </div>
+        {registerPlugin.error && <div className="error-message">{registerPlugin.error.message}</div>}
+      </form>
+    </Card>
+
+    <Card className="notice-card"><CircleAlert size={18}/><div><b>Authorized public-source intelligence</b><p>ARGUS prioritizes free, public, verifiable OSINT feeds and never fabricates data when an optional API key is absent.</p></div></Card>
+  </div>
+}

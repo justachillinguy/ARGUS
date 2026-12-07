@@ -1,0 +1,52 @@
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from app.core.database import Base, get_db
+from app.main import app
+
+
+def test_first_run_auth_and_investigation_flow():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    def override_db():
+        session = TestingSession()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/v1/auth/status").json()["registration_open"] is True
+            response = client.post("/api/v1/auth/register", json={
+                "email": "first@example.com", "password": "CorrectHorse2026", "display_name": "First Admin"
+            })
+            assert response.status_code == 200
+            token = response.json()["access_token"]
+            headers = {"Authorization": f"Bearer {token}"}
+            assert client.post("/api/v1/auth/register", json={
+                "email": "second@example.com", "password": "CorrectHorse2026", "display_name": "Second User"
+            }).status_code == 403
+            created = client.post("/api/v1/investigations", headers=headers, json={
+                "title": "Authorized domain review", "description": "Test scope", "target_type": "domain", "target": "Example.COM"
+            })
+            assert created.status_code == 201
+            investigation_id = created.json()["id"]
+            assert created.json()["target"] == "example.com"
+            detail = client.get(f"/api/v1/investigations/{investigation_id}", headers=headers)
+            assert detail.status_code == 200 and len(detail.json()["entities"]) == 1
+            assert client.get("/api/v1/investigations/99999", headers=headers).status_code == 404
+            assert client.get("/api/v1/dashboard", headers=headers).json()["active_investigations"] == 1
+            pdf = client.get(f"/api/v1/investigations/{investigation_id}/report.pdf", headers=headers).content
+            assert pdf.startswith(b"%PDF-1.4")
+            assert b"/F1 3 0 R" in pdf and b"3 0 obj" in pdf and b"xref" in pdf
+            assert client.get("/api/v1/audit-logs", headers=headers).status_code == 200
+            assert client.get("/api/v1/investigations").status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(engine)
+        engine.dispose()

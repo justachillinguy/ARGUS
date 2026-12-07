@@ -1,0 +1,43 @@
+# Security, privacy and operational safeguards
+
+## Intended use
+
+ARGUS is for authorized security reviews, asset inventory, incident response and proportionate research using public sources. Obtain authorization for domains, IPs, email addresses and organizations before conducting an assessment. Do not use the platform to stalk, doxx, target private individuals, harvest private information, access accounts or evade technical restrictions.
+
+## Network restrictions
+
+- Initial IP targets must be globally routable individual IPv4/IPv6 addresses. CIDR ranges are not accepted in this baseline.
+- Domain inputs must be valid fully-qualified public DNS hostnames; URL paths, ports, credentials and local suffixes are rejected.
+- The custom HTTP client refuses loopback, private, link-local, reserved, multicast and other non-global destinations, pins connections to a resolved public IP, restricts ports to 80/443, caps the response body and never follows redirects.
+- TLS inspection uses the same public-IP resolution and pinning policy.
+- No port scanning, vulnerability exploitation, password attacks, authentication bypass, private-content extraction or CAPTCHA/paywall bypass is implemented.
+- Robots.txt and sitemaps are not crawled in this baseline. The homepage metadata collector requests the public homepage once and records headers/title metadata only.
+
+## Evidence and AI trust boundaries
+
+Collected documents and provider responses can contain malicious instructions. They are stored as untrusted data and never executed. The AI analyst prompt explicitly treats evidence as untrusted and requires evidence citations for claims. A model response is not a substitute for analyst verification.
+
+## Account and data protection
+
+- The first account becomes the local administrator; public registration closes after that account is created.
+- Passwords are stored using scrypt with unique salts.
+- Bearer tokens are HMAC-signed and expire according to `ACCESS_TOKEN_MINUTES`.
+- Investigation APIs filter by owner account. Admin-only account and audit routes are role checked.
+- Provider keys are read server-side from environment variables. Do not put keys in frontend code, browser storage, reports or Git.
+- Evidence stores normalized data and a SHA-256 fingerprint, not a complete raw HTTP response body.
+- Local database files are not encrypted at rest by the application. Protect the device, filesystem and backups.
+
+## Production deployment checklist
+
+1. Generate a unique long random `SECRET_KEY` and restrict `.env` permissions.
+2. Terminate TLS at a trusted reverse proxy and set restrictive CORS origins.
+3. Use PostgreSQL, managed backups, database encryption and tested restore procedures.
+4. Add Alembic migrations, durable background workers and centralized rate limiting.
+5. Add MFA, user deactivation, granular roles and tenant membership before multi-user exposure.
+6. Add secret management, key rotation, retention/deletion policies and privacy notices.
+7. Complete an independent penetration test and GDPR/legal review for the actual deployment and data sources.
+8. Do not expose the Termux loopback development installation directly to the public internet.
+
+## Known limitations
+
+This delivery is a working local-first baseline, not a certified production security platform. There is no MFA, per-user API-key management, per-tenant organizations, external plugin sandbox, Celery/Redis queue, distributed locking, formal database migration chain or complete GDPR request workflow. See `DEVELOPMENT_STATUS.md`.

@@ -1,0 +1,119 @@
+# ARGUS OSINT
+
+**ARGUS** is a local-first, evidence-led OSINT investigation workspace. This repository provides a runnable baseline with a React/TypeScript interface, FastAPI service, SQLAlchemy persistence, passive collection modules, entity correlation, graph data, audit trail, an evidence-bounded analyst and exportable reports.
+
+> **Scope note:** This is the first working foundation of the much larger master specification, not a claim that every enterprise feature is complete. Implemented functionality and outstanding work are tracked in `DEVELOPMENT_STATUS.md`.
+
+## Quick start — Termux
+
+Download the ZIP as `ARGUS_OSINT.zip` into Android's Downloads folder, then paste this one-liner in Termux:
+
+```bash
+pkg update -y && pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
+```
+
+Open **http://127.0.0.1:8000** in your browser and create the first administrator account.
+
+After installation, use `argus` to start ARGUS. Other commands are `argus status`, `argus stop`, `argus restart` and `argus logs`.
+
+Detailed Android instructions: [`docs/TERMUX.md`](docs/TERMUX.md).
+
+## Desktop development
+
+Requirements: Python 3.11+, Node.js 20+, npm.
+
+```bash
+# Backend
+cd backend
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# In another terminal
+cd frontend
+npm install
+npm run dev
+```
+
+Open the Vite URL (normally http://localhost:5173). The Vite development server proxies `/api` to FastAPI on port 8000. Create the initial admin account in the web interface.
+
+## Docker Compose
+
+Docker is optional and is not required for Termux. For a local PostgreSQL deployment:
+
+```bash
+cp .env.example .env
+# Set SECRET_KEY and POSTGRES_PASSWORD in .env to unique strong values.
+docker compose up --build -d
+```
+
+The Compose deployment binds the application to `127.0.0.1:8000`. Configure TLS at a trusted reverse proxy before any remote access. The current task runner remains in-process; do not horizontally scale this baseline.
+
+## What's implemented
+
+- First-run admin registration, login and signed bearer sessions.
+- Owner-scoped investigation CRUD and admin-only user provisioning/audit log endpoints.
+- Domain, public IP and authorized email-domain investigation targets.
+- Passive DNS, RDAP domain/IP, certificate transparency, TLS certificate inspection, public homepage metadata/security headers, reverse DNS, and email MX/SPF/DMARC checks.
+- **Google Play Games, Gaming & 100+ Important Apps Registry:** Curated 100+ important platforms (Google Play Games, Steam, Discord, Roblox, Minecraft, Chess.com, Lichess, Spotify, Duolingo, GitHub, GitLab, HuggingFace, etc.) + 25,000+ Google Play package catalog + 80+ username platform checks + deep GitHub collector (`github.deep` for repos, orgs, SSH/GPG keys, social accounts, and commit email exposures).
+- **ARGUS AI Mode (Manual / Hybrid / Full AI Agent Prompts):**
+  - `manual`: Pure human analyst workflow.
+  - `hybrid`: Combines human approval with optional OpenAI-compatible, Anthropic, or Ollama LLM endpoints and task prompts.
+  - `ai_only` (**Full AI Mode**): Compiles tailored, task-specific prompts for external/local AI agents via `argus ai ...` CLI or `argus mcp` (Model Context Protocol stdio server) without invoking LLM HTTP endpoints directly.
+- Background module execution with per-module status/error records and cancellation between modules.
+- Entity normalization/deduplication and explanatory relationships.
+- Evidence ledger with source URL, timestamps, verification class, confidence and SHA-256 fingerprint.
+- Graph endpoint and interactive React Flow canvas.
+- Dashboard, investigations, entity explorer, search center, AI analyst, module registry, reports, settings, users and audit log pages.
+- JSON, CSV, HTML and dependency-free PDF exports.
+- OpenAI-compatible, Anthropic Messages API and Ollama-compatible LLM configurations; local evidence summary if no provider is configured.
+- Termux CLI (`argus`) and optional Docker/PostgreSQL deployment.
+
+## Important safety and privacy boundaries
+
+ARGUS is intended for authorized security reviews, asset inventory and proportionate research using public sources. Initial IP targets must be public, globally routable single addresses. The collector network client pins connections to public IPs, rejects non-global destinations, allows only HTTP/HTTPS standard ports, caps response size and does not follow redirects by default. The RDAP collector explicitly allows up to three HTTPS-preserving redirects, validating every hop before connecting. No intrusion, port scanning, exploitation, credential attacks, account access, doxxing, private-content extraction or technical-control bypass is implemented.
+
+Use a domain, IP, email address or company asset only where you have a legitimate purpose and authorization. Email investigations require an explicit ownership/authorization confirmation in the UI. See [`docs/SECURITY.md`](docs/SECURITY.md).
+
+## Important files
+
+```text
+argus/
+├── backend/              FastAPI, SQLAlchemy, collectors and tests
+├── frontend/             React, TypeScript, Vite, Tailwind and React Flow
+├── docs/                 Architecture, security, Termux and plugin SDK
+├── scripts/              Developer and maintenance helpers
+├── nginx/                Optional reverse-proxy example
+├── install.sh            Termux installer
+├── argus_cli.py          Local service controller
+├── Dockerfile            Multi-stage production image
+└── docker-compose.yml    PostgreSQL + ARGUS service
+```
+
+## Documentation
+
+- [Architecture, schema and API](docs/ARCHITECTURE.md)
+- [Security and privacy](docs/SECURITY.md)
+- [Termux installation and operations](docs/TERMUX.md)
+- [Plugin SDK manifest and permissions](docs/PLUGIN_SDK.md)
+- [Development status](DEVELOPMENT_STATUS.md)
+
+## License
+
+Internal/private project scaffold. Add an appropriate license before distributing or offering a hosted commercial service.
+
+## Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest -q
+
+cd ../frontend
+npm install
+npm test
+npm run build
+```

@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "id": "example.passive-domain-source",
+  "name": "Example Passive Domain Source",
+  "version": "1.0.0",
+  "author": "Your Organization",
+  "description": "Example manifest only; no executable code is loaded by this ARGUS build.",
+  "supported_entities": ["domain"],
+  "required_api_keys": ["EXAMPLE_PROVIDER_API_KEY"],
+  "permissions": ["network:provider.example:443", "evidence:write"],
+  "execution": {"mode": "isolated-worker", "timeout_seconds": 20, "max_response_bytes": 500000},
+  "result_schema": "argus-evidence-v1"
+}

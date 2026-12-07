@@ -1,0 +1,33 @@
+# ARGUS Development Status
+
+Last updated: 2026-12-07
+
+## Delivery state
+
+ARGUS 2.0 (Adaptive Intelligence Engine) has been implemented across the backend, persistence/migration layer, collector ecosystem, AI analyst, reporting engine, and React workstation frontend. The platform remains local-first and Termux-compatible (SQLite + durable SQL-backed task queue without requiring Redis or Docker), while supporting PostgreSQL and Docker deployments.
+
+## Completed in ARGUS 2.0
+
+- [x] **Schema Migrations (`app/core/migrations.py`, `alembic/`):** Idempotent startup migrations (`schema_migrations` version tracking + safe `ALTER TABLE` upgrades for existing SQLite/PostgreSQL databases) and Alembic configuration.
+- [x] **Universal Target Intelligence (`app/services/targets.py`):** Expanded parser supporting `domain`, `ip`, `url`, `email`, `username`, `name`, `organization`, `phone`, `crypto`, `hash` (MD5/SHA-1/SHA-256), `cert` (SHA-256 TLS fingerprint), `asn`, and `image`, with ambiguity detection and candidate disambiguation. Multi-target investigations via `InvestigationTarget`.
+- [x] **Adaptive Intelligence Engine & Durable Queue (`app/services/planner.py`, `app/services/runner.py`):** Priority-scored SQL-backed `InvestigationTask` queue supporting `quick`, `standard`, `deep`, `targeted`, `monitoring`, and `manual` modes, hop/task budgets, SHA-256 task deduplication, `ProviderCache` TTL caching, transient retries, per-provider rate limiting, crash recovery, and Pause / Resume / Cancel controls.
+- [x] **Real-time Event Streaming (`app/services/events.py`):** Server-Sent Events (`GET /api/v1/investigations/{id}/events`) pushing live task progress and planner scheduling to the React workspace without reloads.
+- [x] **Expanded Collector Ecosystem (`app/collectors/indicators_osint.py`, `registry.py`):** Added `network.asn` (RIPEstat BGP/holder/abuse), `threat.hash` (MalwareBazaar/hash intel), `cert.ct` (crt.sh fingerprint lookup), `web.url` (safe pinned-IP URL metadata & indicator extraction), `org.public_profile` (GitHub org + Wikipedia), and `threat.vuln_intel` (CISA KEV catalog), raising built-in modules to 30 with reliability, rate-limit, credential, and freshness metadata.
+- [x] **Evidence Provenance & Contradiction Engine (`app/services/correlation.py`, `app/services/contradictions.py`):** Immutable versioned observations (`version`, `freshness_status`, `source_reliability`, `observation_tier`), relationship first-seen/last-seen tracking, and automatic contradiction detection (historical drift, DNS vs RDAP NS mismatch, disjoint org names, identity attribute conflicts, stale/fresh mixes).
+- [x] **Probabilistic Entity Resolution (`app/services/resolution.py`):** Multi-signal weighted matching (exact, apex domain, email-domain/handle, social handle, image SHA-256 & perceptual dHash Hamming distance, org/person similarity, temporal coexistence) with anti-conflation penalties for shared CDN/cloud ASNs and reversible analyst Accept / Reject / Undo decisions.
+- [x] **Knowledge Graph 2.0 (`app/services/graph_engine.py`, `GraphPage.tsx`):** Visualization modes (`standard`, `clusters`, `infrastructure`, `identity`, `evidence`), confidence filtering, server-side pagination, BFS shortest-path finder, Brandes betweenness & degree centrality, connected components, orphan/bridge detection, and full `Entity -> Relationship -> Evidence -> Source` drill-down.
+- [x] **Competing Hypotheses & AI Analyst 2.0 (`app/services/analysis.py`):** Evidence-cited competing hypothesis generation (`Hypothesis` CRUD), untrusted-data prompt-injection framing, validated `proposed_actions`, and contradiction/timeline/graph Q&A.
+- [x] **Temporal Intelligence & Monitoring (`app/services/temporal.py`):** `InvestigationSnapshot` hashing and diffing (`ChangeEvent` with `observation_absent` caveats), unified timeline, and configurable `MonitoringSchedule`.
+- [x] **Collections, NL Search & 15-Section Reports (`app/services/search_nl.py`, `app/services/reporting.py`):** Owner-scoped `InvestigationCollection` comparison, safe parameterized NL search (`/api/v1/search/nl`), saved searches, analyst annotations, and 15-section JSON/CSV/HTML/Markdown/PDF exports with PII redaction (`?redact=true`).
+- [x] **Isolated Plugin SDK Runtime (`app/services/plugins.py`):** Manifest validation (`schema_version`, strict permission allowlist) and isolated subprocess worker execution (`python -I` with stripped environment and timeout) without importing third-party code into the API process.
+
+## Outstanding / future production hardening
+
+- [ ] Distributed multi-worker queue (e.g. Celery/Redis or PostgreSQL `SKIP LOCKED` workers) for horizontal multi-node scaling.
+- [ ] MFA / SSO, password reset workflow, and encrypted secret vault integration.
+- [ ] Container/seccomp OS-level sandbox around isolated plugin subprocesses for untrusted multi-tenant plugins.
+
+## Verification performed (2026-12-07)
+
+- Backend test suite: `backend/.venv/Scripts/python.exe -m pytest -q` (existing + `tests/test_evolution.py`).
+- Frontend tests & build: `cd frontend && npm test && npm run build`.

@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { SearchPage, ReportsPage } from '../pages/UtilityPages'
+import { AnalystPage } from '../pages/AnalystPage'
+import { ModulesPage } from '../pages/ModulesPage'
+import { FindingGuideModal } from '../components/FindingGuideModal'
+import { AIModePanel } from '../components/AIModePanel'
+
+function wrap(ui: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
+describe('ARGUS 2.0 Frontend Components', () => {
+  it('renders SearchPage with NL Query mode switch and example prompts', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
+    render(wrap(<SearchPage />))
+    const nlBtn = screen.getByRole('button', { name: /NL Query/i })
+    fireEvent.click(nlBtn)
+    expect(screen.getByText(/Show entities that appear in more than one investigation/i)).toBeInTheDocument()
+  })
+
+  it('renders ReportsPage with PII redaction toggle', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
+    render(wrap(<ReportsPage />))
+    const checkbox = screen.getByRole('checkbox')
+    expect(checkbox).not.toBeChecked()
+    fireEvent.click(checkbox)
+    expect(checkbox).toBeChecked()
+  })
+
+  it('renders AnalystPage with hypothesis and contradiction prompt chips', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
+    render(wrap(<AnalystPage />))
+    expect(screen.getByText(/What evidence contradicts current hypotheses\?/i)).toBeInTheDocument()
+    expect(screen.getByText(/Generate competing hypotheses and missing evidence/i)).toBeInTheDocument()
+  })
+
+  it('renders ModulesPage with Isolated Plugin SDK section', () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ modules: [], provider_integrations: [], plugins: [] }) }))
+    render(wrap(<ModulesPage />))
+    expect(screen.getByText(/Isolated Plugin SDK/i)).toBeInTheDocument()
+  })
+
+  it('renders FindingGuideModal with probability tier, how-to-find steps, and breach removal instructions', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        entity: {
+          id: 42,
+          type: 'breach',
+          value: 'ExampleBreach',
+          label: 'ExampleBreach',
+          confidence: 0.94,
+          probability_level: 'confirmed',
+          probability_label: 'Confirmed (94%)',
+          probability_factors: ['Multi-source agreement across 2 sources'],
+          data: {
+            provider: 'XposedOrNot',
+            domain: 'example.org',
+            xposed_records: 500000,
+            data_classes: ['Passwords', 'Email addresses'],
+            remediation: {
+              severity: 'critical',
+              immediate_actions: ['Rotate the password immediately.'],
+              removal_channels: [{ target: 'XposedOrNot Privacy Shield', url: 'https://xposedornot.com/shield', action: 'Activate shield.' }],
+              reality_note: 'Suppression stops public lookup only.',
+            },
+          },
+        },
+        how_to_find: {
+          discovered_by_modules: ['email.breaches'],
+          steps: ['Queried XposedOrNot public breach analytics API for example.org.'],
+          verification_links: [{ label: 'XposedOrNot Check', url: 'https://xposedornot.com/' }],
+          commands: ['curl -s https://api.xposedornot.com/v1/breaches'],
+          evidence_trail: [],
+        },
+      }),
+    }))
+
+    render(wrap(<FindingGuideModal investigationId={1} entityId={42} onClose={() => {}} />))
+    expect(await screen.findByText(/Confirmed \(94%\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Queried XposedOrNot public breach analytics API/i)).toBeInTheDocument()
+    expect(screen.getByText(/XposedOrNot Privacy Shield/i)).toBeInTheDocument()
+    expect(screen.getByText(/curl -s https:\/\/api\.xposedornot\.com/i)).toBeInTheDocument()
+  })
+
+  it('renders AIModePanel with Manual, Hybrid, and Full AI modes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        investigation_id: 1,
+        ai_mode: 'ai_only',
+        endpoint_configured: false,
+        endpoint_allowed: false,
+        cli_hint: 'argus ai build-prompts 1',
+        mcp_command: 'argus mcp',
+        tasks: [],
+      }),
+    }))
+
+    render(wrap(<AIModePanel investigationId={1} />))
+    expect(await screen.findByText(/Endpoint blocked in Full AI/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Manual/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Hybrid/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Full AI \(Agent\)/i })).toBeInTheDocument()
+  })
+})

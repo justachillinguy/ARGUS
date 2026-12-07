@@ -1,0 +1,420 @@
+import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { api, AIInteractionMode, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
+import { Card } from '../components/ui/Card'
+import { Badge } from '../components/ui/Badge'
+import { Button } from '../components/ui/Button'
+import { Input } from '../components/ui/Input'
+import { EmptyState } from '../components/EmptyState'
+
+const statusClass: Record<string, string> = {
+  running: 'status-running', pending: 'status-pending', paused: 'status-warning',
+  completed: 'status-completed', partially_completed: 'status-warning', failed: 'status-failed', cancelled: 'status-muted',
+}
+
+type Candidate = { target_type: TargetType; normalized: string; confidence: number; reason: string }
+type DetectedTarget = { target_type: TargetType; normalized: string; ambiguous?: boolean; interpretation?: string; candidates?: Candidate[] }
+
+export function InvestigationsPage() {
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const prefillType = (params.get('targetType') as TargetType) || 'domain'
+  const prefillTarget = params.get('target') || ''
+  const prefillTitle = params.get('title') || ''
+  const [creating, setCreating] = useState(params.get('new') === '1')
+  const [omniInput, setOmniInput] = useState('')
+  const [omniError, setOmniError] = useState('')
+  const [omniDetected, setOmniDetected] = useState<DetectedTarget | null>(null)
+  const [filter, setFilter] = useState('all')
+  const [search, setSearch] = useState('')
+  const [showHidden, setShowHidden] = useState(false)
+  const [showCollections, setShowCollections] = useState(false)
+  const [collectionName, setCollectionName] = useState('')
+  const [selectedInvIds, setSelectedInvIds] = useState<number[]>([])
+  const [activeCollectionId, setActiveCollectionId] = useState<number | null>(null)
+
+  const queryClient = useQueryClient()
+  const { data, isLoading } = useQuery({
+    queryKey: ['investigations', showHidden],
+    queryFn: () => api<{items: Investigation[]; total: number; hidden_count?: number}>(`/api/v1/investigations?include_hidden=${showHidden}`),
+    refetchInterval: 10000,
+  })
+  const { data: collections } = useQuery({ queryKey: ['collections'], queryFn: () => api<{items: any[]}>('/api/v1/collections'), enabled: showCollections })
+  const { data: comparison } = useQuery({ queryKey: ['collection-compare', activeCollectionId], queryFn: () => api<any>(`/api/v1/collections/${activeCollectionId}/compare`), enabled: !!activeCollectionId })
+
+  useEffect(() => {
+    if (params.get('new') === '1') setCreating(true)
+  }, [params])
+
+  const closeModal = () => {
+    setCreating(false)
+    if (params.has('new')) setParams({})
+  }
+
+  const create = useMutation({
+    mutationFn: async (body: any) => {
+      const created = await api<Investigation>('/api/v1/investigations', { method: 'POST', body: JSON.stringify(body) })
+      if (body._autoRun) {
+        await api(`/api/v1/investigations/${created.id}/run`, { method: 'POST', body: JSON.stringify({ mode: body.mode || 'standard' }) })
+      }
+      return created
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ['investigations'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      closeModal()
+      navigate(`/investigations/${created.id}`)
+    },
+  })
+
+  const createCollection = useMutation({
+    mutationFn: () => api('/api/v1/collections', { method: 'POST', body: JSON.stringify({ name: collectionName, investigation_ids: selectedInvIds }) }),
+    onSuccess: (res: any) => {
+      setCollectionName('')
+      setSelectedInvIds([])
+      setActiveCollectionId(res.id)
+      queryClient.invalidateQueries({ queryKey: ['collections'] })
+    },
+  })
+
+  const toggleHide = useMutation({
+    mutationFn: ({ id, hide }: { id: number; hide: boolean }) =>
+      api(`/api/v1/investigations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_hidden: hide, exclude_from_correlation: hide }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['investigations'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+  })
+
+  const deleteInv = useMutation({
+    mutationFn: (id: number) => api(`/api/v1/investigations/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['investigations'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+  })
+
+  const launchTarget = (targetType: TargetType, normalized: string) => {
+    if (targetType === 'email') {
+      navigate(`/investigations?new=1&targetType=email&target=${encodeURIComponent(normalized)}&title=${encodeURIComponent(`Email OSINT: ${normalized}`)}`)
+      return
+    }
+    create.mutate({
+      title: `${targetType.toUpperCase()} OSINT: ${normalized}`,
+      description: 'Launched via universal indicator parser.',
+      target_type: targetType,
+      target: normalized,
+      mode: 'standard',
+      authorization_confirmed: true,
+      _autoRun: true,
+    })
+  }
+
+  const quickLaunch = async (event: FormEvent) => {
+    event.preventDefault()
+    const q = omniInput.trim()
+    if (!q) return
+    setOmniError('')
+    setOmniDetected(null)
+    try {
+      const detected = await api<DetectedTarget>(`/api/v1/targets/detect?q=${encodeURIComponent(q)}`)
+      if (detected.ambiguous && (detected.candidates?.length || 0) > 1) {
+        setOmniDetected(detected)
+        return
+      }
+      launchTarget(detected.target_type, detected.normalized)
+    } catch (err: any) {
+      setOmniError(err.message || 'Could not detect indicator type')
+    }
+  }
+
+  const items = (data?.items || []).filter((item) => (filter === 'all' || item.status === filter) && `${item.title} ${item.target} ${item.target_type} ${item.mode || ''}`.toLowerCase().includes(search.toLowerCase()))
+
+  return <div className="page-stack">
+    <div className="page-heading">
+      <div><div className="eyebrow">INTELLIGENCE WORKSPACES</div><h1>Investigations</h1><p>Universal indicator detection, adaptive multi-hop collection, and cross-investigation collections.</p></div>
+      <div className="workspace-actions">
+        <Button variant="secondary" onClick={() => setShowCollections(!showCollections)}><FolderKanban size={15}/> {showCollections ? 'Hide collections' : 'Collections & compare'}</Button>
+        <Button onClick={() => setCreating(true)}><Plus size={16}/> New investigation</Button>
+      </div>
+    </div>
+
+    <Card className="omni-card">
+      <form className="omni-form" onSubmit={quickLaunch}>
+        <Sparkles size={16}/>
+        <Input value={omniInput} onChange={(e) => { setOmniInput(e.target.value); setOmniDetected(null) }} placeholder="Paste any indicator: domain, IP, URL, AS13335, SHA-256 hash/cert, Organization, Name, @username, email, +phone, crypto, or image URL..."/>
+        <Button type="submit" disabled={create.isPending || omniInput.trim().length < 2}>
+          <Radar size={15}/> {create.isPending ? 'Launching...' : 'Auto-investigate'}
+        </Button>
+      </form>
+      {omniDetected && (
+        <div className="disambig-box">
+          <div><b>Interpreted as: {omniDetected.interpretation}</b><small>Multiple indicator types are plausible — select one to launch:</small></div>
+          <div className="pivot-chips">
+            {(omniDetected.candidates || []).map((c, idx) => (
+              <button key={idx} className="pivot-btn" onClick={() => launchTarget(c.target_type, c.normalized)}>
+                [{c.target_type}] {c.normalized} ({Math.round(c.confidence * 100)}%) — {c.reason}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {omniError && <div className="error-message">{omniError}</div>}
+    </Card>
+
+    {showCollections && (
+      <Card className="evidence-card">
+        <div className="card-heading"><div><h2>Investigation collections & comparison</h2><p>Group multiple investigations to identify shared entities, infrastructure, and overlapping assets.</p></div><Badge>{collections?.items?.length || 0} collections</Badge></div>
+        <div className="form-two">
+          <div className="modal-form">
+            <label>Collection name<Input value={collectionName} onChange={(e) => setCollectionName(e.target.value)} placeholder="e.g. Q4 Vendor Perimeter"/></label>
+            <div className="collection-pick-list">
+              {(data?.items || []).slice(0, 12).map((inv) => (
+                <label key={inv.id} className="consent-line">
+                  <input type="checkbox" checked={selectedInvIds.includes(inv.id)} onChange={(e) => setSelectedInvIds(e.target.checked ? [...selectedInvIds, inv.id] : selectedInvIds.filter((x) => x !== inv.id))}/>
+                  <span>{inv.title} (<code>{inv.target}</code>)</span>
+                </label>
+              ))}
+            </div>
+            <Button size="sm" disabled={!collectionName.trim() || selectedInvIds.length < 2 || createCollection.isPending} onClick={() => createCollection.mutate()}>
+              Compare {selectedInvIds.length} investigations
+            </Button>
+          </div>
+          <div>
+            {(collections?.items || []).map((c: any) => (
+              <div key={c.id} className="run-item">
+                <div><b>{c.name}</b><small>{c.investigation_ids.length} investigations</small></div>
+                <Button size="sm" variant="secondary" onClick={() => setActiveCollectionId(c.id)}>Compare</Button>
+              </div>
+            ))}
+            {comparison && (
+              <div className="comparison-panel">
+                <b>Shared indicators across “{comparison.collection.name}” ({comparison.shared_indicators.length})</b>
+                {comparison.shared_indicators.length ? comparison.shared_indicators.map((s: any, idx: number) => (
+                  <div key={idx} className="corr-item">
+                    <code>[{s.entity_type}] {s.value}</code>
+                    <small>Appears in {s.investigation_count} investigations: {s.investigations.map((i: any) => i.title).join(', ')}</small>
+                  </div>
+                )) : <small className="muted">No shared entities discovered across the selected investigations yet.</small>}
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
+    )}
+
+    <Card className="list-card">
+      <div className="list-toolbar">
+        <div className="search-input"><Search size={16}/><Input placeholder="Search by title, target, or mode..." value={search} onChange={(e) => setSearch(e.target.value)}/></div>
+        <div className="filter-control"><Filter size={15}/><select value={filter} onChange={(e) => setFilter(e.target.value)}><option value="all">All statuses</option><option value="running">Running</option><option value="pending">Pending</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="partially_completed">Partially completed</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select></div>
+        <button
+          type="button"
+          className={`pivot-btn ${showHidden ? 'active' : ''}`}
+          onClick={() => setShowHidden((v) => !v)}
+          title="Toggle visibility of hidden investigations (hidden investigations are excluded from cross-correlation)"
+        >
+          {showHidden ? <Eye size={13}/> : <EyeOff size={13}/>} {showHidden ? 'Showing hidden' : `Hidden (${data?.hidden_count ?? 0})`}
+        </button>
+        <span className="list-count">{items.length} investigations</span>
+      </div>
+      {isLoading ? <div className="loading-state">Loading investigations...</div> : items.length ? (
+        <div className="investigation-list">
+          {items.map((item) => (
+            <div className="investigation-item" key={item.id}>
+              <Link className="investigation-link-main" to={`/investigations/${item.id}`}>
+                <div className="investigation-symbol"><Radar size={18}/></div>
+                <div className="investigation-main">
+                  <b>{item.title}</b>
+                  <span>{item.target_type.toUpperCase()} <i>·</i> <code>{item.target}</code> <i>·</i> {item.mode || 'standard'}</span>
+                  <small>{item.description || 'No description provided'}</small>
+                </div>
+                <div className="investigation-metrics"><span><b>{item.entities_count}</b><small>ENTITIES</small></span><span><b>{item.evidence_count}</b><small>EVIDENCE</small></span></div>
+                {(item.is_hidden || item.exclude_from_correlation) && <Badge className="status-muted">Hidden · Not correlated</Badge>}
+                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
+                <div className="investigation-updated">{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</div>
+                <ArrowRight className="item-arrow" size={16}/>
+              </Link>
+              <div className="row-action-btns">
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  disabled={toggleHide.isPending}
+                  title={item.is_hidden ? 'Unhide and allow cross-correlation' : 'Hide from list and exclude from cross-correlation'}
+                  onClick={() => toggleHide.mutate({ id: item.id, hide: !item.is_hidden })}
+                >
+                  {item.is_hidden ? <Eye size={12}/> : <EyeOff size={12}/>} {item.is_hidden ? 'Unhide' : 'Hide'}
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn btn-danger-outline"
+                  disabled={deleteInv.isPending}
+                  title="Permanently delete this investigation"
+                  onClick={() => { if (window.confirm(`Delete investigation "${item.title}"? This removes all its entities, evidence, and reports.`)) deleteInv.mutate(item.id) }}
+                >
+                  <Trash2 size={12}/> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : <EmptyState icon={<Radar size={22}/>} title="Nothing here yet" description="Try another filter or launch your first investigation." action={<Button size="sm" onClick={() => setCreating(true)}><Plus size={14}/> New investigation</Button>}/>}
+    </Card>
+
+    {creating && <CreateModal initialType={prefillType} initialTarget={prefillTarget} initialTitle={prefillTitle} onClose={closeModal} onSubmit={(body) => create.mutate(body)} loading={create.isPending} error={create.error?.message}/>}
+  </div>
+}
+
+const TARGET_PLACEHOLDERS: Record<TargetType, string> = {
+  domain: 'example.com',
+  ip: '1.1.1.1',
+  url: 'https://example.com/about',
+  email: 'analyst@example.com',
+  username: 'octocat',
+  name: 'Linus Torvalds',
+  organization: 'Cloudflare, Inc.',
+  phone: '+14155552671',
+  crypto: 'bc1q... or 0x...',
+  hash: 'SHA-256 / SHA-1 / MD5 hex',
+  cert: '64-hex SHA-256 fingerprint',
+  asn: 'AS13335',
+  image: 'https://example.com/photo.jpg (or upload below)',
+}
+
+const SCOPE_DESCRIPTIONS: Record<TargetType, string> = {
+  domain: 'Passive DNS, RDAP, certificate transparency, TLS inspection, web metadata, threat intel, and social/image link extraction.',
+  ip: 'IP RDAP, reverse DNS, geolocation/ASN, Shodan InternetDB, OTX/Tor/Feodo threat intel, and common port checks.',
+  url: 'Safe pinned-IP HTTP inspection for headers, page title, emails, and OpenGraph images.',
+  email: 'MX/SPF/DMARC, public breach exposure feeds, signed-up platforms, social search, and app correlation.',
+  username: 'Public platform enumeration, social search, commit leaks, possible names, and avatars.',
+  name: 'Public GitHub/Wikipedia/web identity search and candidate username permutation.',
+  organization: 'GitHub organization search, public domains, contact emails, and Wikipedia summary.',
+  phone: 'International carrier, region, line type, timezones, and public web mention discovery.',
+  crypto: 'Bitcoin, Ethereum, Litecoin, Dogecoin, or Solana balance, tokens, and counterparty tracing.',
+  hash: 'Cryptographic hash classification and authorized MalwareBazaar / ThreatFox lookup.',
+  cert: 'Certificate Transparency log lookup by SHA-256 certificate fingerprint.',
+  asn: 'RIPEstat AS holder, announced BGP prefixes, and authoritative abuse contacts.',
+  image: 'EXIF camera/software tags, GPS coordinates, MD5/SHA-256/dHash, and reverse-image pivots.',
+}
+
+function CreateModal({
+  initialType = 'domain',
+  initialTarget = '',
+  initialTitle = '',
+  onClose,
+  onSubmit,
+  loading,
+  error,
+}: {
+  initialType?: TargetType; initialTarget?: string; initialTitle?: string;
+  onClose: () => void; onSubmit: (body: any) => void; loading: boolean; error?: string
+}) {
+  const [title, setTitle] = useState(initialTitle)
+  const [description, setDescription] = useState('')
+  const [targetType, setTargetType] = useState<TargetType>(initialType)
+  const [target, setTarget] = useState(initialTarget)
+  const [mode, setMode] = useState<InvestigationMode>('standard')
+  const [aiMode, setAiMode] = useState<AIInteractionMode>('hybrid')
+  const [maxHops, setMaxHops] = useState(2)
+  const [secondaryRaw, setSecondaryRaw] = useState('')
+  const [authorized, setAuthorized] = useState(false)
+  const [autoRun, setAutoRun] = useState(true)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [uploaded, setUploaded] = useState<UploadedImage | null>(null)
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setUploading(true)
+    setUploadError('')
+    try {
+      const info = await uploadInvestigationImage(file)
+      setUploaded(info)
+      setTarget(info.target)
+      if (!title) setTitle(`Image OSINT: ${info.original_name}`)
+    } catch (err: any) {
+      setUploadError(err.message || 'Image upload failed')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    const secondary_targets: { target_type: TargetType; target: string }[] = []
+    for (const line of secondaryRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 10)) {
+      try {
+        const det = await api<{ target_type: TargetType; normalized: string }>(`/api/v1/targets/detect?q=${encodeURIComponent(line)}`)
+        secondary_targets.push({ target_type: det.target_type, target: det.normalized })
+      } catch {
+        // Ignore invalid optional secondary line; backend validates primary
+      }
+    }
+    onSubmit({
+      title, description, target_type: targetType, target, mode, ai_mode: aiMode, max_hops: maxHops,
+      secondary_targets, authorization_confirmed: authorized, _autoRun: autoRun,
+    })
+  }
+
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-heading"><div><div className="eyebrow">NEW WORKSPACE</div><h2>Create investigation</h2><p>Select target, investigation mode, and hop budget.</p></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>
+    <form className="modal-form" onSubmit={submit}>
+      <label>Investigation title<Input required minLength={2} maxLength={180} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Example: Target footprint & correlations"/></label>
+      <div className="form-two">
+        <label>Target type
+          <select className="input" value={targetType} onChange={(e) => { setTargetType(e.target.value as TargetType); setTarget(''); setUploaded(null); setAuthorized(false) }}>
+            <option value="domain">Domain</option>
+            <option value="ip">Public IP</option>
+            <option value="url">Public URL</option>
+            <option value="asn">ASN (BGP Prefixes)</option>
+            <option value="cert">TLS Cert Fingerprint</option>
+            <option value="hash">File Hash (MD5/SHA1/SHA256)</option>
+            <option value="email">Email (Breaches + Platforms)</option>
+            <option value="username">Username (Social + Leaks)</option>
+            <option value="name">Full Name / Person</option>
+            <option value="organization">Organization</option>
+            <option value="phone">Phone Number</option>
+            <option value="crypto">Crypto Wallet</option>
+            <option value="image">Image (EXIF + GPS + Hashes)</option>
+          </select>
+        </label>
+        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={TARGET_PLACEHOLDERS[targetType]}/></label>
+      </div>
+      <div className="form-two">
+        <label>Investigation mode
+          <select className="input" value={mode} onChange={(e) => setMode(e.target.value as InvestigationMode)}>
+            <option value="quick">Quick Scan (Hop 0, fast)</option>
+            <option value="standard">Standard Investigation (Balanced)</option>
+            <option value="deep">Deep Investigation (Multi-hop pivots)</option>
+            <option value="targeted">Targeted Investigation</option>
+            <option value="monitoring">Continuous Monitoring (Bypass cache)</option>
+            <option value="manual">Manual Investigation (Analyst pivots)</option>
+          </select>
+        </label>
+        <label>ARGUS AI Mode
+          <select className="input" value={aiMode} onChange={(e) => setAiMode(e.target.value as AIInteractionMode)}>
+            <option value="hybrid">Hybrid (Human + LLM Endpoint)</option>
+            <option value="ai_only">Full AI (Agent Task Prompts · No Endpoint)</option>
+            <option value="manual">Manual (Human Analyst Only)</option>
+          </select>
+        </label>
+      </div>
+      <label>Max pivot hops (0–4)
+        <Input type="number" min={0} max={4} value={maxHops} onChange={(e) => setMaxHops(Number(e.target.value))}/>
+      </label>
+      {targetType === 'image' && <div className="image-upload-box"><label className="upload-trigger"><Upload size={15}/><span>{uploading ? 'Uploading & verifying image...' : 'Upload local image (JPEG, PNG, WebP, GIF, TIFF)'}</span><input type="file" accept="image/*" onChange={handleFile} hidden/></label>{uploaded && <div className="upload-preview"><img src={mediaUrl(uploaded.filename)} alt={uploaded.original_name}/><div><b>{uploaded.original_name}</b><small>{uploaded.format} · {uploaded.width}×{uploaded.height} · {(uploaded.size_bytes / 1024).toFixed(1)} KB</small></div></div>}{uploadError && <div className="error-message">{uploadError}</div>}</div>}
+      <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
+      <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
+      {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own this email address or have explicit authorization to assess its public exposure and registered platforms.</span></label>}
+      <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>
+      <div className="scope-note"><span>COLLECTION SCOPE</span><p>{SCOPE_DESCRIPTIONS[targetType]}</p></div>
+      {error && <div className="error-message">{error}</div>}
+      <div className="modal-actions"><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" disabled={loading || uploading || (targetType === 'email' && !authorized)}>{loading ? 'Creating...' : autoRun ? 'Create & run' : 'Create workspace'}<ArrowRight size={15}/></Button></div>
+    </form>
+  </div></div>
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://argus.local/schemas/plugin-manifest-1.0.json",
+  "title": "ARGUS Plugin Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "name", "version", "author", "description", "supported_entities", "permissions", "execution", "result_schema"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,100}$"},
+    "name": {"type": "string", "minLength": 2, "maxLength": 120},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "author": {"type": "string", "maxLength": 120},
+    "description": {"type": "string", "maxLength": 1000},
+    "supported_entities": {"type": "array", "items": {"enum": ["domain", "subdomain", "ip", "asn", "organization", "email", "url", "hash", "technology"]}, "uniqueItems": true},
+    "required_api_keys": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,80}$"}, "uniqueItems": true},
+    "permissions": {"type": "array", "items": {"type": "string", "maxLength": 150}, "uniqueItems": true},
+    "execution": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "timeout_seconds", "max_response_bytes"],
+      "properties": {
+        "mode": {"const": "isolated-worker"},
+        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
+        "max_response_bytes": {"type": "integer", "minimum": 1024, "maximum": 5000000}
+      }
+    },
+    "result_schema": {"const": "argus-evidence-v1"}
+  }
+}

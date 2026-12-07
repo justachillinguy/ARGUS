@@ -1,0 +1,164 @@
+from pydantic import BaseModel, Field, field_validator
+from typing import Any, Literal
+
+
+TARGET_TYPES = Literal[
+    "domain",
+    "ip",
+    "url",
+    "email",
+    "username",
+    "name",
+    "organization",
+    "image",
+    "phone",
+    "crypto",
+    "hash",
+    "cert",
+    "asn",
+]
+
+INVESTIGATION_MODES = Literal["quick", "standard", "deep", "targeted", "monitoring", "manual"]
+AI_INTERACTION_MODES = Literal["manual", "hybrid", "ai_only"]
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=12, max_length=200)
+    display_name: str = Field(min_length=2, max_length=120)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class SecondaryTargetInput(BaseModel):
+    target_type: TARGET_TYPES
+    target: str = Field(min_length=2, max_length=500)
+
+
+class InvestigationCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=4000)
+    target_type: TARGET_TYPES
+    target: str = Field(min_length=2, max_length=500)
+    authorization_confirmed: bool = False
+    mode: INVESTIGATION_MODES = "standard"
+    ai_mode: AI_INTERACTION_MODES = "hybrid"
+    max_hops: int = Field(default=2, ge=0, le=4)
+    max_tasks: int = Field(default=40, ge=1, le=200)
+    secondary_targets: list[SecondaryTargetInput] = Field(default_factory=list, max_length=20)
+    scope_notes: str = Field(default="", max_length=1000)
+
+    @field_validator("target")
+    @classmethod
+    def clean_target(cls, value: str) -> str:
+        return value.strip()
+
+
+class InvestigationRunRequest(BaseModel):
+    mode: INVESTIGATION_MODES | None = None
+    max_hops: int | None = Field(default=None, ge=0, le=4)
+    max_tasks: int | None = Field(default=None, ge=1, le=200)
+    module_ids: list[str] | None = None
+
+
+class InvestigationUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = Field(default=None, max_length=4000)
+    is_hidden: bool | None = None
+    exclude_from_correlation: bool | None = None
+
+
+class TargetAddRequest(BaseModel):
+    target_type: TARGET_TYPES | None = None
+    target: str = Field(min_length=2, max_length=500)
+
+
+class AIQuery(BaseModel):
+    question: str = Field(min_length=2, max_length=2000)
+
+
+class ResolutionDecisionRequest(BaseModel):
+    decision: Literal["accepted", "rejected", "proposed"]
+
+
+class ContradictionUpdateRequest(BaseModel):
+    status: Literal["unresolved", "reviewed", "resolved"]
+    resolution_note: str = Field(default="", max_length=2000)
+
+
+class HypothesisCreateRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=220)
+    description: str = Field(min_length=3, max_length=4000)
+    hypothesis_type: str = Field(default="analyst", max_length=64)
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    supporting_evidence_ids: list[int] = Field(default_factory=list)
+    contradictory_evidence_ids: list[int] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+    recommended_steps: list[str] = Field(default_factory=list)
+
+
+class HypothesisUpdateRequest(BaseModel):
+    status: Literal["active", "confirmed", "refuted", "archived"] | None = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class MonitoringScheduleRequest(BaseModel):
+    interval_minutes: int = Field(default=360, ge=5, le=43200)
+    budget_tasks: int = Field(default=20, ge=1, le=100)
+    enabled: bool = True
+
+
+class CollectionCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    investigation_ids: list[int] = Field(default_factory=list)
+
+
+class AnnotationCreateRequest(BaseModel):
+    target_kind: Literal["investigation", "entity", "relationship", "evidence", "hypothesis"] = "investigation"
+    target_id: int | None = None
+    note: str = Field(min_length=1, max_length=4000)
+    tags: list[str] = Field(default_factory=list, max_length=15)
+
+
+class SavedSearchCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    query_text: str = Field(min_length=2, max_length=500)
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class NLSearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=500)
+
+
+class PluginRegisterRequest(BaseModel):
+    manifest: dict[str, Any]
+    entrypoint: str = Field(default="", max_length=255)
+    enabled: bool = True
+
+
+class AIModeUpdateRequest(BaseModel):
+    ai_mode: AI_INTERACTION_MODES
+
+
+class AITaskPromptBuildRequest(BaseModel):
+    task_goal: str = Field(default="", max_length=1000)
+    target_app: str = Field(default="", max_length=120)
+    task_keys: list[str] = Field(default_factory=list, max_length=12)
+
+
+class AITaskExecuteRequest(BaseModel):
+    via: Literal["agent", "endpoint"] = "agent"
+    agent_name: str = Field(default="argus-agent", max_length=100)
+    response_text: str = Field(default="", max_length=24000)
+    proposed_actions: list[dict[str, Any]] = Field(default_factory=list)
+    auto_apply: bool = False
+
+
+class AITaskApproveRequest(BaseModel):
+    decision: Literal["approved", "rejected"] = "approved"
+    action_indices: list[int] | None = None
