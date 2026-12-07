@@ -482,6 +482,9 @@ def build_app_matrix(
                 "play_url": str(cat_meta.get("play_url") or ""),
                 "play_package": str(cat_meta.get("play_package") or ""),
                 "installs": None,
+                "confidence": None,
+                "confidence_basis": "",
+                "verification": "catalog" if cat_meta else "unknown",
                 "probability_level": "moderate",
                 "probability_label": "Moderate (50%)",
             }
@@ -505,6 +508,15 @@ def build_app_matrix(
             row["play_package"] = row["play_package"] or str(d.get("play_package") or "")
             if not row["installs"] and d.get("installs"):
                 row["installs"] = d.get("installs")
+            entity_confidence = d.get("confidence")
+            try:
+                entity_confidence = float(entity_confidence) if entity_confidence is not None else None
+            except (TypeError, ValueError):
+                entity_confidence = None
+            if entity_confidence is not None and (row["confidence"] is None or entity_confidence > row["confidence"]):
+                row["confidence"] = round(entity_confidence, 3)
+                row["confidence_basis"] = str(d.get("confidence_basis") or "")
+                row["verification"] = str(d.get("match_type") or d.get("store") or "reported")
             if d.get("is_game") or "game" in row["category"].lower():
                 row["is_game"] = True
             if d.get("play_games_oauth_required"):
@@ -571,6 +583,15 @@ def build_app_matrix(
                     row["data_classes"].append(dc)
 
     for row in rows.values():
+        if row["confidence"] is None:
+            if row["play_package"] and _service_key(row["service"]).lower() in IMPORTANT_BY_KEY:
+                row["confidence"] = 0.9
+                row["confidence_basis"] = "Service resolved from the curated ARGUS app registry; no direct app-store observation was recorded."
+                row["verification"] = "curated_catalog"
+            else:
+                row["confidence"] = 0.5
+                row["confidence_basis"] = "Service name observed without a corroborated store listing."
+                row["verification"] = "unverified"
         has_email = bool(row["emails"] and ("email" in row["matched_by"] or "email_linked_account" in row["matched_by"]))
         has_user = bool(row["usernames"] and "username" in row["matched_by"])
         if has_email and has_user:

@@ -141,6 +141,7 @@ export type AppMatrixRow = {
   account_status_label?: string;
   breaches: BreachDetailItem[]; data_classes: string[];
   store_url?: string; play_url?: string; play_package?: string; installs?: number;
+  confidence?: number | null; confidence_basis?: string; verification?: string;
   probability_level?: string; probability_label?: string;
 }
 export type Correlations = {

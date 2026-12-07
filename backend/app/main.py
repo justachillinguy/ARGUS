@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from app.collectors.apps_catalog import important_app_categories, search_important_apps
 from app.collectors.apps_osint import (
-    fetch_live_play_app, lookup_public_app, play_catalog_stats, search_all_play_store, search_play_catalog,
+    annotate_catalog_row, fetch_live_play_app, lookup_public_app, play_catalog_stats,
+    search_all_play_store, search_play_catalog,
 )
 from app.collectors.base import CollectionResult, entity as make_entity, evidence as make_evidence
 from app.collectors.registry import public_module_catalog
@@ -363,9 +364,21 @@ def apps_catalog(
     limit: int = Query(30, ge=1, le=100),
     user: User = Depends(get_current_user),
 ):
-    stats = play_catalog_stats()
-    items = search_play_catalog(q, limit=limit)
-    return {**stats, "items": items}
+    warnings: list[str] = []
+    try:
+        stats = play_catalog_stats()
+    except Exception as exc:  # pragma: no cover - defensive
+        stats = {"total_packages": 0, "catalog_available": False}
+        warnings.append(f"Play catalog statistics unavailable: {exc.__class__.__name__}")
+    try:
+        rows = search_play_catalog(q, limit=limit)
+    except Exception as exc:  # pragma: no cover - defensive
+        rows = []
+        warnings.append(f"Play catalog search failed: {exc.__class__.__name__}")
+    if not stats.get("catalog_available"):
+        warnings.append("Verified Google Play catalog dataset is not available in this deployment.")
+    items = [annotate_catalog_row(q, row) for row in rows]
+    return {**stats, "items": items, "warnings": warnings}
 
 
 @app.get("/api/v1/apps/important")
@@ -376,8 +389,16 @@ def important_apps(
     limit: int = Query(120, ge=1, le=200),
     user: User = Depends(get_current_user),
 ):
-    items = search_important_apps(q, category=category, games_only=games_only, limit=limit)
-    return {"total": len(items), "categories": important_app_categories(), "items": items}
+    try:
+        items = search_important_apps(q, category=category, games_only=games_only, limit=limit)
+        return {"total": len(items), "categories": important_app_categories(), "items": items, "warnings": []}
+    except Exception as exc:  # pragma: no cover - defensive
+        return {
+            "total": 0,
+            "categories": [],
+            "items": [],
+            "warnings": [f"Important app registry lookup failed: {exc.__class__.__name__}"],
+        }
 
 
 @app.get("/api/v1/apps/play-live")
@@ -386,10 +407,34 @@ def apps_play_live(
     limit: int = Query(20, ge=1, le=50),
     user: User = Depends(get_current_user),
 ):
-    stats = play_catalog_stats()
-    items = search_all_play_store(q, limit=limit)
-    live_app = fetch_live_play_app(q) if ("." in q and " " not in q) else None
-    return {"total": len(items), "catalog_size": stats["total_packages"], "live_app": live_app, "items": items}
+    warnings: list[str] = []
+    try:
+        stats = play_catalog_stats()
+    except Exception as exc:  # pragma: no cover - defensive
+        stats = {"total_packages": 0, "catalog_available": False}
+        warnings.append(f"Play catalog statistics unavailable: {exc.__class__.__name__}")
+    try:
+        items = search_all_play_store(q, limit=limit)
+    except Exception as exc:  # pragma: no cover - defensive
+        items = []
+        warnings.append(f"Live Play search failed: {exc.__class__.__name__}")
+    live_app = None
+    if "." in q and " " not in q:
+        try:
+            live_app = fetch_live_play_app(q)
+        except Exception as exc:  # pragma: no cover - defensive
+            warnings.append(f"Live Play listing lookup failed: {exc.__class__.__name__}")
+    unverified = sum(1 for item in items if not item.get("verified", False))
+    if unverified:
+        warnings.append(f"{unverified} result(s) could not be live-verified and carry a reduced confidence.")
+    return {
+        "total": len(items),
+        "catalog_size": stats["total_packages"],
+        "live_app": live_app,
+        "items": items,
+        "unverified_count": unverified,
+        "warnings": warnings,
+    }
 
 
 @app.get("/api/v1/dorks")

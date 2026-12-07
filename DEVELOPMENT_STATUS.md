@@ -28,13 +28,28 @@ ARGUS 2.0 (Adaptive Intelligence Engine) has been implemented across the backend
 - [x] **Palantir Multi-INT Fusion & Image2Location Engine (`services/image_geolocation.py`, `services/palantir_fusion.py`, `image_osint.py`, `PalantirImageGeoPanel.tsx`):** Evidence-cited GeoINT/IMINT + SocMINT + CybINT fusion, EXIF/XMP/DJI telemetry, timezone longitude bands, solar chronolocation geometry, Nominatim/Wikipedia GeoSearch, calibrated confidence scoring with contradiction penalties, Street View/SunCalc/Overpass verification links, and AI Mode/MCP/CLI integration.
 - [x] **Google GAIA ID & Universal Breach Correlation (`google_osint.py`, `breach_osint.py`, `portability.py`, `targets.py`):** `google.gaia` collector & `gaia` target type correlating GAIA IDs with Maps Contributor, Blogger, Play Developer apps & authorized Play Games played apps; `breach.universal` extending HIBP, XposedOrNot & Hudson Rock Cavalier telemetry across domains, usernames, organizations, IPs, URLs, and phones; portable JSON Export All / Import bundles; smart URL/domain coercion & instant Investigation ID prompt copy.
 
+## Completed in app-store accuracy pass (2026-12-07)
+
+- [x] **Cross-store attribution fix (`apps_osint.py`):** Google Play packages are no longer attached to Apple App Store records by list position. Identity is asserted only on name+developer corroboration or a curated mapping; otherwise the Play package stays empty. Fixes *TikTok → com.instagram.airwave* class of errors.
+- [x] **Ranked catalog search (`apps_osint.search_play_catalog`):** match-quality ranking (exact package/name, name+developer, prefix, developer, secondary, fuzzy) then install count, replacing early-break arbitrary order.
+- [x] **Relevance filtering:** token-level relevance drops fuzzy search noise (e.g. *Canvas by Instructure* for `canva`).
+- [x] **Honest confidence & provenance:** every app record carries `store`, `match_type`, `verified`, `confidence`, `confidence_basis`, `provenance`; unverifiable results are `verified=False` with reduced confidence and are excluded from findings below `MIN_REPORTABLE_CONFIDENCE = 0.68`.
+- [x] **App matrix confidence (`analysis.build_app_matrix`):** rows expose `confidence`, `confidence_basis`, `verification`; workspace shows *Unverified* / *Low confidence* badges.
+- [x] **Apps endpoints always 200 (`main.py`):** `/apps/catalog`, `/apps/important`, `/apps/play-live` degrade gracefully with `warnings` instead of raising.
+- [x] **Audit documentation:** `docs/ARCHITECTURE_AUDIT.md`, `docs/FEATURE_INVENTORY.md`, `docs/TECHNICAL_DEBT.md`, `docs/IMPLEMENTATION_ROADMAP.md`, plus `CHANGELOG.md`.
+- [x] **Regression tests:** `backend/tests/test_apps_attribution.py` (9 tests).
+
 ## Outstanding / future production hardening
 
 - [ ] Distributed multi-worker queue (e.g. Celery/Redis or PostgreSQL `SKIP LOCKED` workers) for horizontal multi-node scaling.
 - [ ] MFA / SSO, password reset workflow, and encrypted secret vault integration.
 - [ ] Container/seccomp OS-level sandbox around isolated plugin subprocesses for untrusted multi-tenant plugins.
+- [ ] Boundary-aware service aliasing in `analysis._service_key` (see `docs/TECHNICAL_DEBT.md` §2).
+- [ ] Evidence-weighted app-matrix probability (see `docs/IMPLEMENTATION_ROADMAP.md` P0.5).
 
 ## Verification performed (2026-12-07)
 
-- Backend test suite: `backend/.venv/Scripts/python.exe -m pytest -q` (existing + `tests/test_evolution.py`).
-- Frontend tests & build: `cd frontend && npm test && npm run build`.
+- Backend test suite: `backend/.venv/Scripts/python.exe -m pytest -q` → **66 passed** (includes `tests/test_apps_attribution.py`).
+- Frontend tests: `cd frontend && npm test` → **12 passed**.
+- Frontend build: `cd frontend && npm run build` → success.
+- Live check: `lookup_public_app("instagram")` returns only `Instagram → com.instagram.android` (`match_type=curated_mapping`); `lookup_public_app("canva")` no longer returns *Canvas by Instructure*.

@@ -105,6 +105,11 @@ argus/
 ## Documentation
 
 - [Architecture, schema and API](docs/ARCHITECTURE.md)
+- [Current-state architecture audit](docs/ARCHITECTURE_AUDIT.md)
+- [Feature inventory (implemented vs. interface-only)](docs/FEATURE_INVENTORY.md)
+- [Technical debt register](docs/TECHNICAL_DEBT.md)
+- [Implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md)
+- [Changelog](CHANGELOG.md)
 - [Security and privacy](docs/SECURITY.md)
 - [Termux installation and operations](docs/TERMUX.md)
 - [Plugin SDK manifest and permissions](docs/PLUGIN_SDK.md)

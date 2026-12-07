@@ -800,6 +800,10 @@ export function WorkspacePage() {
                         <div className="row-actions">
                           <b>{row.service}</b>
                           {row.is_game && <Badge className="status-pending">Game</Badge>}
+                          {row.verification === 'unverified' && <Badge className="status-pending" title={row.confidence_basis || 'No corroborated store listing'}>Unverified</Badge>}
+                          {typeof row.confidence === 'number' && row.confidence < 0.75 && row.verification !== 'unverified' && (
+                            <Badge className="status-pending" title={row.confidence_basis || 'Match confidence'}>Low confidence · {Math.round(row.confidence * 100)}%</Badge>
+                          )}
                         </div>
                         <small>{[row.developer, row.category, row.installs ? `${row.installs.toLocaleString()} installs` : ''].filter(Boolean).join(' · ') || 'Platform / Service'}</small>
                         {row.play_package && <code className="mono">{row.play_package}</code>}
