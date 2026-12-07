@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, AIInteractionMode, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
+import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -326,6 +327,15 @@ function CreateModal({
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [uploaded, setUploaded] = useState<UploadedImage | null>(null)
+  const [copiedSetup, setCopiedSetup] = useState(false)
+  const [showSetupPrompt, setShowSetupPrompt] = useState(false)
+
+  const setupPromptText = buildFullAISetupPrompt({ target, targetType })
+  const copySetupPrompt = () => {
+    navigator.clipboard?.writeText(setupPromptText)
+    setCopiedSetup(true)
+    setTimeout(() => setCopiedSetup(false), 1600)
+  }
 
   const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -397,13 +407,32 @@ function CreateModal({
           </select>
         </label>
         <label>ARGUS AI Mode
-          <select className="input" value={aiMode} onChange={(e) => setAiMode(e.target.value as AIInteractionMode)}>
+          <select className="input" value={aiMode} onChange={(e) => { const next = e.target.value as AIInteractionMode; setAiMode(next); if (next === 'ai_only') setShowSetupPrompt(true) }}>
             <option value="hybrid">Hybrid (Human + LLM Endpoint)</option>
             <option value="ai_only">Full AI (Agent Task Prompts · No Endpoint)</option>
             <option value="manual">Manual (Human Analyst Only)</option>
           </select>
         </label>
       </div>
+      {aiMode === 'ai_only' && (
+        <div className="ai-setup-card">
+          <div className="ai-setup-card-head">
+            <b>Full AI Mode — Agent Setup Prompt &amp; Anti-Drift Guide</b>
+            <div className="row-actions">
+              <button type="button" className="pivot-btn" onClick={() => setShowSetupPrompt((v) => !v)}>
+                {showSetupPrompt ? 'Hide prompt' : 'View prompt'}
+              </button>
+              <button type="button" className="pivot-btn active" onClick={copySetupPrompt}>
+                {copiedSetup ? 'Copied setup prompt!' : 'Copy Agent Setup Prompt'}
+              </button>
+            </div>
+          </div>
+          <small className="muted">
+            Paste this prompt into Claude, ChatGPT, Gemini, Antigravity, Cursor, or your local AI agent so it connects via <code>argus mcp</code> or <code>argus ai</code>, stays anchored to Evidence IDs, and never loses context.
+          </small>
+          {showSetupPrompt && <pre className="ai-setup-pre">{setupPromptText}</pre>}
+        </div>
+      )}
       <label>Max pivot hops (0–4)
         <Input type="number" min={0} max={4} value={maxHops} onChange={(e) => setMaxHops(Number(e.target.value))}/>
       </label>

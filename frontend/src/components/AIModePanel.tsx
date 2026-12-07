@@ -4,6 +4,7 @@ import {
   Bot, Check, ChevronDown, ChevronRight, Copy, Cpu, Hand, Play, Send, Sparkles, Terminal, UserCheck, X,
 } from 'lucide-react'
 import { AIInteractionMode, AIModeWorkspace, AITaskPromptItem, api } from '../lib/api'
+import { buildFullAISetupPrompt, MCP_CLIENT_CONFIG_SNIPPET } from '../lib/aiOnboardingPrompt'
 import { Card } from './ui/Card'
 import { Badge } from './ui/Badge'
 import { Button } from './ui/Button'
@@ -158,6 +159,37 @@ export function AIModePanel({
         <code className="mono ai-cli-chip"><Terminal size={11}/> {ws?.cli_hint || `argus ai build-prompts ${investigationId}`}</code>
         <code className="mono ai-cli-chip">MCP: {ws?.mcp_command || 'argus mcp'}</code>
       </div>
+
+      {activeMode === 'ai_only' && (() => {
+        const setupPrompt = buildFullAISetupPrompt({ investigationId })
+        return (
+          <div className="ai-setup-card">
+            <div className="ai-setup-card-head">
+              <b><Bot size={13}/> Full AI Agent Setup Prompt &amp; Anti-Drift Playbook</b>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="pivot-btn active"
+                  onClick={() => copyText('setup-master', setupPrompt)}
+                >
+                  <Copy size={11}/> {copiedId === 'setup-master' ? 'Copied Setup Prompt!' : 'Copy Master Setup Prompt'}
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  onClick={() => copyText('mcp-json', MCP_CLIENT_CONFIG_SNIPPET)}
+                >
+                  <Terminal size={11}/> {copiedId === 'mcp-json' ? 'Copied MCP JSON!' : 'Copy MCP Config'}
+                </button>
+              </div>
+            </div>
+            <small className="muted">
+              Give the Master Setup Prompt to any external/local AI agent so it follows the strict MCP/CLI loop, cites Evidence IDs (E#), checks contradictions, and never fabricates data or gets lost.
+            </small>
+            <pre className="ai-setup-pre">{setupPrompt}</pre>
+          </div>
+        )
+      })()}
 
       <form className="ai-prompt-builder" onSubmit={handleBuildCustom}>
         <Input

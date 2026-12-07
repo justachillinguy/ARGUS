@@ -123,6 +123,8 @@ describe('ARGUS 2.0 Frontend Components', () => {
 
     render(wrap(<AIModePanel investigationId={1} />))
     expect(await screen.findByText(/Endpoint blocked in Full AI/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Full AI Agent Setup Prompt & Anti-Drift Playbook/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Copy Master Setup Prompt/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Manual/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Hybrid/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Full AI \(Agent\)/i })).toBeInTheDocument()
