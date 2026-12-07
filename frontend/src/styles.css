@@ -184,5 +184,52 @@
 .intel-compare-grid span { display: block; font: 500 8px 'DM Mono', monospace; letter-spacing: .8px; color: #7e93b0; margin-bottom: 5px; }
 @media(max-width:720px){ .intel-ingest-grid, .intel-compare-grid { grid-template-columns: 1fr; } }
 
+/* UI/UX Polish + Touch-Friendly Graph + Deep Social Activity Cards */
+.card { transition: border-color .18s ease, box-shadow .18s ease; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.card-head h3 { font: 650 14px Manrope, sans-serif; margin: 0 0 4px; color: #eef4ff; }
+.muted-copy { font-size: 11px; color: #8da1be; margin: 0; line-height: 1.5; }
+.field-label { display: block; font: 500 9px 'DM Mono', monospace; letter-spacing: .8px; text-transform: uppercase; color: #7c93b5; margin-bottom: 5px; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.page-head h1 { font: 700 25px Manrope, sans-serif; letter-spacing: -.6px; margin: 4px 0 6px; color: #eef4ff; }
+.page-content .card { padding: 18px; }
+.graph-canvas.card { padding: 0; height: 640px; min-height: 560px; }
+.graph-canvas .react-flow { touch-action: none; user-select: none; }
+.graph-toolbar { pointer-events: auto !important; gap: 10px; height: auto; min-height: 46px; padding: 7px 14px; flex-wrap: wrap; background: rgba(11, 18, 30, 0.92); backdrop-filter: blur(10px); }
+.graph-canvas-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.graph-tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: 7px; border: 1px solid #2b3e5b; background: #132035; color: #b9cde8; font: 500 10px 'DM Mono', monospace; transition: .15s; touch-action: manipulation; }
+.graph-tool-btn:hover { background: #1c3152; border-color: #5b94d9; color: #f0f6ff; }
+.graph-tool-btn.active { background: #1d3a5f; border-color: #67a3eb; color: #fff; }
+.custom-graph-node { width: 236px; touch-action: none; user-select: none; cursor: grab; transition: box-shadow .16s ease, transform .14s ease, opacity .16s ease; }
+.custom-graph-node:hover { transform: translateY(-1px); }
+.custom-graph-node:active { cursor: grabbing; }
+.cgn-head-right { display: inline-flex; align-items: center; gap: 5px; }
+.cgn-grip { color: #5c7496; opacity: .75; }
+.graph-layout { grid-template-columns: minmax(0, 1fr) 290px; }
+.react-flow__controls button { width: 32px !important; height: 32px !important; background: #121d2f !important; border-color: #293d5a !important; color: #c8daf4 !important; fill: #c8daf4 !important; }
+.react-flow__controls button:hover { background: #1c2f4d !important; }
+.social-feed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 12px; }
+.social-platform-card { display: grid; gap: 10px; padding: 13px; border-radius: 10px; background: #0d1625; border: 1px solid #24354f; align-content: start; }
+.social-platform-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.social-platform-head b { display: block; font-size: 12px; color: #edf4ff; }
+.social-platform-head small { display: block; font-size: 10px; color: #8399b8; }
+.social-bio { margin: 0; font-size: 11px; line-height: 1.5; color: #c4d3e8; word-break: break-word; }
+.social-posts-list { display: grid; gap: 8px; max-height: 290px; overflow-y: auto; padding-right: 2px; }
+.social-post-item { display: grid; gap: 5px; padding: 9px 10px; border-radius: 8px; background: #09101c; border: 1px solid #1e2d45; }
+.social-post-item p { margin: 0; font-size: 11px; color: #dbe6f7; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.social-post-item small { color: #8ba5c9; font-size: 10px; }
+@media(max-width:980px){
+  .graph-layout { grid-template-columns: 1fr; }
+  .graph-legend { display: block; }
+  .graph-canvas.card { height: 500px; min-height: 460px; }
+}
+@media(max-width:720px){
+  .graph-canvas.card { height: 430px; min-height: 400px; }
+  .graph-tool-btn, .layout-pills button, .workspace-tabs button { min-height: 36px; }
+  .layout-pills { max-width: 100%; overflow-x: auto; }
+  .social-feed-grid { grid-template-columns: 1fr; }
+}
+
+
 
 

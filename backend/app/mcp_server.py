@@ -21,6 +21,8 @@ from app.services.ai_mode import (
 from app.services.analysis import build_correlated_context
 from app.services.decoding import analyze_encodings_and_obfuscation
 from app.services.dorks import compile_dorks_for_target
+from app.services.image_geolocation import analyze_image2location
+from app.services.palantir_fusion import build_palantir_fusion_dossier
 from app.services.intelligence_engine import ingest_intelligence_record, serialize_intelligence_record
 from app.services.runner import execute_investigation, schedule_module_runs
 
@@ -167,6 +169,36 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "argus_run_image2location",
+        "description": "Run Palantir-grade evidence-based Image2Location geolocation (EXIF/XMP/timezone meridian/solar chronolocation/OSM/Wikipedia) on an investigation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "integer"},
+                "image_entity_id": {"type": "integer"},
+                "landmark": {"type": "string"},
+                "sign_text": {"type": "string"},
+                "city_hint": {"type": "string"},
+                "country_hint": {"type": "string"},
+                "shadow_azimuth_deg": {"type": "number"},
+                "shadow_ratio": {"type": "number"},
+                "save_hypotheses": {"type": "boolean"},
+            },
+            "required": ["investigation_id"],
+        },
+    },
+    {
+        "name": "argus_palantir_fusion",
+        "description": "Generate a Palantir Multi-INT OSINT Fusion Dossier (GEOINT + SOCMINT + CYBINT + chronolocation anomalies) for an investigation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "investigation_id": {"type": "integer"},
+            },
+            "required": ["investigation_id"],
+        },
+    },
 ]
 
 
@@ -266,6 +298,24 @@ def handle_tool_call(name: str, args: dict[str, Any]) -> Any:
                 proposed_actions=args.get("proposed_actions"),
                 auto_apply=bool(args.get("auto_apply", False)),
             )
+
+        if name == "argus_run_image2location":
+            clues = {
+                k: args.get(k)
+                for k in ("landmark", "sign_text", "city_hint", "country_hint", "shadow_azimuth_deg", "shadow_ratio")
+                if args.get(k) not in (None, "")
+            }
+            return analyze_image2location(
+                db,
+                inv,
+                image_entity_id=int(args["image_entity_id"]) if args.get("image_entity_id") is not None else None,
+                clues=clues,
+                run_external_lookups=True,
+                save_hypotheses=bool(args.get("save_hypotheses", False)),
+            )
+
+        if name == "argus_palantir_fusion":
+            return build_palantir_fusion_dossier(db, inv)
 
         if name == "argus_run_collector":
             mod_id = str(args["module_id"])

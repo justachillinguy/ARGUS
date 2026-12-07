@@ -1,5 +1,5 @@
 import { ReactNode, useMemo, useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users } from 'lucide-react'
 import { useAuth } from '../store/auth'
 import { setToken } from '../lib/api'
@@ -27,6 +27,11 @@ export function Layout({ children }: { children: ReactNode }) {
   const user = useAuth((state) => state.user)
   const clear = useAuth((state) => state.clear)
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const activeRouteLabel = useMemo(() => {
+    const found = [...nav, ...systemNav].find((item) => item.path === '/' ? pathname === '/' : pathname.startsWith(item.path))
+    return found?.label || 'Workspace detail'
+  }, [pathname])
   const [mobileOpen, setMobileOpen] = useState(false)
   const [search, setSearch] = useState('')
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
@@ -44,7 +49,7 @@ export function Layout({ children }: { children: ReactNode }) {
     {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
     <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>{sidebar}</aside>
     <main className="main-area">
-      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>Intelligence</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
+      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
       <div className="page-content">{children}</div>
       <footer className="footer"><span>ARGUS v0.1.0</span><span>Evidence-first intelligence · Local instance</span><span>Local documentation included</span></footer>
     </main>

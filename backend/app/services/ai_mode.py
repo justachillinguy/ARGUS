@@ -16,6 +16,7 @@ from app.models import (
 )
 from app.services.analysis import _call_configured_llm, build_correlated_context
 from app.services.dorks import compile_dorks_for_target
+from app.services.palantir_fusion import build_palantir_fusion_dossier
 from app.services.runner import schedule_module_runs
 from app.services.targets import detect_target_type, normalize_target
 
@@ -436,6 +437,41 @@ def build_task_prompts(
             db, inv, task_key="ghdb_dorks_and_google_osint",
             title="GHDB Dorks, GHunt Google Ecosystem & Live Play Store OSINT",
             category="dorks", target_app="",
+            prompt_text=prompt_text, context_slice=ctx_slice, suggested_actions=suggested,
+        ))
+
+    # 4c. Palantir Multi-INT Fusion & Image2Location Analysis
+    if want("palantir_image2location_fusion"):
+        fusion = build_palantir_fusion_dossier(db, inv)
+        ctx_slice = {
+            "target": {"value": inv.target, "type": inv.target_type},
+            "disciplines": fusion["disciplines"],
+            "ranked_links": fusion["ranked_links"][:12],
+            "anomalies": fusion["anomalies"],
+            "image2location": fusion["image2location_preview"],
+            "next_best_actions": fusion["next_best_actions"],
+        }
+        suggested = [
+            {"action": "run_module", "module_id": "social.deep_extract", "reason": "Extract public posts, likes, comments, shares & reposts across social networks."},
+            {"action": "create_hypothesis", "title": "Multi-INT Image2Location / Attribution Hypothesis", "description": "Evidence-cited synthesis of EXIF, XMP, timezone, social geo & network clues.", "confidence": 0.68},
+        ]
+        prompt_text = _format_task_prompt(
+            inv,
+            task_key="palantir_image2location_fusion",
+            title="Palantir Multi-INT Fusion & Evidence-Based Image2Location",
+            objective="Fuse GeoINT (EXIF/XMP/GPS/timezone/solar chronolocation), SocMINT (posts/likes/comments/reposts/mentions), and CybINT signals with strict confidence calibration and anomaly checks.",
+            instructions=[
+                "Cite exact Evidence IDs (E#) and Entity values for every geographic or identity conclusion.",
+                "Never assert unverified visual guesses as confirmed locations — flag EXIF timezone mismatches or missing EXIF GPS transparently.",
+                "Propose the highest-value Street View, Overpass, SunCalc, or cross-platform verification actions.",
+            ],
+            context_slice=ctx_slice,
+            suggested_actions=suggested,
+        )
+        created_or_updated.append(_upsert_prompt(
+            db, inv, task_key="palantir_image2location_fusion",
+            title="Palantir Multi-INT Fusion & Evidence-Based Image2Location",
+            category="palantir_fusion", target_app="",
             prompt_text=prompt_text, context_slice=ctx_slice, suggested_actions=suggested,
         ))
 

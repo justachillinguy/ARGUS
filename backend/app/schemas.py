@@ -205,4 +205,17 @@ class CustomDorkBuildRequest(BaseModel):
 class DorkSearchRequest(BaseModel):
     query: str = Field(min_length=2, max_length=600)
     limit: int = Field(default=12, ge=1, le=25)
+
+
+class Image2LocationRequest(BaseModel):
+    image_entity_id: int | None = None
+    landmark: str = Field(default="", max_length=200)
+    sign_text: str = Field(default="", max_length=200)
+    city_hint: str = Field(default="", max_length=120)
+    country_hint: str = Field(default="", max_length=120)
+    captured_at_iso: str = Field(default="", max_length=64)
+    shadow_azimuth_deg: float | None = Field(default=None, ge=0.0, le=360.0)
+    shadow_ratio: float | None = Field(default=None, gt=0.0, le=50.0)
+    run_external_lookups: bool = True
+    save_hypotheses: bool = False
     enrich_urls: bool = False

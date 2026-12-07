@@ -1,10 +1,36 @@
 import hashlib
 import io
+import re
 from urllib.parse import quote
 from PIL import ExifTags, Image, UnidentifiedImageError
 from app.collectors.base import Collector, CollectionResult, entity, evidence
 from app.collectors.safe_http import safe_http_get
 from app.services.targets import UPLOAD_REF_RE, UPLOADS_DIR
+
+XMP_TAG_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("city", r"<(?:photoshop:City|Iptc4xmpCore:City)[^>]*>([^<]+)</"),
+    ("state", r"<(?:photoshop:State|Iptc4xmpCore:ProvinceState)[^>]*>([^<]+)</"),
+    ("country", r"<(?:photoshop:Country|Iptc4xmpCore:CountryName)[^>]*>([^<]+)</"),
+    ("sublocation", r"<Iptc4xmpCore:Location[^>]*>([^<]+)</"),
+    ("creator_tool", r"<xmp:CreatorTool[^>]*>([^<]+)</"),
+    ("dji_lat", r'(?:drone-dji:GpsLatitude|exif:GPSLatitude)[=>"\'\s]+([-+]?\d+(?:\.\d+)?)'),
+    ("dji_lon", r'(?:drone-dji:GpsLongitude|exif:GPSLongitude|drone-dji:GpsLongtitude)[=>"\'\s]+([-+]?\d+(?:\.\d+)?)'),
+)
+
+
+def extract_xmp_forensics(raw: bytes) -> dict[str, str]:
+    """Extract embedded XMP / IPTC / DJI location and tool metadata from raw image bytes."""
+    snippet = raw[:400_000].decode("latin-1", errors="ignore")
+    if "<x:xmpmeta" not in snippet and "xmp" not in snippet.lower() and "iptc" not in snippet.lower():
+        return {}
+    found: dict[str, str] = {}
+    for key, pat in XMP_TAG_PATTERNS:
+        m = re.search(pat, snippet, re.I)
+        if m:
+            val = m.group(1).strip()
+            if val:
+                found[key] = val[:160]
+    return found
 
 
 def _to_float(val) -> float | None:
@@ -125,15 +151,37 @@ class ImageOSINTCollector(Collector):
                 lat = _dms_to_decimal(raw_gps.get("GPSLatitude"), raw_gps.get("GPSLatitudeRef"))
                 lon = _dms_to_decimal(raw_gps.get("GPSLongitude"), raw_gps.get("GPSLongitudeRef"))
                 alt = _to_float(raw_gps.get("GPSAltitude"))
+                bearing = _to_float(raw_gps.get("GPSImgDirection"))
+                h_err = _to_float(raw_gps.get("GPSHPositioningError"))
                 if lat is not None and lon is not None:
                     gps_data = {
                         "lat": lat,
                         "lon": lon,
                         "altitude_m": round(alt, 2) if alt is not None else None,
+                        "bearing_deg": round(bearing, 1) if bearing is not None else None,
+                        "accuracy_m": round(h_err, 2) if h_err is not None else None,
+                        "gps_date": str(raw_gps.get("GPSDateStamp") or "")[:32],
                         "osm_url": f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}",
                         "google_maps_url": f"https://maps.google.com/?q={lat},{lon}",
+                        "street_view_url": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat},{lon}",
                     }
             except Exception:
+                pass
+
+        xmp_data = extract_xmp_forensics(raw)
+        if not gps_data and xmp_data.get("dji_lat") and xmp_data.get("dji_lon"):
+            try:
+                lat = round(float(xmp_data["dji_lat"]), 6)
+                lon = round(float(xmp_data["dji_lon"]), 6)
+                gps_data = {
+                    "lat": lat,
+                    "lon": lon,
+                    "source": "xmp_drone_telemetry",
+                    "osm_url": f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}",
+                    "google_maps_url": f"https://maps.google.com/?q={lat},{lon}",
+                    "street_view_url": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat},{lon}",
+                }
+            except ValueError:
                 pass
 
         reverse_search_links = {
@@ -158,6 +206,7 @@ class ImageOSINTCollector(Collector):
             "size_bytes": len(raw),
             "hashes": {"md5": md5_hex, "sha1": sha1_hex, "sha256": sha256_hex, "dhash": dhash},
             "exif": exif_tags,
+            "xmp": xmp_data,
             "text_chunks": text_info,
             "gps": gps_data,
             "reverse_search": reverse_search_links,

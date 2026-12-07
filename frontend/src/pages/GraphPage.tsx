@@ -1,12 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Background, Controls, Handle, MarkerType, MiniMap, Node, Edge, NodeProps, Position, ReactFlow } from '@xyflow/react'
+import {
+  Background, Controls, Edge, Handle, MarkerType, MiniMap, Node, NodeProps, Position,
+  ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, AtSign, Building2, Coins, Compass, Cpu, Download, ExternalLink, FileText, Focus, GitFork, Globe2,
-  Image as ImageIcon, Info, KeyRound, Mail, MapPin, Network, Phone, Plug, Route, Search, SearchCheck,
-  ShieldAlert, Smartphone, Sparkles, Target, User,
+  ArrowLeft, AtSign, Building2, Coins, Compass, Cpu, Crosshair, Download, ExternalLink, FileText, Focus,
+  GitFork, Globe2, GripVertical, Image as ImageIcon, Info, KeyRound, Lock, Mail, Map as MapIcon, MapPin,
+  Maximize2, Network, Phone, Plug, RotateCcw, Route, Search, SearchCheck, ShieldAlert, Smartphone, Sparkles,
+  Target, Unlock, User, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { api, Investigation, mediaUrl } from '../lib/api'
 import { Card } from '../components/ui/Card'
@@ -22,7 +26,7 @@ const nodeAccent: Record<string, string> = {
   breach: '#fb7185', vulnerability: '#f87171', threat_indicator: '#ef4444', phone: '#22d3ee',
   crypto: '#facc15', app: '#fb923c', asn: '#6bbedb', organization: '#a3e635',
   device: '#f59e0b', person: '#2dd4bf', pgp_key: '#e0ad63', cert: '#a78bfa',
-  hash: '#f97316', url: '#38bdf8', evidence: '#94a3b8', cross_investigation: '#f59e0b',
+  hash: '#f97316', url: '#38bdf8', document: '#38bdf8', evidence: '#94a3b8', cross_investigation: '#f59e0b',
 }
 
 function nodeIcon(type: string) {
@@ -41,7 +45,7 @@ function nodeIcon(type: string) {
     case 'device': case 'technology': return <Cpu size={13}/>
     case 'person': return <User size={13}/>
     case 'pgp_key': case 'cert': return <KeyRound size={13}/>
-    case 'evidence': return <FileText size={13}/>
+    case 'evidence': case 'document': return <FileText size={13}/>
     case 'cross_investigation': return <Sparkles size={13}/>
     case 'domain': case 'subdomain': case 'url': return <Globe2 size={13}/>
     default: return <Target size={13}/>
@@ -65,17 +69,25 @@ function EntityGraphNode({ data, selected }: NodeProps) {
 
   return (
     <div
-      title="Double-click node to open How to Find & Verify guide"
+      title="Drag to arrange · Tap/click to inspect · Double-click for verification guide"
       className={`custom-graph-node ${selected ? 'selected' : ''} ${isCross ? 'cross-node' : ''} ${highlighted ? 'path-highlight' : ''} ${dimmed ? 'dimmed-node' : ''}`}
-      style={{ borderColor: highlighted ? '#f59e0b' : accent, boxShadow: selected || highlighted ? `0 0 0 2px ${highlighted ? '#f59e0b' : accent}, 0 14px 32px #0008` : `0 10px 26px #0006` }}
+      style={{
+        borderColor: selected || highlighted ? (highlighted ? '#f59e0b' : accent) : `${accent}bb`,
+        boxShadow: selected || highlighted
+          ? `0 0 0 2.5px ${highlighted ? '#f59e0b' : accent}, 0 18px 38px rgba(0, 0, 0, 0.55)`
+          : '0 10px 26px rgba(0, 0, 0, 0.36)',
+      }}
     >
-      <Handle type="target" position={Position.Top} style={{ background: accent, width: 7, height: 7, border: 0 }}/>
+      <Handle type="target" position={Position.Top} style={{ background: accent, width: 9, height: 9, border: '1.5px solid #0b1321' }}/>
       <div className="cgn-head">
         <span className="cgn-type" style={{ color: accent }}>
           {nodeIcon(entityType)} {entityType.replace(/_/g, ' ')}
         </span>
-        <span className={`cgn-conf ${probLevel ? `prob-${probLevel}` : ''}`}>
-          {d.probabilityLabel ? `${d.probabilityLabel} · ` : ''}{Math.round(Number(d.confidence || 0) * 100)}%
+        <span className="cgn-head-right">
+          <span className={`cgn-conf ${probLevel ? `prob-${probLevel}` : ''}`}>
+            {Math.round(Number(d.confidence || 0) * 100)}%
+          </span>
+          <GripVertical size={12} className="cgn-grip" aria-hidden="true"/>
         </span>
       </div>
       <div className="cgn-body">
@@ -85,7 +97,7 @@ function EntityGraphNode({ data, selected }: NodeProps) {
           <small className="mono">{d.value}</small>
         </div>
       </div>
-      <Handle type="source" position={Position.Bottom} style={{ background: accent, width: 7, height: 7, border: 0 }}/>
+      <Handle type="source" position={Position.Bottom} style={{ background: accent, width: 9, height: 9, border: '1.5px solid #0b1321' }}/>
     </div>
   )
 }
@@ -95,7 +107,7 @@ const nodeTypes = { entity: EntityGraphNode }
 function clusterAngle(entityType: string): number {
   if (['ip', 'network', 'asn', 'port', 'domain', 'subdomain', 'nameserver', 'cert', 'url'].includes(entityType)) return -Math.PI * 0.75
   if (['social_profile', 'username', 'person', 'email', 'organization', 'phone', 'app'].includes(entityType)) return -Math.PI * 0.25
-  if (['image', 'device', 'location', 'evidence'].includes(entityType)) return Math.PI * 0.75
+  if (['image', 'device', 'location', 'evidence', 'document'].includes(entityType)) return Math.PI * 0.75
   if (['breach', 'vulnerability', 'threat_indicator', 'technology', 'pgp_key', 'crypto', 'hash'].includes(entityType)) return Math.PI * 0.25
   return 0
 }
@@ -118,10 +130,10 @@ function downloadSvgDrawing(nodes: Node[], edges: Edge[], title: string) {
     const s = posById.get(e.source)
     const t = posById.get(e.target)
     if (!s || !t) return ''
-    const x1 = s.x - minX + 110
-    const y1 = s.y - minY + 38
-    const x2 = t.x - minX + 110
-    const y2 = t.y - minY + 38
+    const x1 = s.x - minX + 118
+    const y1 = s.y - minY + 42
+    const x2 = t.x - minX + 118
+    const y2 = t.y - minY + 42
     const dash = (e.data as any)?.cross_match ? 'stroke-dasharray="6 4"' : ''
     return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4e6f9c" stroke-width="1.5" ${dash}/><text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" fill="#8da4c4" font-size="9" font-family="monospace" text-anchor="middle">${esc(String(e.label || ''))}</text>`
   }).join('\n')
@@ -131,7 +143,7 @@ function downloadSvgDrawing(nodes: Node[], edges: Edge[], title: string) {
     const x = n.position.x - minX
     const y = n.position.y - minY
     const accent = nodeAccent[String(d.entityType || '')] || '#6c98d5'
-    return `<g transform="translate(${x},${y})"><rect width="220" height="76" rx="10" fill="#111b2b" stroke="${accent}" stroke-width="1.8"/><text x="10" y="18" fill="${accent}" font-size="9" font-family="monospace">${esc(String(d.entityType || '').toUpperCase())}</text><text x="10" y="38" fill="#e8eef9" font-size="11" font-weight="bold" font-family="sans-serif">${esc(String(d.label || '').slice(0, 28))}</text><text x="10" y="56" fill="#8298b6" font-size="9" font-family="monospace">${esc(String(d.value || '').slice(0, 32))}</text></g>`
+    return `<g transform="translate(${x},${y})"><rect width="236" height="82" rx="10" fill="#111b2b" stroke="${accent}" stroke-width="1.8"/><text x="10" y="18" fill="${accent}" font-size="9" font-family="monospace">${esc(String(d.entityType || '').toUpperCase())}</text><text x="10" y="38" fill="#e8eef9" font-size="11" font-weight="bold" font-family="sans-serif">${esc(String(d.label || '').slice(0, 28))}</text><text x="10" y="56" fill="#8298b6" font-size="9" font-family="monospace">${esc(String(d.value || '').slice(0, 32))}</text></g>`
   }).join('\n')
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#090d17"/><text x="24" y="34" fill="#e8eef9" font-size="16" font-weight="bold" font-family="sans-serif">ARGUS Knowledge Graph — ${esc(title)}</text>${edgeSvg}${nodeSvg}</svg>`
@@ -139,14 +151,15 @@ function downloadSvgDrawing(nodes: Node[], edges: Edge[], title: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `argus-knowledge-graph.svg`
+  link.download = 'argus-knowledge-graph.svg'
   link.click()
   URL.revokeObjectURL(url)
 }
 
-export function GraphPage() {
+function GraphCanvasInner() {
   const routeParams = useParams()
   const navigate = useNavigate()
+  const rf = useReactFlow()
   const [selectedId, setSelectedId] = useState(routeParams.id || '')
   const [graphMode, setGraphMode] = useState<'standard' | 'clusters' | 'infrastructure' | 'identity' | 'evidence'>('standard')
   const [layoutMode, setLayoutMode] = useState<'constellation' | 'hierarchical' | 'radial' | 'grid'>('constellation')
@@ -154,11 +167,19 @@ export function GraphPage() {
   const [nodeQuery, setNodeQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
   const [focusNeighbors, setFocusNeighbors] = useState(false)
-  const [selectedNode, setSelectedNode] = useState<any>(null)
+  const [dragLocked, setDragLocked] = useState(false)
+  const [showMinimap, setShowMinimap] = useState(true)
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<any>(null)
   const [guideEntityId, setGuideEntityId] = useState<number | null>(null)
   const [pathSource, setPathSource] = useState('')
   const [pathTarget, setPathTarget] = useState('')
+  const [layoutVersion, setLayoutVersion] = useState(0)
+
+  // Persistent map of user-dragged node positions so interacting with nodes doesn't snap back
+  const draggedPositionsRef = useRef<Record<string, { x: number; y: number }>>({})
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
   const { data: list } = useQuery({ queryKey: ['investigations'], queryFn: () => api<{items: Investigation[]}>('/api/v1/investigations') })
   const investigationId = selectedId || String(list?.items?.[0]?.id || '')
@@ -169,7 +190,7 @@ export function GraphPage() {
   })
   const { data: detail } = useQuery({ queryKey: ['investigation', investigationId], queryFn: () => api<any>(`/api/v1/investigations/${investigationId}`), enabled: !!investigationId })
 
-  const numericNodeId = selectedNode && /^\d+$/.test(String(selectedNode.id)) ? Number(selectedNode.id) : null
+  const numericNodeId = selectedNodeId && /^\d+$/.test(selectedNodeId) ? Number(selectedNodeId) : null
   const { data: drilldown } = useQuery({
     queryKey: ['entity-drilldown', investigationId, numericNodeId],
     queryFn: () => api<any>(`/api/v1/investigations/${investigationId}/entities/${numericNodeId}`),
@@ -208,17 +229,17 @@ export function GraphPage() {
   const visibleNodeIds = useMemo(() => new Set<string>(filteredRawNodes.map((n: any) => String(n.id))), [filteredRawNodes])
 
   const neighborIds = useMemo(() => {
-    if (!focusNeighbors || !selectedNode) return null
-    const selId = String(selectedNode.id)
-    const set = new Set<string>([selId])
+    if (!focusNeighbors || !selectedNodeId) return null
+    const set = new Set<string>([selectedNodeId])
     for (const e of graph?.edges || []) {
-      if (String(e.source) === selId) set.add(String(e.target))
-      if (String(e.target) === selId) set.add(String(e.source))
+      if (String(e.source) === selectedNodeId) set.add(String(e.target))
+      if (String(e.target) === selectedNodeId) set.add(String(e.source))
     }
     return set
-  }, [focusNeighbors, selectedNode, graph])
+  }, [focusNeighbors, selectedNodeId, graph])
 
-  const nodes = useMemo(() => {
+  // Recompute computed nodes & sync into stateful ReactFlow nodes while honoring dragged positions
+  useEffect(() => {
     const rawNodes = filteredRawNodes
     const total = rawNodes.length
     const clusterOffsets: Record<number, number> = {}
@@ -226,75 +247,118 @@ export function GraphPage() {
 
     const layerForType = (entityType: string): number => {
       if (['domain', 'email', 'person', 'username', 'phone', 'organization'].includes(entityType)) return 0
-      if (['subdomain', 'ip', 'nameserver', 'social_profile', 'app', 'asn', 'network', 'url'].includes(entityType)) return 1
+      if (['subdomain', 'ip', 'nameserver', 'social_profile', 'app', 'asn', 'network', 'url', 'document'].includes(entityType)) return 1
       if (['port', 'technology', 'cert', 'location', 'image', 'device', 'crypto', 'pgp_key'].includes(entityType)) return 2
       return 3
     }
 
-    return rawNodes.map((node: any, idx: number) => {
+    const nextNodes: Node[] = rawNodes.map((node: any, idx: number) => {
+      const nid = String(node.id)
       const entityType = String(node.data?.entityType || 'default')
-      let position = { x: 0, y: 0 }
-      if (layoutMode === 'grid') {
-        position = { x: (idx % 5) * 260, y: Math.floor(idx / 5) * 145 }
-      } else if (layoutMode === 'hierarchical') {
-        const layer = idx === 0 ? 0 : layerForType(entityType)
-        const slot = layerBuckets[layer] || 0
-        layerBuckets[layer] = slot + 1
-        const row = Math.floor(slot / 5)
-        const col = slot % 5
-        position = { x: (col - 2) * 265, y: layer * 210 + row * 120 }
-      } else if (layoutMode === 'radial') {
-        if (idx > 0 && total > 1) {
-          const ring = Math.floor((idx - 1) / 8)
-          const countInRing = Math.min(8, total - 1 - ring * 8)
-          const angle = ((idx - 1) % 8) * ((2 * Math.PI) / countInRing) + ring * 0.35
-          const radius = 310 + ring * 210
-          position = { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * radius) }
+      let position = draggedPositionsRef.current[nid]
+      if (!position) {
+        if (layoutMode === 'grid') {
+          position = { x: (idx % 5) * 280, y: Math.floor(idx / 5) * 155 }
+        } else if (layoutMode === 'hierarchical') {
+          const layer = idx === 0 ? 0 : layerForType(entityType)
+          const slot = layerBuckets[layer] || 0
+          layerBuckets[layer] = slot + 1
+          const row = Math.floor(slot / 5)
+          const col = slot % 5
+          position = { x: (col - 2) * 280, y: layer * 220 + row * 130 }
+        } else if (layoutMode === 'radial') {
+          position = { x: 0, y: 0 }
+          if (idx > 0 && total > 1) {
+            const ring = Math.floor((idx - 1) / 8)
+            const countInRing = Math.min(8, total - 1 - ring * 8)
+            const angle = ((idx - 1) % 8) * ((2 * Math.PI) / countInRing) + ring * 0.35
+            const radius = 330 + ring * 225
+            position = { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * radius) }
+          }
+        } else {
+          position = { x: 0, y: 0 }
+          if (idx > 0) {
+            const baseAngle = entityType === 'cross_investigation' ? Math.PI * 0.5 : clusterAngle(entityType)
+            const bucket = Math.round(baseAngle * 100)
+            const slot = clusterOffsets[bucket] || 0
+            clusterOffsets[bucket] = slot + 1
+            const ring = Math.floor(slot / 5)
+            const spread = ((slot % 5) - 2) * 0.25
+            const radius = entityType === 'cross_investigation' ? 560 + ring * 190 : 340 + ring * 215
+            position = { x: Math.round(Math.cos(baseAngle + spread) * radius), y: Math.round(Math.sin(baseAngle + spread) * radius) }
+          }
         }
-      } else if (idx > 0) {
-        const baseAngle = entityType === 'cross_investigation' ? Math.PI * 0.5 : clusterAngle(entityType)
-        const bucket = Math.round(baseAngle * 100)
-        const slot = clusterOffsets[bucket] || 0
-        clusterOffsets[bucket] = slot + 1
-        const ring = Math.floor(slot / 5)
-        const spread = ((slot % 5) - 2) * 0.24
-        const radius = entityType === 'cross_investigation' ? 540 + ring * 180 : 320 + ring * 200
-        position = { x: Math.round(Math.cos(baseAngle + spread) * radius), y: Math.round(Math.sin(baseAngle + spread) * radius) }
       }
-      const dimmed = Boolean(neighborIds && !neighborIds.has(String(node.id)))
+      const dimmed = Boolean(neighborIds && !neighborIds.has(nid))
       return {
         ...node,
+        id: nid,
         type: 'entity',
         position,
-        data: { ...node.data, pathHighlighted: highlightedNodeIds.has(String(node.id)), dimmed },
+        selected: nid === selectedNodeId,
+        draggable: !dragLocked,
+        data: { ...node.data, pathHighlighted: highlightedNodeIds.has(nid), dimmed },
       }
     })
-  }, [filteredRawNodes, layoutMode, highlightedNodeIds, neighborIds])
+    setNodes(nextNodes)
+  }, [filteredRawNodes, layoutMode, highlightedNodeIds, neighborIds, selectedNodeId, dragLocked, layoutVersion, setNodes])
 
-  const edges = useMemo(() => (graph?.edges || [])
-    .filter((edge: any) => visibleNodeIds.has(String(edge.source)) && visibleNodeIds.has(String(edge.target)))
-    .map((edge: any) => {
-      const isPath = highlightedEdgeIds.has(String(edge.id))
-      const isNeighborEdge = !neighborIds || (neighborIds.has(String(edge.source)) && neighborIds.has(String(edge.target)))
-      const color = isPath ? '#f59e0b' : (edge.data?.cross_match ? '#f59e0b' : '#607caa')
-      return {
-        ...edge,
-        animated: isPath || Boolean(edge.animated),
-        markerEnd: { type: MarkerType.ArrowClosed, color },
-        style: {
-          stroke: color,
-          strokeWidth: isPath ? 2.8 : (edge.data?.cross_match ? 2.0 : 1.5),
-          strokeDasharray: edge.data?.cross_match ? '5 4' : undefined,
-          opacity: isNeighborEdge ? 1 : 0.16,
-        },
-        labelStyle: { fill: '#b3c2d9', fontSize: 10, opacity: isNeighborEdge ? 1 : 0.2 },
-        labelBgStyle: { fill: '#0b1321' },
-        labelBgPadding: [4, 3] as [number, number],
-      }
-    }), [graph, visibleNodeIds, highlightedEdgeIds, neighborIds])
+  useEffect(() => {
+    const nextEdges: Edge[] = (graph?.edges || [])
+      .filter((edge: any) => visibleNodeIds.has(String(edge.source)) && visibleNodeIds.has(String(edge.target)))
+      .map((edge: any) => {
+        const isPath = highlightedEdgeIds.has(String(edge.id))
+        const isNeighborEdge = !neighborIds || (neighborIds.has(String(edge.source)) && neighborIds.has(String(edge.target)))
+        const color = isPath ? '#f59e0b' : (edge.data?.cross_match ? '#f59e0b' : '#607caa')
+        return {
+          ...edge,
+          id: String(edge.id),
+          source: String(edge.source),
+          target: String(edge.target),
+          type: 'smoothstep',
+          animated: isPath || Boolean(edge.animated),
+          markerEnd: { type: MarkerType.ArrowClosed, color },
+          style: {
+            stroke: color,
+            strokeWidth: isPath ? 2.8 : (edge.data?.cross_match ? 2.0 : 1.5),
+            strokeDasharray: edge.data?.cross_match ? '5 4' : undefined,
+            opacity: isNeighborEdge ? 1 : 0.16,
+          },
+          labelStyle: { fill: '#b3c2d9', fontSize: 10, opacity: isNeighborEdge ? 1 : 0.2 },
+          labelBgStyle: { fill: '#0b1321' },
+          labelBgPadding: [4, 3] as [number, number],
+        }
+      })
+    setEdges(nextEdges)
+  }, [graph, visibleNodeIds, highlightedEdgeIds, neighborIds, setEdges])
 
+  const handleNodeDragStop = useCallback((_event: unknown, node: Node) => {
+    draggedPositionsRef.current[node.id] = { x: node.position.x, y: node.position.y }
+  }, [])
+
+  const resetLayout = () => {
+    draggedPositionsRef.current = {}
+    setLayoutVersion((v) => v + 1)
+    setTimeout(() => rf.fitView({ padding: 0.2, duration: 350 }), 60)
+  }
+
+  const switchLayout = (mode: 'constellation' | 'hierarchical' | 'radial' | 'grid') => {
+    draggedPositionsRef.current = {}
+    setLayoutMode(mode)
+    setTimeout(() => rf.fitView({ padding: 0.2, duration: 350 }), 60)
+  }
+
+  const centerOnSelected = () => {
+    if (!selectedNodeId) return
+    const current = nodes.find((n) => n.id === selectedNodeId)
+    if (current) {
+      rf.setCenter(current.position.x + 120, current.position.y + 42, { zoom: 1.1, duration: 350 })
+    }
+  }
+
+  const selectedNode = useMemo(() => nodes.find((n) => n.id === selectedNodeId) || null, [nodes, selectedNodeId])
   const metrics = graph?.metrics
-  const selData = selectedNode?.data
+  const selData = selectedNode?.data as any
   const selMeta = selData?.meta || {}
   const selImg = selData?.entityType === 'image'
     ? (String(selData.value || '').startsWith('upload://') ? mediaUrl(String(selData.value)) : String(selData.value || ''))
@@ -303,9 +367,9 @@ export function GraphPage() {
 
   return <div className="page-stack graph-page">
     <div className="page-heading">
-      <div><div className="eyebrow">KNOWLEDGE GRAPH 2.0</div><h1>Intelligence graph workspace</h1><p>Explore clusters, centrality hubs, bridge entities, shortest paths, and full provenance chains.</p></div>
+      <div><div className="eyebrow">KNOWLEDGE GRAPH 2.0</div><h1>Interactive Intelligence Graph</h1><p>Touch-friendly drag, pinch/wheel zoom, shortest-path trace, and instant Entity → Evidence drill-down.</p></div>
       <div className="graph-controls-top">
-        <div className="graph-select"><span>INVESTIGATION</span><select value={investigationId} onChange={(e) => { setSelectedId(e.target.value); setSelectedNode(null); setSelectedEdge(null); setPathSource(''); setPathTarget('') }}><option value="">Select investigation</option>{list?.items.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select></div>
+        <div className="graph-select"><span>INVESTIGATION</span><select value={investigationId} onChange={(e) => { draggedPositionsRef.current = {}; setSelectedId(e.target.value); setSelectedNodeId(null); setSelectedEdge(null); setPathSource(''); setPathTarget('') }}><option value="">Select investigation</option>{list?.items.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select></div>
         <div className="layout-pills">
           {(['standard', 'clusters', 'infrastructure', 'identity', 'evidence'] as const).map((m) => (
             <button key={m} className={graphMode === m ? 'active' : ''} onClick={() => setGraphMode(m)}>{m}</button>
@@ -313,7 +377,7 @@ export function GraphPage() {
         </div>
         <div className="layout-pills">
           {(['constellation', 'hierarchical', 'radial', 'grid'] as const).map((mode) => (
-            <button key={mode} className={layoutMode === mode ? 'active' : ''} onClick={() => setLayoutMode(mode)}>{mode}</button>
+            <button key={mode} className={layoutMode === mode ? 'active' : ''} onClick={() => switchLayout(mode)}>{mode}</button>
           ))}
         </div>
         {nodes.length > 0 && (
@@ -379,29 +443,50 @@ export function GraphPage() {
       <div className="graph-layout">
         <Card className="graph-canvas">
           <div className="graph-toolbar">
-            <span><i className="status-dot"/> {nodes.length} nodes <i>·</i> {edges.length} edges {metrics ? `· density ${metrics.density} · ${metrics.connected_components} component(s)` : ''}</span>
-            <Badge>{detail?.investigation?.target || 'Loading target'}</Badge>
+            <span><i className="status-dot"/> {nodes.length} nodes <i>·</i> {edges.length} edges {metrics ? `· density ${metrics.density}` : ''}</span>
+            <div className="graph-canvas-actions">
+              <button type="button" className="graph-tool-btn" onClick={() => rf.zoomIn({ duration: 200 })} title="Zoom in"><ZoomIn size={13}/></button>
+              <button type="button" className="graph-tool-btn" onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={13}/></button>
+              <button type="button" className="graph-tool-btn" onClick={() => rf.fitView({ padding: 0.2, duration: 300 })} title="Fit view"><Maximize2 size={13}/> Fit</button>
+              <button type="button" className="graph-tool-btn" onClick={resetLayout} title="Reset dragged node positions"><RotateCcw size={13}/> Reset</button>
+              <button type="button" className={`graph-tool-btn ${dragLocked ? 'active' : ''}`} onClick={() => setDragLocked((v) => !v)} title={dragLocked ? 'Unlock node dragging' : 'Lock node positions'}>
+                {dragLocked ? <Lock size={13}/> : <Unlock size={13}/>} {dragLocked ? 'Locked' : 'Drag'}
+              </button>
+              <button type="button" className={`graph-tool-btn ${showMinimap ? 'active' : ''}`} onClick={() => setShowMinimap((v) => !v)} title="Toggle minimap"><MapIcon size={13}/></button>
+              <Badge>{detail?.investigation?.target || 'Target'}</Badge>
+            </div>
           </div>
           {nodes.length ? (
             <ReactFlow
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onNodeDragStop={handleNodeDragStop}
               fitView
-              fitViewOptions={{ padding: 0.2 }}
+              fitViewOptions={{ padding: 0.22 }}
+              minZoom={0.12}
+              maxZoom={2.5}
+              panOnDrag={true}
+              zoomOnPinch={true}
+              zoomOnDoubleClick={false}
+              nodesDraggable={!dragLocked}
               nodesConnectable={false}
               elementsSelectable={true}
-              onNodeClick={(_e, node) => { setSelectedNode(node); setSelectedEdge(null) }}
+              nodeDragThreshold={2}
+              onNodeClick={(_e, node) => { setSelectedNodeId(node.id); setSelectedEdge(null) }}
               onNodeDoubleClick={(_e, node) => {
-                setSelectedNode(node)
+                setSelectedNodeId(node.id)
                 setSelectedEdge(null)
                 if (/^\d+$/.test(String(node.id))) setGuideEntityId(Number(node.id))
               }}
-              onEdgeClick={(_e, edge) => { setSelectedEdge(edge); setSelectedNode(null) }}
+              onEdgeClick={(_e, edge) => { setSelectedEdge(edge); setSelectedNodeId(null) }}
+              onPaneClick={() => { setSelectedNodeId(null); setSelectedEdge(null) }}
             >
               <Background color="#26344a" gap={22}/>
-              <MiniMap nodeColor="#416a9d" maskColor="#070c15cc"/>
-              <Controls/>
+              {showMinimap && <MiniMap nodeColor="#416a9d" maskColor="#070c15cc" pannable zoomable/>}
+              <Controls showInteractive={!dragLocked}/>
             </ReactFlow>
           ) : (
             <EmptyState icon={<GitFork size={22}/>} title="Drawing is empty" description="Adjust filters or start collection in the workspace." action={<Link className="text-link" to={`/investigations/${investigationId}`}>Open investigation <ArrowLeft size={14}/></Link>}/>
@@ -455,11 +540,16 @@ export function GraphPage() {
               {selImg && <img className="inspector-img" src={selImg} alt={selData.label} referrerPolicy="no-referrer"/>}
               <b className="inspector-title">{selData.label}</b>
               <code className="inspector-val">{selData.value}</code>
-              {numericNodeId && (
-                <Button size="sm" variant="secondary" onClick={() => setGuideEntityId(numericNodeId)}>
-                  <Compass size={13}/> How to find &amp; verify (double-click node)
+              <div className="row-actions">
+                <Button size="sm" variant="secondary" onClick={centerOnSelected}>
+                  <Crosshair size={13}/> Center node
                 </Button>
-              )}
+                {numericNodeId && (
+                  <Button size="sm" variant="secondary" onClick={() => setGuideEntityId(numericNodeId)}>
+                    <Compass size={13}/> Verify guide
+                  </Button>
+                )}
+              </div>
               {drilldown && (
                 <div className="drilldown-block">
                   <small>Sources ({drilldown.sources.length}): {drilldown.sources.join(', ') || 'Initial target'}</small>
@@ -499,7 +589,7 @@ export function GraphPage() {
                 {metrics.top_degree_hubs?.length > 0 && <small>Top hubs: {metrics.top_degree_hubs.slice(0, 3).map((h: any) => `${h.label} (${h.degree})`).join(', ')}</small>}
                 {metrics.bridge_entities?.length > 0 && <small>Bridge nodes: {metrics.bridge_entities.slice(0, 3).map((b: any) => b.label).join(', ')}</small>}
               </div>
-              <div className="graph-tip"><Info size={15}/><p>Click any node for drill-down, or <b>double-click any finding node</b> to see step-by-step how it was found, manual verification steps, probability basis, and breach removal instructions.</p></div>
+              <div className="graph-tip"><Info size={15}/><p>Drag any node freely, pinch or scroll to zoom, click to inspect, or <b>double-click any node</b> for step-by-step discovery &amp; verification instructions.</p></div>
             </Card>
           )}
         </div>
@@ -513,4 +603,12 @@ export function GraphPage() {
       />
     )}
   </div>
+}
+
+export function GraphPage() {
+  return (
+    <ReactFlowProvider>
+      <GraphCanvasInner />
+    </ReactFlowProvider>
+  )
 }

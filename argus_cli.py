@@ -178,6 +178,8 @@ from app.collectors.apps_catalog import search_important_apps
 from app.collectors.apps_osint import search_all_play_store
 from app.collectors.registry import COLLECTORS
 from app.services.dorks import compile_dorks_for_target
+from app.services.image_geolocation import analyze_image2location
+from app.services.palantir_fusion import build_palantir_fusion_dossier
 from app.services.runner import execute_investigation, schedule_module_runs
 
 migrate_schema(engine)
@@ -190,6 +192,8 @@ sp_tasks = sub.add_parser("tasks"); sp_tasks.add_argument("inv_id", type=int)
 sp_pr = sub.add_parser("prompt"); sp_pr.add_argument("inv_id", type=int); sp_pr.add_argument("task_id", type=int)
 sp_sub = sub.add_parser("submit"); sp_sub.add_argument("inv_id", type=int); sp_sub.add_argument("task_id", type=int); sp_sub.add_argument("--response", required=True); sp_sub.add_argument("--agent-name", default="argus-cli-agent"); sp_sub.add_argument("--auto-apply", action="store_true")
 sp_mod = sub.add_parser("run-module"); sp_mod.add_argument("inv_id", type=int); sp_mod.add_argument("module_id")
+sp_img2 = sub.add_parser("image2loc"); sp_img2.add_argument("inv_id", type=int); sp_img2.add_argument("--clue", default="")
+sp_fus = sub.add_parser("fusion"); sp_fus.add_argument("inv_id", type=int)
 sp_apps = sub.add_parser("apps"); sp_apps.add_argument("query", nargs="?", default="")
 sp_play = sub.add_parser("play-live"); sp_play.add_argument("query", nargs="?", default=""); sp_play.add_argument("--limit", type=int, default=20)
 sp_dorks = sub.add_parser("dorks"); sp_dorks.add_argument("target"); sp_dorks.add_argument("--type", default="domain"); sp_dorks.add_argument("--category", default=""); sp_dorks.add_argument("--query", default="")
@@ -243,6 +247,11 @@ with SessionLocal() as db:
             execute_investigation(inv.id, [ns.module_id])
             db.refresh(inv)
             print(json.dumps({"investigation_id": inv.id, "module_id": ns.module_id, "status": inv.status}, indent=2))
+        elif ns.cmd == "image2loc":
+            res = analyze_image2location(db, inv, clues={"landmark": ns.clue} if ns.clue else {}, run_external_lookups=True)
+            print(json.dumps(res, indent=2))
+        elif ns.cmd == "fusion":
+            print(json.dumps(build_palantir_fusion_dossier(db, inv), indent=2))
 """
     proc = subprocess.run([str(VENV_PY), "-c", script, *args], cwd=BACKEND)
     return proc.returncode

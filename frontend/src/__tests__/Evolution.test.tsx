@@ -9,6 +9,16 @@ import { FindingGuideModal } from '../components/FindingGuideModal'
 import { AIModePanel } from '../components/AIModePanel'
 import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
 import { DorksPage } from '../pages/DorksPage'
+import { GraphPage } from '../pages/GraphPage'
+import { PalantirImageGeoPanel } from '../components/PalantirImageGeoPanel'
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+}
 
 function wrap(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -156,5 +166,62 @@ describe('ARGUS 2.0 Frontend Components', () => {
     render(wrap(<DorksPage />))
     expect(await screen.findByText(/Exposed \.env secrets/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Build Custom Dork/i })).toBeInTheDocument()
+  })
+
+  it('renders GraphPage with interactive canvas controls and lock toggle', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes('/graph')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            nodes: [{ id: '1', data: { label: 'example.com', value: 'example.com', entityType: 'domain', confidence: 0.95 } }],
+            edges: [],
+            metrics: { density: 0, connected_components: 1, orphan_count: 1, top_degree_hubs: [], bridge_entities: [] },
+          }),
+        })
+      }
+      if (String(url).includes('/investigations')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ items: [{ id: 1, title: 'Sample Inv', target: 'example.com', target_type: 'domain', status: 'completed' }] }),
+        })
+      }
+      return Promise.resolve({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({}) })
+    }))
+    render(wrap(<GraphPage />))
+    expect(await screen.findByRole('button', { name: /Reset/i })).toBeInTheDocument()
+    const dragBtn = screen.getByRole('button', { name: /Drag/i })
+    fireEvent.click(dragBtn)
+    expect(screen.getByRole('button', { name: /Locked/i })).toBeInTheDocument()
+  })
+
+  it('renders PalantirImageGeoPanel with Multi-INT matrix and Image2Location form', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        disciplines: { geoint_imint_count: 1, socmint_humint_count: 2, cybint_techint_count: 3, evidence_count: 4, hypotheses_count: 1, social_engagement: { platforms_extracted: 2, posts: 5, comments: 1, reposts: 2 } },
+        ranked_links: [],
+        anomalies: [],
+        image2location_preview: {
+          investigation_id: 1,
+          image_entity: null,
+          forensics: { has_exif_gps: false, timezone_meridian_band: { offset: '+09:00', central_longitude: 135, band_min_lon: 112.5, band_max_lon: 157.5, explanation: '' }, solar_chronolocation: null, xmp_iptc_tags: {}, phone_country_priors: [] },
+          candidates: [],
+          ai_suggestions: ['Check EXIF OffsetTime +09:00 meridian band.'],
+          saved_hypothesis_ids: [],
+        },
+        next_best_actions: [],
+      }),
+    }))
+    render(wrap(<PalantirImageGeoPanel investigationId={1} imageEntities={[{ id: 9, label: 'Street Photo', value: 'upload://a.jpg' }]} />))
+    expect(await screen.findByText(/Palantir Multi-INT OSINT Fusion Matrix/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Run Evidence-Based Image2Location/i })).toBeInTheDocument()
+    expect(await screen.findByText(/Check EXIF OffsetTime \+09:00 meridian band/i)).toBeInTheDocument()
   })
 })

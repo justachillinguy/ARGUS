@@ -5,6 +5,7 @@ from app.collectors.domain import (
 )
 from app.collectors.network import IPGeolocationCollector, IPInternetDBCollector, IPOpenPortsCollector
 from app.collectors.social import UsernamePlatformsCollector, UsernameConnectionsCollector
+from app.collectors.social_extractors import SocialDeepExtractorCollector
 from app.collectors.email_osint import EmailBreachCollector, EmailPlatformsCollector
 from app.collectors.image_osint import ImageOSINTCollector
 from app.collectors.web_osint import WebFootprintCollector, PublicWebDiscoveryCollector
@@ -47,6 +48,7 @@ COLLECTORS: dict[str, Collector] = {
         EmailPlatformsCollector(),
         UsernamePlatformsCollector(),
         UsernameConnectionsCollector(),
+        SocialDeepExtractorCollector(),
         GitHubDeepCollector(),
         GoogleEcosystemCollector(),
         GoogleSpiderDALCollector(),

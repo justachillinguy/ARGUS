@@ -37,12 +37,14 @@ from app.models import (
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
     AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest, CustomDorkBuildRequest,
-    DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, IntelligenceCorrelateRequest,
-    IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate, InvestigationRunRequest,
-    InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest, NLSearchRequest,
-    PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest, SavedSearchCreateRequest,
-    TargetAddRequest,
+    DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
+    IntelligenceCorrelateRequest, IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate,
+    InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
+    NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest,
+    SavedSearchCreateRequest, TargetAddRequest,
 )
+from app.services.image_geolocation import analyze_image2location
+from app.services.palantir_fusion import build_palantir_fusion_dossier
 from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
 )
@@ -437,6 +439,54 @@ def investigation_ghdb_dorks(
         "total": len(items),
         "items": items,
     }
+
+
+@app.get("/api/v1/investigations/{investigation_id}/image2location")
+def get_investigation_image2location(
+    investigation_id: int,
+    image_entity_id: int | None = Query(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    return analyze_image2location(db, inv, image_entity_id=image_entity_id, run_external_lookups=False, save_hypotheses=False)
+
+
+@app.post("/api/v1/investigations/{investigation_id}/image2location")
+def run_investigation_image2location(
+    investigation_id: int,
+    payload: Image2LocationRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    clues = {
+        "landmark": payload.landmark,
+        "sign_text": payload.sign_text,
+        "city_hint": payload.city_hint,
+        "country_hint": payload.country_hint,
+        "captured_at_iso": payload.captured_at_iso,
+        "shadow_azimuth_deg": payload.shadow_azimuth_deg,
+        "shadow_ratio": payload.shadow_ratio,
+    }
+    return analyze_image2location(
+        db,
+        inv,
+        image_entity_id=payload.image_entity_id,
+        clues=clues,
+        run_external_lookups=payload.run_external_lookups,
+        save_hypotheses=payload.save_hypotheses,
+    )
+
+
+@app.get("/api/v1/investigations/{investigation_id}/palantir-fusion")
+def investigation_palantir_fusion(
+    investigation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    return build_palantir_fusion_dossier(db, inv)
 
 
 @app.get("/api/v1/targets/detect")

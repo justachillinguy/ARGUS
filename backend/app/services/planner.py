@@ -41,6 +41,7 @@ MODULE_PRIORITY = {
     "dorks.osint_search": 80,
     "username.platforms": 95,
     "username.connections": 90,
+    "social.deep_extract": 96,
     "image.metadata": 95,
     "phone.intel": 95,
     "crypto.blockchain": 95,
@@ -79,6 +80,7 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
         ("apps.google_ecosystem", "email", 72, 0.8, "Check Google Play Games & Google ecosystem signals"),
     ],
     "username": [
+        ("social.deep_extract", "username", 85, 0.85, "Extract public posts, likes, comments, shares, reposts, hashtags, and bio links across social platforms"),
         ("username.platforms", "username", 82, 0.82, "Enumerate public platforms for confirmed username"),
         ("username.connections", "username", 78, 0.82, "Extract profile connections and links for username"),
         ("github.deep", "username", 76, 0.82, "Inspect GitHub repos, SSH/GPG keys, social accounts, and commit emails"),

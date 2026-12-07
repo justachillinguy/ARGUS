@@ -20,6 +20,7 @@ import { EmptyState } from '../components/EmptyState'
 import { FindingGuideModal } from '../components/FindingGuideModal'
 import { AIModePanel } from '../components/AIModePanel'
 import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
+import { PalantirImageGeoPanel } from '../components/PalantirImageGeoPanel'
 
 type WorkspaceTab = 'overview' | 'ai_mode' | 'intel_engine' | 'intelligence' | 'timeline' | 'apps' | 'pictures' | 'entities' | 'evidence'
 
@@ -325,6 +326,19 @@ export function WorkspacePage() {
   const discoveredEmails = data.entities.filter((e) => e.type === 'email')
   const discoveredOrgs = data.entities.filter((e) => e.type === 'organization')
   const discoveredLocations = data.entities.filter((e) => e.type === 'location')
+  const socialDeepProfiles = (() => {
+    const list: any[] = []
+    for (const ev of data.evidence || []) {
+      if (ev.module_id === 'social.deep_extract' && Array.isArray((ev.data as any)?.profiles)) {
+        for (const p of (ev.data as any).profiles) {
+          if (['found', 'partial', 'auth_gated', 'anti_bot_blocked'].includes(String(p?.status || ''))) {
+            list.push(p)
+          }
+        }
+      }
+    }
+    return list
+  })()
   const galleryImages = (() => {
     const seen = new Set<string>()
     const list: { src: string; title: string; subtitle: string; entity: Entity }[] = []
@@ -515,6 +529,73 @@ export function WorkspacePage() {
             {discoveredUsernames.length > 0 && <div className="dossier-block"><span>USERNAMES ({discoveredUsernames.length})</span><div className="dossier-chips">{discoveredUsernames.map((u) => <button key={u.id} className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=username&target=${encodeURIComponent(u.value)}&title=${encodeURIComponent(`Username OSINT: @${u.value}`)}`)}>@{u.value} <SearchCheck size={11}/></button>)}</div></div>}
             {discoveredEmails.length > 0 && <div className="dossier-block"><span>EMAILS ({discoveredEmails.length})</span><div className="dossier-chips">{discoveredEmails.map((em) => <button key={em.id} className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=email&target=${encodeURIComponent(em.value)}&title=${encodeURIComponent(`Email OSINT: ${em.value}`)}`)}>{em.value} <SearchCheck size={11}/></button>)}</div></div>}
             {(discoveredOrgs.length > 0 || discoveredLocations.length > 0) && <div className="dossier-block"><span>ORGANIZATIONS & LOCATIONS</span><div className="dossier-chips">{discoveredOrgs.map((o) => <Badge key={o.id}>{o.value}</Badge>)}{discoveredLocations.map((l) => <Badge key={l.id}>{l.value}</Badge>)}</div></div>}
+          </div>
+        </Card>
+      )}
+
+      {socialDeepProfiles.length > 0 && (
+        <Card className="evidence-card">
+          <div className="card-heading">
+            <div><h2>Social Activity, Posts &amp; Engagement ({socialDeepProfiles.length} platforms)</h2><p>Publicly extracted posts, captions, likes/reactions, comments, shares, reposts, hashtags, and transparent auth/bot boundary states.</p></div>
+          </div>
+          <div className="social-feed-grid">
+            {socialDeepProfiles.map((prof, idx) => {
+              const allItems = [...(prof.posts || []), ...(prof.reposts || []), ...(prof.comments || [])]
+              return (
+                <div key={`${prof.platform}-${idx}`} className="social-platform-card">
+                  <div className="social-platform-head">
+                    <div className="row-actions">
+                      {prof.avatar_url && <img src={prof.avatar_url} alt={prof.platform} className="entity-thumb" referrerPolicy="no-referrer"/>}
+                      <div>
+                        <b>{prof.platform} {prof.handle ? `(@${prof.handle})` : ''}</b>
+                        {prof.display_name && <small>{prof.display_name}</small>}
+                      </div>
+                    </div>
+                    <div className="row-actions">
+                      <Badge className={prof.status === 'found' ? 'status-completed' : 'status-warning'}>{prof.status}</Badge>
+                      {prof.url && <a className="mini-link" href={prof.url} target="_blank" rel="noreferrer">Open <ExternalLink size={10}/></a>}
+                    </div>
+                  </div>
+                  {prof.bio && <p className="social-bio">{prof.bio}</p>}
+                  {prof.note && <small className="muted">{prof.note}</small>}
+                  {prof.metrics && (
+                    <div className="row-actions">
+                      {Object.entries(prof.metrics).filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => (
+                        <Badge key={k}>{k.replace(/_/g, ' ')}: {typeof v === 'number' ? v.toLocaleString() : String(v)}</Badge>
+                      ))}
+                    </div>
+                  )}
+                  {prof.availability && (
+                    <div className="row-actions">
+                      {Object.entries(prof.availability).map(([k, v]) => (
+                        <span key={k} className="entity-meta-note">{k}: <code>{String(v)}</code></span>
+                      ))}
+                    </div>
+                  )}
+                  {allItems.length > 0 && (
+                    <div className="social-posts-list">
+                      {allItems.slice(0, 6).map((post: any, pIdx: number) => (
+                        <div key={`${post.id}-${pIdx}`} className="social-post-item">
+                          <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+                            <Badge>{post.type || 'post'}</Badge>
+                            {post.created_at && <small className="muted">{String(post.created_at).slice(0, 16).replace('T', ' ')}</small>}
+                          </div>
+                          {post.text && <p>{post.text}</p>}
+                          <div className="row-actions">
+                            {post.likes != null && <small className="mono">♥ {Number(post.likes).toLocaleString()}</small>}
+                            {post.comments != null && <small className="mono">💬 {Number(post.comments).toLocaleString()}</small>}
+                            {post.reposts != null && <small className="mono">↻ {Number(post.reposts).toLocaleString()}</small>}
+                            {post.shares != null && <small className="mono">↗ {Number(post.shares).toLocaleString()}</small>}
+                            {post.views != null && <small className="mono">👁 {Number(post.views).toLocaleString()}</small>}
+                            {post.url && <a className="mini-link" href={post.url} target="_blank" rel="noreferrer">Post <ExternalLink size={9}/></a>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         </Card>
       )}
@@ -922,15 +1003,21 @@ export function WorkspacePage() {
     )}
 
     {activeTab === 'pictures' && (
-      <Card className="evidence-card">
-        <div className="card-heading"><div><h2>Pictures & internet images gallery</h2><p>Avatars, app icons, banners, website images and uploaded photos with EXIF & perceptual hash pivots</p></div><Badge>{galleryImages.length} pictures</Badge></div>
-        {galleryImages.length > 0 ? <div className="picture-gallery">{galleryImages.map((pic, idx) => (
-          <div className="picture-card" key={idx}>
-            <a href={pic.src} target="_blank" rel="noreferrer" className="picture-frame"><img src={pic.src} alt={pic.title} referrerPolicy="no-referrer"/></a>
-            <div className="picture-meta"><b>{pic.title}</b><small>{pic.subtitle}</small><div className="picture-actions">{pic.entity.type === 'image' && pic.entity.value !== item.target && <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=image&target=${encodeURIComponent(pic.entity.value)}&title=${encodeURIComponent(`Image EXIF: ${pic.title}`)}`)}><SearchCheck size={11}/> Inspect EXIF</button>}<a className="mini-link" href={pic.src} target="_blank" rel="noreferrer">Open <ExternalLink size={10}/></a></div></div>
-          </div>
-        ))}</div> : <EmptyState icon={<ImageIcon size={20}/>} title="No pictures collected yet" description="Run collection to populate the pictures gallery."/>}
-      </Card>
+      <div className="page-stack">
+        <PalantirImageGeoPanel
+          investigationId={id}
+          imageEntities={data.entities.filter((e) => e.type === 'image').map((e) => ({ id: e.id, label: e.label || e.value, value: e.value }))}
+        />
+        <Card className="evidence-card">
+          <div className="card-heading"><div><h2>Pictures &amp; internet images gallery</h2><p>Avatars, app icons, banners, website images and uploaded photos with EXIF &amp; perceptual hash pivots</p></div><Badge>{galleryImages.length} pictures</Badge></div>
+          {galleryImages.length > 0 ? <div className="picture-gallery">{galleryImages.map((pic, idx) => (
+            <div className="picture-card" key={idx}>
+              <a href={pic.src} target="_blank" rel="noreferrer" className="picture-frame"><img src={pic.src} alt={pic.title} referrerPolicy="no-referrer"/></a>
+              <div className="picture-meta"><b>{pic.title}</b><small>{pic.subtitle}</small><div className="picture-actions">{pic.entity.type === 'image' && pic.entity.value !== item.target && <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=image&target=${encodeURIComponent(pic.entity.value)}&title=${encodeURIComponent(`Image EXIF: ${pic.title}`)}`)}><SearchCheck size={11}/> Inspect EXIF</button>}<a className="mini-link" href={pic.src} target="_blank" rel="noreferrer">Open <ExternalLink size={10}/></a></div></div>
+            </div>
+          ))}</div> : <EmptyState icon={<ImageIcon size={20}/>} title="No pictures collected yet" description="Run collection to populate the pictures gallery."/>}
+        </Card>
+      </div>
     )}
 
     {activeTab === 'entities' && <>
