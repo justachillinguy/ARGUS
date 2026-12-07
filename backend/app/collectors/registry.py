@@ -6,6 +6,7 @@ from app.collectors.domain import (
 from app.collectors.network import IPGeolocationCollector, IPInternetDBCollector, IPOpenPortsCollector
 from app.collectors.social import UsernamePlatformsCollector, UsernameConnectionsCollector
 from app.collectors.social_extractors import SocialDeepExtractorCollector
+from app.collectors.breach_osint import UniversalBreachCollector
 from app.collectors.email_osint import EmailBreachCollector, EmailPlatformsCollector
 from app.collectors.image_osint import ImageOSINTCollector
 from app.collectors.web_osint import WebFootprintCollector, PublicWebDiscoveryCollector
@@ -16,7 +17,7 @@ from app.collectors.apps_osint import AppStoreCollector
 from app.collectors.dorks_osint import DorksOSINTCollector
 from app.collectors.github_osint import GitHubDeepCollector
 from app.collectors.google_osint import (
-    GoogleDrivePublicCollector, GoogleEcosystemCollector, GoogleSpiderDALCollector,
+    GoogleDrivePublicCollector, GoogleEcosystemCollector, GoogleGaiaCollector, GoogleSpiderDALCollector,
 )
 from app.collectors.name_osint import NameIdentityCollector, SocialSearchCollector
 from app.collectors.indicators_osint import (
@@ -46,11 +47,13 @@ COLLECTORS: dict[str, Collector] = {
         EmailDNSCollector(),
         EmailBreachCollector(),
         EmailPlatformsCollector(),
+        UniversalBreachCollector(),
         UsernamePlatformsCollector(),
         UsernameConnectionsCollector(),
         SocialDeepExtractorCollector(),
         GitHubDeepCollector(),
         GoogleEcosystemCollector(),
+        GoogleGaiaCollector(),
         GoogleSpiderDALCollector(),
         GoogleDrivePublicCollector(),
         DorksOSINTCollector(),

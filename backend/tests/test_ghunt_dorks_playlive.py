@@ -15,12 +15,15 @@ import app.services.dorks as dorks_svc
 from app.collectors.apps_osint import fetch_live_play_app, search_all_play_store
 from app.collectors.dorks_osint import DorksOSINTCollector
 from app.collectors.email_osint import EmailPlatformsCollector
-from app.collectors.google_osint import GoogleDrivePublicCollector, GoogleEcosystemCollector, GoogleSpiderDALCollector
+from app.collectors.google_osint import (
+    GoogleDrivePublicCollector, GoogleEcosystemCollector, GoogleGaiaCollector, GoogleSpiderDALCollector,
+)
 from app.collectors.registry import COLLECTORS
 from app.collectors.social import UsernamePlatformsCollector
 from app.core.config import settings
 from app.core.database import Base, get_db
 from app.main import app
+from app.services.targets import parse_universal_target
 
 
 def _setup_test_client():
@@ -214,4 +217,45 @@ def test_expanded_sherlock_and_holehe_modules(monkeypatch):
     assert checks >= 100
     assert any(e["entity_type"] == "social_profile" and "Gitea" in e["label"] for e in u_res.entities)
     assert hasattr(EmailPlatformsCollector, "collect")
-    assert "google.assetlinks" in COLLECTORS and "google.drive" in COLLECTORS and "dorks.osint_search" in COLLECTORS
+    assert "google.assetlinks" in COLLECTORS and "google.drive" in COLLECTORS and "dorks.osint_search" in COLLECTORS and "google.gaia" in COLLECTORS
+
+
+def test_google_gaia_id_and_play_profile_apps_correlation(monkeypatch):
+    gaia_num = "109876543210987654321"
+    parsed = parse_universal_target(gaia_num)
+    assert parsed["target_type"] == "gaia" and parsed["normalized"] == gaia_num
+
+    monkeypatch.setattr(settings, "ghunt_oauth_token", "dummy-gaia-oauth")
+
+    def fake_gaia_get(url: str, *args, **kwargs):
+        if "people.googleapis.com" in url and ":searchContacts" in url:
+            return 200, {}, json.dumps({
+                "results": [{"person": {"resourceName": f"people/{gaia_num}", "names": [{"displayName": "Ada Google"}]}}]
+            }).encode()
+        if "games.googleapis.com/games/v1/players/me/applications/played" in url:
+            return 200, {}, json.dumps({
+                "items": [{"applicationId": "app-1", "displayName": "Roblox", "packageName": "com.roblox.client"}]
+            }).encode()
+        if "www.google.com/maps/contrib/" in url:
+            return 200, {}, b'<html><head><meta property="og:title" content="Contributions by Ada LocalGuide"></head></html>'
+        if "www.blogger.com/profile/" in url:
+            return 200, {}, b"<html><h1>Ada Blogger</h1></html>"
+        if "play.google.com/store/apps/dev" in url:
+            return 200, {}, b'<a href="/store/apps/details?id=com.whatsapp">WhatsApp</a>'
+        return 404, {}, b""
+
+    monkeypatch.setattr(google_mod, "safe_http_get", fake_gaia_get)
+    monkeypatch.setattr(apps_mod, "safe_http_get", lambda *a, **kw: (404, {}, b""))
+    try:
+        res = GoogleGaiaCollector().collect("ada@gmail.com")
+    finally:
+        monkeypatch.setattr(settings, "ghunt_oauth_token", "")
+
+    ev_norm = res.evidence[0]["normalized"]
+    assert ev_norm["gaia_id"] == gaia_num
+    assert ev_norm["maps_contributor"]["name"] == "Ada LocalGuide"
+    assert ev_norm["blogger_profile"]["name"] == "Ada Blogger"
+    assert any(a["play_package"] == "com.whatsapp" for a in ev_norm.get("gaia_play_apps", []))
+    assert any(a["play_package"] == "com.roblox.client" for a in ev_norm.get("play_games_played_apps", []))
+    rel_types = {r["type"] for r in res.relationships}
+    assert {"has_gaia_id", "maps_contributor_profile", "blogger_profile", "publishes_app", "plays_app"} <= rel_types

@@ -380,6 +380,7 @@ const TARGET_PLACEHOLDERS: Record<TargetType, string> = {
   cert: '64-hex SHA-256 fingerprint',
   asn: 'AS13335',
   image: 'https://example.com/photo.jpg (or upload below)',
+  gaia: '109876543210987654321 (or gaia:...)',
 }
 
 const SCOPE_DESCRIPTIONS: Record<TargetType, string> = {
@@ -396,6 +397,7 @@ const SCOPE_DESCRIPTIONS: Record<TargetType, string> = {
   cert: 'Certificate Transparency log lookup by SHA-256 certificate fingerprint.',
   asn: 'RIPEstat AS holder, announced BGP prefixes, and authoritative abuse contacts.',
   image: 'EXIF camera/software tags, GPS coordinates, MD5/SHA-256/dHash, and reverse-image pivots.',
+  gaia: 'Google Account GAIA ID -> Maps Contributor, Blogger profile, Play Developer apps, and user-authorized Google Play Games profile & played apps.',
 }
 
 function CreateModal({
@@ -481,6 +483,7 @@ function CreateModal({
             <option value="cert">TLS Cert Fingerprint</option>
             <option value="hash">File Hash (MD5/SHA1/SHA256)</option>
             <option value="email">Email (Breaches + Platforms)</option>
+            <option value="gaia">Google GAIA ID (Maps + Play User Profile + Apps)</option>
             <option value="username">Username (Social + Leaks)</option>
             <option value="name">Full Name / Person</option>
             <option value="organization">Organization</option>

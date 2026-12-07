@@ -20,6 +20,7 @@ SHA1_RE = re.compile(r"^[a-fA-F0-9]{40}$")
 SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 CERT_FINGERPRINT_RE = re.compile(r"^(?:sha256:)?([a-fA-F0-9]{2}(?::[a-fA-F0-9]{2}){31}|[a-fA-F0-9]{64})$", re.IGNORECASE)
 ORG_SUFFIX_RE = re.compile(r"\b(?:inc|llc|ltd|corp|corporation|gmbh|ag|sa|plc|foundation|labs|technologies|systems|group|org|co)\b", re.IGNORECASE)
+GAIA_ID_RE = re.compile(r"^(?:gaia:)?(\d{18,22})$", re.IGNORECASE)
 
 UPLOADS_DIR = Path(__file__).resolve().parents[2] / "data" / "uploads"
 
@@ -119,6 +120,16 @@ def parse_universal_target(raw_value: str) -> dict:
             "candidates": [{"target_type": "cert", "normalized": cert_norm, "confidence": 0.96, "reason": "TLS certificate SHA-256 fingerprint"}],
             "ambiguous": False,
             "interpretation": "TLS certificate SHA-256 fingerprint",
+        }
+
+    if GAIA_ID_RE.fullmatch(value):
+        gaia_norm = normalize_target("gaia", value)
+        return {
+            "target_type": "gaia",
+            "normalized": gaia_norm,
+            "candidates": [{"target_type": "gaia", "normalized": gaia_norm, "confidence": 0.96, "reason": "Numeric 18-22 digit Google Account GAIA ID"}],
+            "ambiguous": False,
+            "interpretation": f"Google Account GAIA ID ({gaia_norm})",
         }
 
     if value.upper().startswith("AS") and ASN_RE.fullmatch(value):
@@ -359,6 +370,11 @@ def normalize_target(target_type: str, value: str) -> str:
         if num <= 0 or num > 4_294_967_295:
             raise ValueError("ASN must be between 1 and 4294967295.")
         return f"AS{num}"
+    if target_type == "gaia":
+        match = GAIA_ID_RE.fullmatch(value)
+        if not match:
+            raise ValueError("Enter a valid 18-22 digit Google GAIA ID (e.g. 109876543210987654321 or gaia:109876543210987654321).")
+        return match.group(1)
     if target_type == "image":
         match = UPLOAD_REF_RE.fullmatch(value)
         if match:

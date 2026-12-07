@@ -22,7 +22,7 @@ import { FindingGuideModal } from '../components/FindingGuideModal'
 const nodeAccent: Record<string, string> = {
   domain: '#6c98d5', ip: '#55c7a6', subdomain: '#ae91ec', nameserver: '#e0ad63',
   technology: '#df8298', network: '#6bbedb', email: '#60a5fa', username: '#c084fc',
-  social_profile: '#38bdf8', image: '#f472b6', location: '#34d399', port: '#fbbf24',
+  social_profile: '#38bdf8', image: '#f472b6', location: '#34d399', port: '#fbbf24', gaia: '#60a5fa',
   breach: '#fb7185', vulnerability: '#f87171', threat_indicator: '#ef4444', phone: '#22d3ee',
   crypto: '#facc15', app: '#fb923c', asn: '#6bbedb', organization: '#a3e635',
   device: '#f59e0b', person: '#2dd4bf', pgp_key: '#e0ad63', cert: '#a78bfa',

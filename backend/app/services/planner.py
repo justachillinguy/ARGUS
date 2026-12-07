@@ -33,9 +33,11 @@ MODULE_PRIORITY = {
     "network.asn": 92,
     "email.dns": 94,
     "email.breaches": 95,
+    "breach.universal": 92,
     "email.platforms": 90,
     "github.deep": 94,
     "apps.google_ecosystem": 89,
+    "google.gaia": 94,
     "google.assetlinks": 91,
     "google.drive": 86,
     "dorks.osint_search": 80,
@@ -64,10 +66,12 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
         ("ip.geolocation", "ip", 78, 0.7, "Enrich discovered public IP with geolocation and ASN"),
         ("ip.internetdb", "ip", 76, 0.7, "Check Shodan InternetDB ports, CPEs, and CVEs"),
         ("threat.intel", "ip", 80, 0.7, "Check OTX, Feodo Tracker, Tor, and RIPEstat abuse contacts"),
+        ("breach.universal", "ip", 75, 0.75, "Check Hudson Rock Cavalier infostealer exposure for discovered IP"),
     ],
     "domain": [
         ("domain.dns", "domain", 72, 0.8, "Resolve DNS records for discovered domain"),
         ("threat.intel", "domain", 74, 0.75, "Check threat pulses for discovered domain"),
+        ("breach.universal", "domain", 78, 0.8, "Check HIBP, XposedOrNot & Hudson Rock domain breach exposure"),
     ],
     "subdomain": [
         ("domain.dns", "domain", 64, 0.85, "Resolve DNS A/AAAA/CNAME for high-value subdomain"),
@@ -82,6 +86,7 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
     "username": [
         ("social.deep_extract", "username", 85, 0.85, "Extract public posts, likes, comments, shares, reposts, hashtags, and bio links across social platforms"),
         ("username.platforms", "username", 82, 0.82, "Enumerate public platforms for confirmed username"),
+        ("breach.universal", "username", 80, 0.82, "Check Hudson Rock, HIBP & XposedOrNot exposure for username"),
         ("username.connections", "username", 78, 0.82, "Extract profile connections and links for username"),
         ("github.deep", "username", 76, 0.82, "Inspect GitHub repos, SSH/GPG keys, social accounts, and commit emails"),
         ("apps.google_ecosystem", "username", 72, 0.82, "Check Google Play Games, YouTube, and gaming footprints"),
@@ -94,6 +99,9 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
     ],
     "cert": [
         ("cert.ct", "cert", 72, 0.85, "Look up SAN hostnames sharing certificate fingerprint"),
+    ],
+    "gaia": [
+        ("google.gaia", "gaia", 90, 0.92, "Correlate Google GAIA ID with Google Play Games user profile, Blogger, Maps Contributor, and linked Play Store apps"),
     ],
 }
 

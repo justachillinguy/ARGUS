@@ -16,6 +16,7 @@ TARGET_TYPES = Literal[
     "hash",
     "cert",
     "asn",
+    "gaia",
 ]
 
 INVESTIGATION_MODES = Literal["quick", "standard", "deep", "targeted", "monitoring", "manual"]

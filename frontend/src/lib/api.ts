@@ -3,7 +3,7 @@ export type InvestigationMode = 'quick' | 'standard' | 'deep' | 'targeted' | 'mo
 export type AIInteractionMode = 'manual' | 'hybrid' | 'ai_only'
 export type TargetType =
   | 'domain' | 'ip' | 'url' | 'email' | 'username' | 'name'
-  | 'organization' | 'phone' | 'crypto' | 'hash' | 'cert' | 'asn' | 'image'
+  | 'organization' | 'phone' | 'crypto' | 'hash' | 'cert' | 'asn' | 'image' | 'gaia'
 
 export type Investigation = {
   id: number; public_id: string; title: string; description: string; target_type: string; target: string;
