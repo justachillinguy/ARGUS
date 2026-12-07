@@ -1,5 +1,5 @@
 import pytest
-from app.services.targets import normalize_target
+from app.services.targets import normalize_target, resolve_target_input
 
 
 def test_domain_normalization():
@@ -32,3 +32,13 @@ def test_email_normalizes_domain():
 def test_bad_email_is_rejected():
     with pytest.raises(ValueError):
         normalize_target("email", "not-an-email")
+
+
+def test_resolve_target_input_unwraps_urls_and_rejects_credentials():
+    assert resolve_target_input("domain", "https://ExAmPlE.COM/") == ("domain", "example.com")
+    assert resolve_target_input("domain", "https://example.com:443") == ("domain", "example.com")
+    assert resolve_target_input("domain", "https://www.instagram.com/ada_dev/") == ("url", "https://www.instagram.com/ada_dev/")
+    with pytest.raises(ValueError, match="Credentials"):
+        resolve_target_input("domain", "https://user:pass@example.com/")
+    with pytest.raises(ValueError, match="Email"):
+        resolve_target_input("domain", "alice@example.com")

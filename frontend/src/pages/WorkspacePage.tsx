@@ -136,7 +136,8 @@ export function WorkspacePage() {
   const queryClient = useQueryClient()
   const requestedTab = searchParams.get('tab') as WorkspaceTab | null
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
-  const [copiedAiSetup, setCopiedAiSetup] = useState(false)
+  const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
+  const [copiedInvId, setCopiedInvId] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<number | null>(null)
   const [entityFilter, setEntityFilter] = useState<string>('all')
   const [runMode, setRunMode] = useState<InvestigationMode>('standard')
@@ -374,7 +375,20 @@ export function WorkspacePage() {
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
     <div className="workspace-heading">
       <div>
-        <div className="eyebrow">INVESTIGATION ID #{item.id} · #{item.public_id.slice(0, 8).toUpperCase()}</div>
+        <div className="eyebrow row-actions">
+          <span>INVESTIGATION ID #{item.id} · #{item.public_id.slice(0, 8).toUpperCase()}</span>
+          <button
+            type="button"
+            className="mini-link"
+            onClick={() => {
+              navigator.clipboard?.writeText(String(item.id))
+              setCopiedInvId(true)
+              setTimeout(() => setCopiedInvId(false), 1600)
+            }}
+          >
+            {copiedInvId ? `Copied ID #${item.id}!` : `Copy ID #${item.id}`}
+          </button>
+        </div>
         <h1>{item.title}</h1>
         <p><Target size={14}/><span className="mono">{item.target}</span><span className="divider-dot">·</span>{item.target_type.toUpperCase()}<span className="divider-dot">·</span>{item.mode || 'standard'}<span className="divider-dot">·</span>ID #{item.id}</p>
       </div>

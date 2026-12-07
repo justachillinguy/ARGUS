@@ -71,7 +71,7 @@ from app.services.runner import (
     resume_investigation_tasks, schedule_module_runs,
 )
 from app.services.search_nl import filtered_search, natural_language_search
-from app.services.targets import UPLOADS_DIR, detect_target_type, normalize_target, parse_universal_target
+from app.services.targets import UPLOADS_DIR, detect_target_type, normalize_target, parse_universal_target, resolve_target_input
 from app.services.temporal import build_timeline, upsert_monitoring_schedule
 
 
@@ -553,28 +553,28 @@ def import_all_investigations(
 @app.post("/api/v1/investigations", status_code=201)
 def create_investigation(payload: InvestigationCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     try:
-        target = normalize_target(payload.target_type, payload.target)
+        resolved_target_type, target = resolve_target_input(payload.target_type, payload.target)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if payload.target_type == "email" and not payload.authorization_confirmed:
+    if resolved_target_type == "email" and not payload.authorization_confirmed:
         raise HTTPException(status_code=400, detail="Confirm that you own this address or are explicitly authorized to assess it.")
 
     normalized_secondaries = []
     for sec in payload.secondary_targets:
         try:
-            sec_norm = normalize_target(sec.target_type, sec.target)
+            sec_type, sec_norm = resolve_target_input(sec.target_type, sec.target)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"Secondary target error ({sec.target}): {exc}") from exc
-        if sec.target_type == "email" and not payload.authorization_confirmed:
+        if sec_type == "email" and not payload.authorization_confirmed:
             raise HTTPException(status_code=400, detail="Confirm email authorization before adding email targets.")
-        normalized_secondaries.append((sec.target_type, sec_norm))
+        normalized_secondaries.append((sec_type, sec_norm))
 
     record = Investigation(
         public_id=str(uuid.uuid4()),
         owner_id=user.id,
         title=payload.title.strip(),
         description=payload.description.strip(),
-        target_type=payload.target_type,
+        target_type=resolved_target_type,
         target=target,
         status="pending",
         mode=payload.mode,
@@ -610,8 +610,7 @@ def add_investigation_target(investigation_id: int, payload: TargetAddRequest, d
     record = owned_investigation(db, user, investigation_id)
     try:
         if payload.target_type:
-            ttype = payload.target_type
-            norm = normalize_target(ttype, payload.target)
+            ttype, norm = resolve_target_input(payload.target_type, payload.target)
         else:
             detected = detect_target_type(payload.target)
             ttype = detected["target_type"]

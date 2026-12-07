@@ -104,9 +104,15 @@ export function AIModePanel({
   const tasks: AITaskPromptItem[] = ws?.tasks || []
 
   const copyText = (key: string, text: string) => {
-    navigator.clipboard?.writeText(text)
+    const shouldPrefix = key !== 'inv-id' && key !== 'mcp-json'
+      && !text.includes(`Investigation ID: ${investigationId}`)
+      && !text.includes(`Investigation: #${investigationId}`)
+    const payload = shouldPrefix
+      ? `ARGUS Investigation ID: #${investigationId}${target ? ` (${target})` : ''}\n${text}`
+      : text
+    navigator.clipboard?.writeText(payload)
     setCopiedId(key)
-    setTimeout(() => setCopiedId(''), 1600)
+    setTimeout(() => setCopiedId(''), 1800)
   }
 
   const handleBuildCustom = (e: FormEvent) => {
@@ -150,7 +156,13 @@ export function AIModePanel({
       </div>
 
       <div className="ai-mode-status-row">
-        <Badge className="status-running">Investigation ID: #{investigationId}</Badge>
+        <button
+          type="button"
+          className="pivot-btn active"
+          onClick={() => copyText('inv-id', String(investigationId))}
+        >
+          <Copy size={11}/> {copiedId === 'inv-id' ? `Copied ID #${investigationId}!` : `Investigation ID: #${investigationId}`}
+        </button>
         <Badge className={MODE_META[activeMode].badgeClass}>{MODE_META[activeMode].label}</Badge>
         <Badge className={ws?.endpoint_allowed && ws?.endpoint_configured ? 'status-completed' : 'status-muted'}>
           {activeMode === 'ai_only'
@@ -241,7 +253,7 @@ export function AIModePanel({
                       className="pivot-btn"
                       onClick={() => copyText(`p-${task.id}`, task.prompt_text)}
                     >
-                      <Copy size={11}/> {copiedId === `p-${task.id}` ? 'Copied!' : 'Copy prompt'}
+                      <Copy size={11}/> {copiedId === `p-${task.id}` ? `Copied (#${investigationId})!` : 'Copy prompt'}
                     </button>
                     <button
                       type="button"

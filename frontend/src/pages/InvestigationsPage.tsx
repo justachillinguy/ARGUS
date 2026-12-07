@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Download, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { ArrowRight, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, AIInteractionMode, getToken, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
@@ -38,6 +38,7 @@ export function InvestigationsPage() {
   const [portabilityMsg, setPortabilityMsg] = useState('')
   const [portabilityError, setPortabilityError] = useState('')
   const [exportingAll, setExportingAll] = useState(false)
+  const [copiedRowKey, setCopiedRowKey] = useState('')
 
   const queryClient = useQueryClient()
   const { data, isLoading } = useQuery({
@@ -69,7 +70,11 @@ export function InvestigationsPage() {
       queryClient.invalidateQueries({ queryKey: ['investigations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       closeModal()
-      navigate(created.ai_mode === 'ai_only' ? `/investigations/${created.id}?tab=ai_mode` : `/investigations/${created.id}`)
+      if (created.ai_mode === 'ai_only') {
+        const prompt = buildFullAISetupPrompt({ investigationId: created.id, target: created.target, targetType: created.target_type })
+        navigator.clipboard?.writeText(prompt)
+      }
+      navigate(created.ai_mode === 'ai_only' ? `/investigations/${created.id}?tab=ai_mode&copied=1` : `/investigations/${created.id}`)
     },
   })
 
@@ -297,7 +302,7 @@ export function InvestigationsPage() {
               <Link className="investigation-link-main" to={`/investigations/${item.id}`}>
                 <div className="investigation-symbol"><Radar size={18}/></div>
                 <div className="investigation-main">
-                  <b>{item.title}</b>
+                  <b><code className="mono">#{item.id}</code> {item.title}</b>
                   <span>{item.target_type.toUpperCase()} <i>·</i> <code>{item.target}</code> <i>·</i> {item.mode || 'standard'}</span>
                   <small>{item.description || 'No description provided'}</small>
                 </div>
@@ -308,6 +313,30 @@ export function InvestigationsPage() {
                 <ArrowRight className="item-arrow" size={16}/>
               </Link>
               <div className="row-action-btns">
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  title={`Copy Investigation ID #${item.id}`}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(String(item.id))
+                    setCopiedRowKey(`id-${item.id}`)
+                    setTimeout(() => setCopiedRowKey(''), 1500)
+                  }}
+                >
+                  <Copy size={12}/> {copiedRowKey === `id-${item.id}` ? `Copied #${item.id}!` : `#${item.id}`}
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  title={`Copy Full AI Setup Prompt pre-filled with Investigation ID #${item.id}`}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(buildFullAISetupPrompt({ investigationId: item.id, target: item.target, targetType: item.target_type }))
+                    setCopiedRowKey(`p-${item.id}`)
+                    setTimeout(() => setCopiedRowKey(''), 1600)
+                  }}
+                >
+                  <Sparkles size={12}/> {copiedRowKey === `p-${item.id}` ? `Copied Prompt #${item.id}!` : `AI Prompt #${item.id}`}
+                </button>
                 <button
                   type="button"
                   className="pivot-btn"
@@ -462,6 +491,14 @@ function CreateModal({
         </label>
         <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={TARGET_PLACEHOLDERS[targetType]}/></label>
       </div>
+      {targetType === 'domain' && /[/:@#]/.test(target) && (
+        <div className="scope-note">
+          <span>SMART TARGET HINT</span>
+          <p>
+            Looks like you entered a URL or path while <b>Domain</b> is selected — ARGUS will automatically unwrap <code>https://example.com/</code> to domain <code>example.com</code> or switch URLs with paths to <b>Public URL</b>.
+          </p>
+        </div>
+      )}
       <div className="form-two">
         <label>Investigation mode
           <select className="input" value={mode} onChange={(e) => setMode(e.target.value as InvestigationMode)}>

@@ -259,6 +259,31 @@ def _validate_public_http_url(value: str, label: str = "URL") -> str:
     return value
 
 
+def resolve_target_input(target_type: str, value: str) -> tuple[str, str]:
+    """Normalize user input while safely unwrapping scheme/trailing slash or promoting path URLs when Domain is selected."""
+    raw = value.strip()
+    try:
+        return target_type, normalize_target(target_type, raw)
+    except ValueError as orig_err:
+        if target_type == "domain":
+            if "@" in raw and "://" not in raw:
+                raise ValueError("This looks like an email or credentials — switch Target type to Email, or enter a hostname without '@'.") from orig_err
+            candidate = raw if "://" in raw else f"https://{raw.lstrip('/')}"
+            parts = urlsplit(candidate)
+            if parts.username or parts.password:
+                raise ValueError("Credentials in hostnames/URLs (user:pass@host) are not permitted.") from orig_err
+            if parts.port and parts.port not in {80, 443}:
+                raise ValueError("Non-standard ports in domain targets are not supported; enter hostname only (without :port).") from orig_err
+            host = (parts.hostname or "").strip("[]")
+            if host and parts.scheme in {"http", "https"}:
+                has_path = bool((parts.path and parts.path != "/") or parts.query or parts.fragment)
+                if has_path:
+                    validated = _validate_public_http_url(candidate, "URL")
+                    return "url", validated
+                return "domain", normalize_target("domain", host)
+        raise orig_err
+
+
 def normalize_target(target_type: str, value: str) -> str:
     value = value.strip()
     if target_type == "domain":
