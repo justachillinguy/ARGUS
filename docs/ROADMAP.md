@@ -2,15 +2,18 @@
 
 This is a staged plan for improving the existing application without replacing working flows or pretending unsupported providers are functional. **Planned** means not implemented; a phase is not complete until its code, tests and observable behavior land together. Priority is given to correctness, source attribution, safety and reliability before new provider counts.
 
-## Phase 1 — Audit and truthful feature inventory (in progress)
+## Phase 1 — Audit and truthful feature inventory (baseline recorded; full workflow audit remains)
 
 - [x] Inspect the repository structure, stack, route declarations, SQL models, settings, collector registry, frontend pages, deployment files and test suites.
-- [x] Run backend tests, frontend tests, TypeScript check and production build; record unrun live checks.
-- [x] Document observed behavior and known gaps in `AUDIT.md`.
-- [x] Update `ARCHITECTURE.md` and `FEATURE_INVENTORY.md` to describe actual components, limits and unmapped controls.
-- [x] Keep statuses evidence-based; collector metadata and module UI now separate implementation/configuration/recent run records from unprobed provider health. Some static integration configuration labels remain documented as not health-checked.
+- [x] Run current backend tests, frontend tests, TypeScript check, production build and dependency audits; record unrun live checks in `PRODUCT_COMPLETION_CHECKLIST.md`.
+- [x] Document observed behavior and known gaps in `AUDIT.md` and `FIRST_RELEASE_AUDIT.md`.
+- [x] Update `ARCHITECTURE.md` and `FEATURE_INVENTORY.md` to describe actual components and limits; current inventory now distinguishes SQL leases/persisted event replay from the still in-process runner/live SSE fan-out.
+- [x] Keep statuses evidence-based; collector metadata and module UI separate implementation/configuration/recent run records from unprobed provider health. Some static integration configuration labels remain documented as not health-checked.
+- [ ] Complete a control-by-control UI/API ownership and workflow-failure audit; this requires more than static route/page inventory.
 
-**Acceptance:** audit names real module IDs and concrete code paths; no unsupported provider or autonomous-agent behavior is described as shipped.
+**Baseline acceptance:** audit names real code paths and limitations without describing unsupported provider or autonomous-agent behavior as shipped. This checkpoint does not mean the requested product work is complete.
+
+The visible staged acceptance checklist is [`PRODUCT_COMPLETION_CHECKLIST.md`](PRODUCT_COMPLETION_CHECKLIST.md). The current checkout's final local suite passed (backend 141, frontend 15, build and npm audit clean; pip-audit reports no known vulnerabilities). Browser E2E, mobile visual review, accessibility, live providers, deployment and backup/restore remain unverified.
 
 ## Phase 2 — Evidence correctness and provider operations (P0)
 
@@ -28,7 +31,7 @@ This is a staged plan for improving the existing application without replacing w
 3. **Execution constraints**
    - Mark current execution as a single-process/single-runner capability; remove or clearly deprecate inert concurrency settings.
    - Add structured logging and a visible failure reason without exposing credentials or raw sensitive values.
-   - Bound SSE subscriber memory and test event cleanup/backpressure.
+   - [x] Keep SSE subscriber queues bounded; handle queue saturation without raising on the event loop, preserve persisted replay as the source of truth, and remove empty subscriber buckets on disconnect (unit coverage added). Full browser reconnect and multi-worker tests remain open.
 
 **Acceptance:** tests prove no cache hit promotes expired/aging evidence to fresh; provider/catalog UI says “not checked” when no health check occurred; fake provider failure is visible and does not claim healthy.
 

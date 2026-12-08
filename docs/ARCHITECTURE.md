@@ -43,7 +43,7 @@ SQLite / PostgreSQL       38 registered Collector instances
 | Plugins | Manifest validation plus subprocess execution | Subprocess isolation is not an OS/container sandbox; only trusted administrator-installed plugin paths should be used. |
 | AI | Configurable Anthropic, OpenAI-compatible or Ollama request; evidence-bounded analyst; AI task-prompt/approval workflow | Not a fully autonomous multi-agent system. Model output is an analysis/hypothesis, not primary evidence. |
 | Google OAuth | PKCE, matching verified owner account, encrypted tokens, scope-specific and consented API calls | Only documented owner-bound fields/endpoints; no arbitrary account lookup or unsupported private data. |
-| Events | SSE API backed by a thread-safe in-memory event bus | History/subscribers are process-local and disappear on restart; not a multi-worker transport. |
+| Events | Owner-scoped SSE API; SQL-persisted event records/replay plus thread-safe in-memory live fan-out | Event records/cursors survive restart; subscriber queues and live notifications are process-local, not a multi-worker transport. Saturation drops the oldest live queue item; browser-level reconnect/backpressure remains unverified. |
 
 ## Backend layout
 

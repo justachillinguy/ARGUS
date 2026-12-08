@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -78,6 +79,28 @@ def test_expired_claim_requeues_with_backoff_then_dead_letters():
         assert retry.scheduled_at.replace(tzinfo=timezone.utc) > now
         assert dead.status == "dead_letter"
         assert dead.finished_at is not None
+
+
+def test_live_event_queue_overflow_is_bounded_and_keeps_latest_wakeup():
+    queue = asyncio.Queue(maxsize=1)
+    queue.put_nowait({"id": 1})
+
+    # This callback runs on the subscriber loop; a full queue must not raise QueueFull.
+    InvestigationEventBus._enqueue_live_event(queue, {"id": 2})
+
+    assert queue.qsize() == 1
+    assert queue.get_nowait() == {"id": 2}
+
+
+def test_unsubscribe_removes_empty_investigation_subscriber_bucket():
+    bus = InvestigationEventBus()
+    loop = asyncio.new_event_loop()
+    try:
+        queue = bus.subscribe(7, loop)
+        bus.unsubscribe(7, queue)
+        assert 7 not in bus._subscribers
+    finally:
+        loop.close()
 
 
 def test_persisted_events_are_investigation_scoped_and_replayable_by_id():

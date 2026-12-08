@@ -1,5 +1,7 @@
 # ARGUS Repository Audit
 
+> **Snapshot note:** this repository audit describes the earlier `ac6b605` baseline, not every subsequent change in the current checkout. For current verified test results and staged end-to-end acceptance, see [PRODUCT_COMPLETION_CHECKLIST.md](PRODUCT_COMPLETION_CHECKLIST.md) and [FIRST_RELEASE_AUDIT.md](FIRST_RELEASE_AUDIT.md). Later task leases and persisted event replay are documented in the current feature inventory; SSE live delivery remains process-local.
+
 **Audit date:** 2026-12-07  
 **Branch baseline:** `main` at `ac6b605f7efc9980dfa3f0fef9fafe0a93360782`  
 **Scope:** complete tracked application source, test suites, configuration, deployment files, and current documentation. The audit inspected the directory tree, route declarations, model/schema classes, collector registry, settings references, queue/cache/event flow, frontend routes/pages, and existing documentation. No live third-party provider lookups were made.

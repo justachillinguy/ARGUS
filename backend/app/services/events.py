@@ -53,9 +53,33 @@ class InvestigationEventBus:
             subs = list(self._subscribers.get(investigation_id, []))
         for loop, queue in subs:
             try:
-                loop.call_soon_threadsafe(queue.put_nowait, event)
+                loop.call_soon_threadsafe(self._enqueue_live_event, queue, event)
             except RuntimeError:
-                pass
+                # The subscriber's event loop may close between snapshotting and dispatch.
+                continue
+
+    @staticmethod
+    def _enqueue_live_event(queue: asyncio.Queue, event: dict[str, Any]) -> None:
+        """Deliver a bounded live hint without allowing QueueFull to escape on the loop.
+
+        Persisted event replay is authoritative for production SSE. If a slow subscriber
+        fills its in-memory queue, discard the oldest hint and retain the newest; the
+        stream will replay any missed persisted rows by cursor before waiting again.
+        """
+        try:
+            queue.put_nowait(event)
+            return
+        except asyncio.QueueFull:
+            pass
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+        try:
+            queue.put_nowait(event)
+        except asyncio.QueueFull:
+            # Another producer may have filled the queue; keep publication non-blocking.
+            return
 
     def recent_events(self, investigation_id: int) -> list[dict[str, Any]]:
         with self._lock:
@@ -70,7 +94,11 @@ class InvestigationEventBus:
     def unsubscribe(self, investigation_id: int, queue: asyncio.Queue) -> None:
         with self._lock:
             subs = self._subscribers.get(investigation_id, [])
-            self._subscribers[investigation_id] = [(lp, q) for lp, q in subs if q is not queue]
+            remaining = [(lp, q) for lp, q in subs if q is not queue]
+            if remaining:
+                self._subscribers[investigation_id] = remaining
+            else:
+                self._subscribers.pop(investigation_id, None)
 
 
 event_bus = InvestigationEventBus()
