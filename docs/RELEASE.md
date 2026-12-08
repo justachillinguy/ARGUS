@@ -35,7 +35,7 @@ npm test
 npm run build
 ```
 
-The active GitHub Actions workflow is `.github/workflows/ci.yml`. It runs on pushes, pull requests, and manual dispatch; it tests and audits backend/frontend dependencies and builds the Docker image without pushing it. It does not create tags, publish GitHub releases, deploy, or claim that the outstanding operational/legal gates have passed. The original template remains at `ci/github-actions-ci.yml.template`. The first run on this branch is pending; check the PR's Actions tab for results. Dependency updates require regenerating the lock files using pip-tools (currently 7.7.0) with `--generate-hashes --allow-unsafe`; both are tied to Python 3.11. Review the generated diff. Frontend locks are committed `package-lock.json` and installed with npm ci.
+The active GitHub Actions workflow is `.github/workflows/ci.yml`. It runs on pushes, pull requests, and manual dispatch; it tests and audits backend/frontend dependencies and builds the Docker image without pushing it. It does not create tags, publish GitHub releases, deploy, or claim that the outstanding operational/legal gates have passed. The original template remains at `ci/github-actions-ci.yml.template`. GitHub has not reported a run for this branch. Because the workflow file is not yet on the default branch, expect the first run when this change is merged; verify that Actions are enabled and inspect that run before relying on the workflow. Dependency updates require regenerating the lock files using pip-tools (currently 7.7.0) with `--generate-hashes --allow-unsafe`; both are tied to Python 3.11. Review the generated diff. Frontend locks are committed `package-lock.json` and installed with npm ci.
 
 ## Production configuration
 
