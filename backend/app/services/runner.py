@@ -66,6 +66,11 @@ def _load_cached_result(db: Session, module_id: str, target_value: str) -> Colle
         relationships=payload.get("relationships", []),
         evidence=payload.get("evidence", []),
         warnings=payload.get("warnings", []),
+        metadata={
+            "cache_hit": True,
+            "cache_fetched_at": row.fetched_at.isoformat() if row.fetched_at else None,
+            "cache_expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        },
     )
 
 

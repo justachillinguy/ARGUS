@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.config import settings
+
 
 @dataclass
 class CollectionResult:
@@ -20,31 +22,46 @@ class Collector:
     reliability: float = 0.85
     rate_limit_rpm: int = 30
     required_credentials: tuple[str, ...] = ()
+    optional_credentials: tuple[str, ...] = ()
     source_url: str = ""
     data_freshness: str = "real-time"
     permission_requirements: tuple[str, ...] = ("public_osint",)
     cache_ttl_seconds: int = 900
 
     def is_configured(self) -> bool:
-        return True
+        """Return whether declared backend credentials exist (not whether an upstream is healthy)."""
+        return all(bool(getattr(settings, name.lower(), "")) for name in self.required_credentials)
 
     def metadata(self) -> dict[str, Any]:
+        credentials = list(self.required_credentials)
+        optional_credentials = list(self.optional_credentials)
         configured = self.is_configured()
+        optional_configured = all(bool(getattr(settings, name.lower(), "")) for name in optional_credentials)
+        configuration_status = (
+            "no_credentials_required" if not credentials
+            else "configured" if configured
+            else "missing_credentials"
+        )
         return {
             "id": self.module_id,
             "name": self.name,
             "description": self.description,
             "supported_types": list(self.supported_types),
-            "supported_operations": ["collect", "pivot"],
+            "supported_operations": ["collect"],
             "risk": self.risk,
             "reliability": self.reliability,
             "rate_limit_rpm": self.rate_limit_rpm,
-            "required_credentials": list(self.required_credentials),
+            "required_credentials": credentials,
+            "optional_credentials": optional_credentials,
+            "optional_credentials_configured": optional_configured,
             "source_url": self.source_url,
             "data_freshness": self.data_freshness,
             "permission_requirements": list(self.permission_requirements),
             "configured": configured,
-            "status": "available" if configured else "requires_credentials",
+            "configuration_status": configuration_status,
+            "runtime_health": "not_checked",
+            "health_checked_at": None,
+            "status": "requires_credentials" if not configured else "implemented_not_health_checked",
         }
 
     def collect(self, target: str) -> CollectionResult:

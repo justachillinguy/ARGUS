@@ -1,4 +1,6 @@
-# ARGUS Architecture Audit
+# ARGUS Architecture Audit (historical)
+
+> This document records the earlier app-store attribution audit. It is retained as implementation history; see the current, broader audit in [AUDIT.md](AUDIT.md), current architecture in [ARCHITECTURE.md](ARCHITECTURE.md), and current [ROADMAP.md](ROADMAP.md).
 
 Audit date: 2026-12-07
 Scope: `backend/` (FastAPI), `frontend/` (React + TypeScript), `docs/`, deployment scripts.

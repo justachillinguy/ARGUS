@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.core.database import Base, get_db
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.main import app
 from app.collectors import domain as domain_mod
 from app.collectors import email_osint as email_mod
@@ -17,6 +17,15 @@ from app.collectors import network as network_mod
 from app.collectors import social as social_mod
 from app.collectors.registry import collectors_for
 from app.services.targets import UPLOADS_DIR, normalize_target
+
+
+def test_active_tcp_checks_are_opt_in_and_disabled_by_default(monkeypatch):
+    assert Settings(_env_file=None).enable_active_port_checks is False
+    monkeypatch.setattr(settings, "enable_active_port_checks", False)
+    monkeypatch.setattr(network_mod, "_probe_tcp_port", lambda *_args: pytest.fail("disabled port checks must not open sockets"))
+    result = network_mod.IPOpenPortsCollector().collect("8.8.8.8")
+    assert not result.entities and not result.relationships and not result.evidence
+    assert any("disabled by server configuration" in warning for warning in result.warnings)
 
 
 def test_new_target_types_validation():

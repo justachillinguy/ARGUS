@@ -57,6 +57,10 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
     """Persist evidence observations, normalized entities, and evidence-linked relationships."""
     collector_reliability = float(getattr(collector, "reliability", 0.85) or 0.85)
     now = _now()
+    result_metadata = getattr(result, "metadata", {}) or {}
+    from_cache = bool(result_metadata.get("cache_hit"))
+    cache_fetched_at = _parse_dt(result_metadata.get("cache_fetched_at")) if from_cache else None
+    cache_expires_at = _parse_dt(result_metadata.get("cache_expires_at")) if from_cache else None
     evidence_ids: list[int] = []
     new_evidence_count = 0
 
@@ -73,7 +77,15 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
         )
         if existing_ev:
             existing_ev.retrieved_at = now
-            existing_ev.freshness_status = "fresh"
+            if from_cache:
+                # Replaying a cached payload is not a new source observation.
+                existing_ev.freshness_status = compute_freshness(existing_ev.collected_at, existing_ev.expires_at)
+            else:
+                # Identical content was fetched again from the source now; refresh the observation window.
+                ttl_seconds = int(getattr(collector, "cache_ttl_seconds", 86400) or 86400)
+                existing_ev.collected_at = now
+                existing_ev.expires_at = now + timedelta(seconds=max(ttl_seconds, 3600))
+                existing_ev.freshness_status = "fresh"
             evidence_ids.append(existing_ev.id)
             continue
 
@@ -91,14 +103,15 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
                     old_ev.freshness_status = "superseded"
 
         ttl_seconds = int(getattr(collector, "cache_ttl_seconds", 86400) or 86400)
-        expires_at = now + timedelta(seconds=max(ttl_seconds, 3600))
+        observation_time = cache_fetched_at or _parse_dt(item.get("collected_at")) or now
+        expires_at = cache_expires_at or observation_time + timedelta(seconds=max(ttl_seconds, 3600))
         record = Evidence(
             investigation_id=investigation_id,
             module_id=module_id,
             source_id=item.get("source_id", module_id),
             source_name=item.get("source_name", collector.name),
             source_url=source_url,
-            collected_at=now,
+            collected_at=observation_time,
             retrieved_at=now,
             publication_at=_parse_dt(item.get("publication_at")),
             expires_at=expires_at,
@@ -109,7 +122,7 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
             source_reliability=float(item.get("source_reliability", collector_reliability)),
             verification_status=item.get("verification_status", "directly_observed"),
             observation_tier=item.get("observation_tier", "normalized_fact"),
-            freshness_status="fresh",
+            freshness_status=compute_freshness(observation_time, expires_at),
             version=next_version,
         )
         db.add(record)

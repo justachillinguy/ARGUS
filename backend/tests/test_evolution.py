@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
@@ -14,7 +15,7 @@ from app.collectors.base import CollectionResult
 from app.core.database import Base, get_db
 from app.core.migrations import migrate_schema
 from app.main import app
-from app.models import Entity, Evidence, Investigation, InvestigationTask, Relationship
+from app.models import Entity, Evidence, Investigation, InvestigationTask, ProviderCache, Relationship
 from app.collectors.network import IPGeolocationCollector, IPInternetDBCollector
 from app.collectors.threat_intel import ThreatIntelCollector
 from app.services.analysis import build_app_matrix
@@ -28,7 +29,7 @@ from app.services.planner import make_dedup_key, plan_followup_tasks, plan_initi
 from app.services.plugins import PLUGINS_DIR, execute_isolated_plugin, register_plugin, validate_manifest
 from app.services.probability import classify_probability, probability_assessment
 from app.services.resolution import evaluate_entity_pair, run_entity_resolution
-from app.services.runner import pause_investigation_tasks, resume_investigation_tasks
+from app.services.runner import _cache_key, _load_cached_result, pause_investigation_tasks, resume_investigation_tasks
 from app.services.targets import normalize_target, parse_universal_target
 from app.services.temporal import capture_snapshot
 
@@ -182,6 +183,51 @@ def test_contradictions_preservation_and_entity_resolution_anti_conflation():
         proposals = run_entity_resolution(db, inv1)
         assert len(proposals) >= 1
     engine.dispose()
+
+
+def test_cached_evidence_retains_source_observation_time_and_freshness():
+    engine, TestingSession = _setup_test_db()
+    try:
+        class _Collector:
+            module_id = "test.cached"
+            name = "Cache test"
+            reliability = 0.9
+            cache_ttl_seconds = 30 * 86400
+
+        with TestingSession() as db:
+            investigation = Investigation(public_id="cache-test", owner_id=1, title="Cache", description="", target_type="domain", target="example.com", status="completed")
+            db.add(investigation)
+            db.commit()
+            db.refresh(investigation)
+            observed_at = datetime.now(timezone.utc) - timedelta(days=10)
+            expires_at = datetime.now(timezone.utc) + timedelta(days=1)
+            payload = [{"module_id": "test.cached", "source_name": "Cache test", "source_url": "https://source.example/record", "normalized": {"value": "same"}, "confidence": 0.9}]
+            db.add(ProviderCache(
+                cache_key=_cache_key("test.cached", "example.com"),
+                module_id="test.cached",
+                target_value="example.com",
+                response_json=json.dumps({"entities": [], "relationships": [], "evidence": payload, "warnings": []}),
+                fetched_at=observed_at,
+                expires_at=expires_at,
+            ))
+            db.commit()
+            cached_result = _load_cached_result(db, "test.cached", "example.com")
+            assert cached_result is not None
+            assert cached_result.metadata["cache_fetched_at"] is not None
+
+            persist_result(db, investigation.id, _Collector(), cached_result)
+            stored = db.query(Evidence).filter_by(investigation_id=investigation.id).one()
+            assert stored.freshness_status == "aging"
+            assert stored.collected_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc) - timedelta(days=9)
+            first_observation = stored.collected_at
+
+            # A live fetch with identical content is a new observation and can refresh freshness.
+            persist_result(db, investigation.id, _Collector(), CollectionResult(evidence=payload))
+            db.refresh(stored)
+            assert stored.freshness_status == "fresh"
+            assert stored.collected_at > first_observation
+    finally:
+        engine.dispose()
 
 
 def test_graph_analytics_shortest_path_snapshots_reports_nl_and_plugins():
