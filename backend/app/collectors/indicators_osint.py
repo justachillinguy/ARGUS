@@ -97,7 +97,7 @@ class HashIntelCollector(Collector):
     supported_types = ("hash",)
     reliability = 0.9
     rate_limit_rpm = 20
-    required_credentials = ("ABUSECH_AUTH_KEY (optional for ThreatFox/MalwareBazaar)",)
+    optional_credentials = ("abusech_auth_key",)
     source_url = "https://bazaar.abuse.ch/"
     data_freshness = "real-time"
 
@@ -330,7 +330,7 @@ class VulnerabilityEnrichmentCollector(Collector):
     supported_types = ("domain", "ip")
     reliability = 0.95
     rate_limit_rpm = 15
-    required_credentials = ("NVD_API_KEY (optional for higher NVD rate limits)",)
+    optional_credentials = ("nvd_api_key",)
     source_url = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
     data_freshness = "daily"
 

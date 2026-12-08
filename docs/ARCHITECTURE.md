@@ -1,127 +1,135 @@
-# ARGUS architecture (baseline)
+# ARGUS architecture
 
-## System overview
+This is the current-state architecture of the existing ARGUS repository. It documents implemented behavior separately from planned direction. See [AUDIT.md](AUDIT.md) for findings and [ROADMAP.md](ROADMAP.md) for ordered acceptance criteria.
 
-ARGUS is a local-first, single-instance OSINT workspace. The default installation is intentionally lightweight for Termux: a React/Vite SPA is compiled to static assets, FastAPI serves the SPA and JSON API, SQLAlchemy persists data to SQLite, and FastAPI background tasks execute passive collectors. A PostgreSQL option is supplied for Docker deployments. Redis/Celery are not wired into this baseline; the current runner is in-process and should be replaced by a durable queue before horizontal scaling.
+## System at a glance
+
+ARGUS is a local-first, single-instance investigation workspace. It uses a React/TypeScript SPA, FastAPI API, SQLAlchemy persistence and an in-process task runner. SQLite is the default for a lightweight install; Docker includes a PostgreSQL option. The current web process is not a horizontally scalable worker architecture.
 
 ```text
-Mobile/Desktop Browser
-        |
-        | HTTPS in production / loopback HTTP for local Termux
-        v
-React + TypeScript + Vite + TanStack Query + Zustand
-        |
-        | Authorization: Bearer <signed token>
-        v
-FastAPI API  ---------------------- OpenAPI (/docs in development)
-        |
-        +-- Auth / owner-scoped access / audit trail
-        +-- Investigation and evidence APIs
-        +-- Passive collector registry
-        +-- Correlation and normalization service
-        +-- Evidence-bound analyst service
-        +-- JSON / CSV / HTML / minimal PDF reports
-        |
-        +-- SQLAlchemy -------------------- SQLite (Termux) / PostgreSQL (Docker)
-        |
-        +-- Background runner
-                +-- DNS
-                +-- RDAP domain / public IP
-                +-- Certificate Transparency
-                +-- TLS certificate inspection
-                +-- Homepage metadata / headers
-                +-- Reverse DNS
-                +-- Email-domain MX / SPF / DMARC
+Analyst browser
+  React 18 + TypeScript + Vite
+  React Router | TanStack Query | Zustand | React Flow
+         | bearer token; relative /api requests
+         v
+FastAPI application (backend/app/main.py)
+  Auth + owner-scoped investigation APIs + upload/report APIs
+  Module catalog + plugin registration + AI/OAuth endpoints
+         |                         |
+         | SQLAlchemy              | fixed-host/public-source HTTP adapters
+         v                         v
+SQLite / PostgreSQL       38 registered Collector instances
+  users, investigations,        registry.py -> Collector.collect(target)
+  targets, tasks, entities,      safe_http.py for guarded GET/TLS paths
+  evidence, relationships,       fixed POST call sites are a tracked gap
+  module runs, cache, history
+         |
+         +-- synchronous task runner launched via FastAPI BackgroundTasks
+         +-- process-local SSE event broker
+         +-- correlation / analysis / graph / reporting services
+         +-- configured LLM requests (optional; secrets remain backend-side)
 ```
 
-## Trust boundaries
+## Stack and boundaries
 
-1. Browser input is treated as untrusted and validated by Pydantic plus target-specific validators.
-2. Investigation records are owner-scoped. The account that creates the first user becomes the instance administrator; later accounts must be created by an administrator.
-3. Collector HTTP calls use fixed public provider hosts or an explicitly submitted public domain. The safe HTTP client resolves the destination, rejects any non-global address, pins the socket connection to a resolved public IP, allows only ports 80/443, follows only a small number of per-hop validated public RDAP redirects, does not follow a target website homepage redirect, and caps response size.
-4. Fetched content is evidence data, never executable instructions. Plugins are manifest-only in this release; arbitrary external code is not loaded into the API process.
-5. Provider credentials and LLM credentials are read from backend environment variables only.
-6. LLM analysis receives a bounded evidence context and is instructed to treat all collected data as untrusted. A local evidence summary is used when no provider is configured.
-
-## Database schema
-
-| Table | Purpose | Important fields |
+| Concern | Implementation | Boundary / limitation |
 |---|---|---|
-| `users` | Local accounts | email, password_hash, role, is_active |
-| `investigations` | Owner-scoped investigation metadata | public_id, owner_id, target_type, target, status |
-| `entities` | Normalized discoveries | investigation_id, entity_type, normalized_value, data_json, confidence |
-| `relationships` | Evidence-explained edges | source_entity_id, target_entity_id, relationship_type, explanation, confidence |
-| `evidence` | Source provenance | module_id, source_name, source_url, collected_at, evidence_hash, verification_status |
-| `module_runs` | Per-module execution records | module_id, status, timestamps, found_count, error_message |
-| `audit_logs` | Security-relevant user actions | user_id, action, resource_type, resource_id, details |
+| UI | React 18, TypeScript, Vite, React Router, TanStack Query, Zustand, React Flow | Component tests exist; no configured browser E2E or visual regression harness. |
+| HTTP API | FastAPI and Pydantic request schemas, routes mostly in `backend/app/main.py` | Static inspection found 105 route decorator declarations including aliases/repeats and SPA fallback; not 105 unique operations. |
+| Auth | Signed bearer JWT; first account is administrator; later accounts provisioned by admin | No MFA, SSO, password reset, auth rate-limit service or organization tenancy. |
+| Database | SQLAlchemy 2; SQLite default; PostgreSQL configuration supported | In-process runner and in-memory event bus limit multi-worker reliability. Schema maintenance is split between custom idempotent migration code and Alembic. |
+| Collection | Static registry of 38 collector objects using `Collector.collect(target)` | This is not dynamic provider discovery. Runtime endpoint health is not currently probed. |
+| Safe HTTP | `collectors/safe_http.py` guards common GET/redirect/network paths | Some fixed-host `requests.post` call sites bypass the shared egress policy. Do not generalize this to arbitrary URL execution. |
+| Plugins | Manifest validation plus subprocess execution | Subprocess isolation is not an OS/container sandbox; only trusted administrator-installed plugin paths should be used. |
+| AI | Configurable Anthropic, OpenAI-compatible or Ollama request; evidence-bounded analyst; AI task-prompt/approval workflow | Not a fully autonomous multi-agent system. Model output is an analysis/hypothesis, not primary evidence. |
+| Google OAuth | PKCE, matching verified owner account, encrypted tokens, scope-specific and consented API calls | Only documented owner-bound fields/endpoints; no arbitrary account lookup or unsupported private data. |
+| Events | SSE API backed by a thread-safe in-memory event bus | History/subscribers are process-local and disappear on restart; not a multi-worker transport. |
 
-The `entities` table has a uniqueness constraint on `(investigation_id, entity_type, normalized_value)`. Relationships are de-duplicated by investigation, endpoints and type. Raw response bodies are not retained; normalized observations and SHA-256 evidence fingerprints are persisted to reduce unnecessary data retention.
+## Backend layout
 
-## Evidence confidence and subject attribution
-
-A public app-store listing is a claim about the listing and its publisher, not by itself a claim that an investigated person or organization owns that app. `AppStoreCollector` therefore keeps listing confidence separate from target-match confidence: an exact publisher website-domain match can establish a source-backed publisher relationship; ordinary search results remain low-confidence candidates (`returned_by_public_store_search`). The app matrix ignores catalog-only matches and does not treat breach exposure as proof of a currently active account. Alias canonicalization is exact-match based to avoid collapsing distinct products with overlapping names.
-
-Google numeric identifiers are namespace-specific. ARGUS does not derive a GAIA ID from an OpenID Connect `sub`, a People API `resourceName`, or assume a GAIA number is also a Maps, Blogger, Play Developer, Play Games, or channel ID. Optional Google OAuth is bound to the active ARGUS user and requires matching verified Google/ARGUS email, an authorized email investigation and explicit consent; it retrieves OIDC profile, optionally the connected owner's documented Play Games `players.get(me)` profile, and optionally the owner's primary Calendar only. See `docs/GOOGLE_OWNER_OAUTH.md` for implementation and unavailable fields.
-
-Phone-derived region and carrier fields are numbering-plan metadata. They do not establish subscriber identity, residence, current carrier, or current location. These limits are carried with the normalized observation and relationship explanation.
-
-The current registry contains **38 collector instances**. This count refers to registered collectors, not source providers, platforms, or supported target combinations.
-
-## API contract
-
-All application endpoints are under `/api/v1`. Except health and first-run auth status, routes require a bearer token. Responses are JSON unless an export route is requested.
-
-| Method | Route | Purpose |
-|---|---|---|
-| GET | `/api/health` | Health check |
-| GET | `/api/v1/auth/status` | First-run initialization status |
-| POST | `/api/v1/auth/register` | First administrator only |
-| POST | `/api/v1/auth/login` | Issue bearer token |
-| GET | `/api/v1/auth/me` | Current account |
-| GET | `/api/v1/dashboard` | Dashboard metrics |
-| GET | `/api/v1/modules` | Module and integration catalog |
-| GET/POST | `/api/v1/investigations` | List / create investigations |
-| GET/DELETE | `/api/v1/investigations/{id}` | Read / delete investigation |
-| POST | `/api/v1/investigations/{id}/run` | Queue all supported modules |
-| POST | `/api/v1/investigations/{id}/modules/{module_id}/run` | Queue one module |
-| POST | `/api/v1/investigations/{id}/cancel` | Request cancellation |
-| GET | `/api/v1/investigations/{id}/graph` | React Flow nodes and edges |
-| GET | `/api/v1/investigations/{id}/evidence` | Evidence ledger |
-| GET | `/api/v1/investigations/{id}/report.{pdf,csv,json,html}` | Export report |
-| POST | `/api/v1/investigations/{id}/analyst` | Evidence-bounded analyst response |
-| GET | `/api/v1/entities` | Owner-scoped entity explorer |
-| GET | `/api/v1/search?q=...` | Search entities and evidence |
-| GET/POST | `/api/v1/users` | Admin list / provision analyst |
-| GET | `/api/v1/audit-logs` | Admin audit log |
-
-The interactive OpenAPI specification is available at `/docs` outside production mode.
-
-## API request examples
-
-Create a domain investigation:
-
-```bash
-curl -sS http://127.0.0.1:8000/api/v1/investigations \
-  -H "Authorization: Bearer $ARGUS_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"title":"Example Corp perimeter","description":"Approved external review","target_type":"domain","target":"example.com"}'
+```text
+backend/app/
+  main.py                 FastAPI app and API route handlers
+  schemas.py              Pydantic request contracts
+  models.py               SQLAlchemy tables
+  core/                   config, database, security, migrations
+  collectors/             38 adapters, base result contract, safe HTTP
+  services/               planner/runner, correlation, analysis, graph,
+                          resolution, reports, AI, plugins, temporal, etc.
+  mcp_server.py           MCP stdio entry point
+  data/                   curated Play package catalog
+backend/tests/            pytest suite; provider calls generally mocked
 ```
 
-Start collection:
+### Collector contract
 
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/investigations/1/run \
-  -H "Authorization: Bearer $ARGUS_TOKEN"
+A collector returns `CollectionResult(entities, relationships, evidence, warnings, metadata)`. Entity observations have a type, value, optional label/data and confidence. Evidence observations have a module/source identity, URL, normalized data, confidence, reliability, verification status and observation tier. Relationships should state the exact observed or inferred link and explain its basis.
+
+The registry is explicit in `collectors/registry.py`; planning uses supported target types and module IDs. Collector metadata currently describes implementation inputs, not a live service-level health status. Do not label a module healthy because it is registered or because an API key is present.
+
+### Collection and persistence flow
+
+```text
+target input
+  -> targets.normalize_target / detect_target_type
+  -> planner creates bounded SQL task rows (mode, target, depth, dedupe key)
+  -> runner synchronously invokes one registered collector at a time
+  -> safe HTTP/public-source request (subject to adapter limitations)
+  -> CollectionResult
+  -> correlation.persist_result normalizes and stores entities, edges, evidence
+  -> analysis / contradiction / resolution / temporal updates
+  -> SSE event (same-process subscribers only)
+  -> API/UI/report reads
 ```
 
-## Engineering decisions
+The SQL queue records tasks, retries and module runs and startup attempts to recover interrupted work. Execution is nevertheless launched by FastAPI `BackgroundTasks`, uses blocking collectors, and is sequential in the current runner. The inert concurrency setting was removed. It is not safe to infer durable, parallel or multi-process execution from the database tables alone. Active TCP port checks are disabled by default and require explicit server-side opt-in.
 
-- **Termux-first runtime:** SQLite and a lightweight in-process runner avoid requiring root, Docker or a separate queue daemon on Android.
-- **No intrusive network features:** No port scanner, exploit runner, login attempt, password discovery, hidden-content extraction or bypass logic is included.
-- **Conservative correlations:** Relationships describe the exact observation (DNS answer, certificate SAN, PTR, RDAP range). They do not assert common ownership.
-- **Explicit integration status:** An API key being present is not represented as a successful provider lookup. Integrations that are not implemented are marked as not wired/enabled.
-- **No fake test results:** `DEVELOPMENT_STATUS.md` records only commands actually run in this delivery.
+Provider cache is TTL-based and keyed from module and target. Cache output is currently re-persisted through the evidence pipeline; cache provenance/freshness needs to carry the original collection time. User-specific/authorized/private data must not be placed in this shared public-result cache.
 
-## Scaling path
+## Database model areas
 
-For a multi-user production deployment, add Alembic migrations, durable Celery/Redis or another persistent queue, PostgreSQL, object storage with retention policies, rate limiting backed by Redis, MFA, organization membership and RBAC, encrypted secret vault integration, per-tenant quotas, structured monitoring, and an isolated plugin runner. Do not expose the current local Termux server directly to the internet.
+The models include:
+
+- Accounts and Google OAuth state/connections.
+- Investigations, targets, collections and collection membership.
+- Entities, relationships, evidence and module-run/task/cache records.
+- Entity-resolution proposals/decisions, contradictions and hypotheses.
+- Investigation snapshots, change events and monitoring schedules.
+- Annotations, saved searches, plugin manifests, audit logs, summaries and AI task prompts.
+- Imported intelligence records and extracted attributes.
+
+Raw provider response bodies are generally not stored; normalized evidence JSON, identifiers, timestamps, source URLs and hashes are stored. This still constitutes potentially sensitive investigation data, so retention, purge, backup and per-tenant isolation policy remain necessary before multi-user hosted deployment.
+
+## API groupings
+
+Routes are currently colocated in `main.py` rather than modular routers:
+
+- `/api/health`, `/api/v1/auth/*`, `/api/v1/dashboard`, `/api/v1/modules`.
+- `/api/v1/investigations/*` for CRUD, run/pause/resume/cancel, targets, graph, timeline, evidence, hypotheses, contradictions, resolutions, annotations, AI, image/geo, reports and monitoring.
+- `/api/v1/entities`, `/api/v1/search*`, `/api/v1/collections*`, `/api/v1/saved-searches*`.
+- `/api/v1/apps/*`, `/api/v1/dorks*`, `/api/v1/plugins*`, `/api/v1/google/oauth/*`, `/api/v1/intelligence/*`, `/api/v1/users`, `/api/v1/audit-logs`.
+
+Most `/api/v1` routes require a bearer token and investigation reads/writes use `owned_investigation`. Health and first-run/auth routes have intentionally different access requirements. Route ownership tests should be extended whenever a router is split.
+
+## Integrations and configuration
+
+Backend `pydantic-settings` loads environment settings. Integration groups are optional HIBP, NVD, OTX/abuse.ch, owner-bound Google OAuth, and optional LLM providers. Several legacy/informational or unused fields are present; see the settings table in `AUDIT.md`. No API credential belongs in React code or a response payload.
+
+A module's configuration status is not provider health. A live health result requires a recorded, deliberate probe with timestamp and sanitized outcome. The app does not currently provide a general search-provider broker, provider-priority/fallback manager or approved dynamic source discovery interface.
+
+## Frontend route map
+
+`App.tsx` declares routes for dashboard, investigations/detail, graph, entities, search, dorks, intelligence, analyst, reports, modules/data sources, settings, users and audit, behind a protected layout. `UtilityPages.tsx` contains several utility routes in a shared implementation. The 38 modules are not 38 UI workspaces; coverage is uneven and some pages are aggregated.
+
+## Security and responsible collection
+
+- Treat request parameters and third-party results as untrusted input.
+- Preserve owner scoping on every investigation-derived read/write.
+- Use the shared safe HTTP client for public lookups; keep provider hosts/capabilities explicit.
+- Do not automatically execute discovered domains/tools. Discovery may recommend only; allowlisted, reviewed adapters execute.
+- Do not bypass authentication, CAPTCHAs, private-account restrictions, paywalls or rate limits.
+- Keep provider/LLM secrets backend-side and avoid logging them.
+- Keep model conclusions labeled as hypotheses and cite evidence IDs/URLs/timestamps.
+- Apply bounded budgets, timeouts, response-size limits and audit logging to external work.
+
+See `SECURITY.md` and `PLUGIN_SDK.md` for additional detail. The current controls are a useful foundation, not a completed production security certification.

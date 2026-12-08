@@ -1,82 +1,36 @@
-# ARGUS Technical Debt
+# ARGUS technical debt (current)
 
-Concrete, file-level debt observed during the 2026-12-07 audit. Ordered by impact.
-Items marked **fixed** were addressed in the app-store accuracy change.
+Audit baseline and test evidence: [AUDIT.md](AUDIT.md). Ordered by correctness, safety and operational impact. Each item is a verified gap in the current source, not a speculative feature request.
 
-## High impact
+## P0 — Execution semantics and freshness
 
-1. **Evidence-ID level app scoring remains incomplete** — `services/analysis.py` now weights app-matrix confidence from target-specific entity confidence and deduplicated `source_count`; catalog-only observations receive a low speculative score and breach-only rows are labeled as exposure rather than active accounts. Exact evidence-ID joins and contradiction-specific penalties are still future work.
+1. **Single-process synchronous runner.** `services/runner.py` runs one blocking collector task at a time inside FastAPI `BackgroundTasks`. Persisted task rows and startup recovery do not make this a separate durable worker. The unused concurrency setting was removed; implement/test bounded concurrency with database task claims before advertising parallelism or multi-worker deployment.
+2. **Cache scope remains global.** `ProviderCache` keys use module + target, not owner/consent scope. Continue to restrict this cache to public, non-user-specific collector output. Add typed cache scope before storing any authorization-derived/private data.
+3. **Process-local SSE.** `services/events.py` keeps bounded event history and subscribers in memory. Restart loses history; multiple API workers do not share delivery. Add queue-backed event transport and backpressure/cleanup tests if scaling beyond one process.
 
-2. **Resolved: service alias collision** — `analysis._service_key` now canonicalizes exact aliases only; `Notion Calendar` stays distinct from `Notion`.
+## P1 — Egress, secrets and operations
 
-3. **`lookup_public_app` is uncached and fan-out heavy** — each call performs an
-   iTunes search, a Play search, and up to four live listing fetches.
-   `services/enrichment.py` can invoke it for up to 15 services per run
-   (~90 outbound requests). Needs an in-process TTL cache keyed by
-   `(term, limit)` and a shared per-host rate limiter.
+4. **Central guarded POST missing.** Fixed-host `requests.post` calls remain in `collectors/crypto_osint.py`, `indicators_osint.py`, `threat_intel.py`, `social.py`, and `services/analysis.py`. Hosts are currently fixed, but network policy, response bounds, error recording and retry behavior vary. Add `safe_http_post` with destination allowlists and migrate/test callers before introducing dynamic providers.
+5. **No runtime observability.** No centralized structured logging, metrics endpoint, auth/API rate limiting, provider circuit breakers or queue-depth/latency telemetry were found. Do not label providers healthy from configuration state.
+6. **Secret management is environment-only.** No encrypted secret vault, key rotation workflow or write-only settings API exists. Keep credentials out of frontend and logs.
+7. **Retention and operational recovery policy incomplete.** Investigation data may contain sensitive identifiers; no automated retention/purge schedule or tested backup/restore procedure was found.
+8. **Unused internal setting.** `app_name` has no runtime references; it is not exposed in the environment samples. Remove it or wire it to a meaningful application identity.
+9. **Plugin isolation is not a security sandbox.** `python -I`, stripped environment and timeout reduce exposure but do not provide container/seccomp-level isolation for hostile plugin code.
 
-4. **Request-path scraping** — `/api/v1/apps/play-live` performs live network
-   fetches synchronously (up to ~7 listings). On slow networks this can approach
-   gateway timeouts. Move live enrichment to the task queue and stream results.
+## P2 — Architecture and capability gaps
 
-## Medium impact
+10. **Large API module.** Most API routes and workflow logic live in `backend/app/main.py`; split into routers/services gradually while preserving owner checks and route-level regression tests.
+11. **Static source registry.** The 38 collector registry entries are curated and hardcoded. No general provider contract, configurable priority/fallback, dynamic discovery or explicit health-test operation exists. Discovery must remain recommendation-only until a source is approved and schema/terms/domain constraints are validated.
+12. **No complete persisted settings center.** Current operator configuration is backend environment state. A future settings UI requires schemas, authorization, audit, persistence, validation and server-only secret handling before exposing editable controls.
+13. **Social coverage is uneven.** Platform operations are implemented by fixed checks/extractors and have varying evidence quality, anti-bot behavior and authentication gates. There is no uniform adapter coverage or general Story lookup API.
+14. **AI orchestration is not autonomous.** Analyst and task-prompt workflows exist, but no bounded multi-agent executor with cost/call/time limits, pause/stop, tool permission contracts and approval gates exists.
+15. **PDF is a basic text renderer.** `/report.pdf` returns a custom minimal PDF. It is not a polished page-layout engine with robust wrapping, typography, charts and report appendix layout.
+16. **Frontend workflow coverage is shallow.** Two Vitest files cover 13 test cases; no browser E2E or visual regression harness covers registration, collection lifecycle, provider failure, exports or cross-device behavior.
+17. **Migration paths overlap.** Custom idempotent runtime migration logic and Alembic are both present; consolidate the production migration/runbook.
 
-5. **Broad `except Exception` in apps endpoints** — added for 200-guarantees, but
-   failures are currently silent. They should be logged with `logger.exception`
-   and counted in a metric so outages are visible.
+## Completed in audit follow-up
 
-6. **No structured logging configuration** — `main.py` has no logger setup; audit
-   trails live in the DB but runtime errors are not centrally captured.
-
-7. **Direct `requests.post` bypasses the egress policy** — `collectors/crypto_osint.py`,
-   `collectors/indicators_osint.py`, `collectors/threat_intel.py`,
-   `collectors/social.py`, `services/analysis.py` call `requests.post` directly
-   against fixed hosts. Hosts are constant today, but these calls skip the
-   centralized timeout/size/redirect controls in `safe_http.py`. Add a guarded
-   `safe_http_post`.
-
-8. **Play listing parsing is regex-based** — `apps_osint.fetch_live_play_app`
-   extracts `og:title`, `og:image`, `og:description`, `author` and `mailto:` from
-   raw HTML. Google can change markup at any time. Add a recorded-fixture test
-   against a real page snapshot and a graceful "unparsed" flag.
-
-9. **`search_play_catalog` is O(n) per query** — a full 25k scan per call. Fine at
-   current scale, but a precomputed token index would remove the linear cost.
-
-10. **Frontend test coverage is thin** — two Vitest files (`Button`, `Evolution`).
-    No tests for the workspace app-matrix rendering or the new confidence badges.
-
-## Low impact
-
-11. **Duplicate app registries** — curated `apps_catalog.IMPORTANT_APPS` and the
-    25k `play_packages_catalog.json.gz` overlap partially (e.g. `com.spotify.music`
-    exists only in the curated registry). Consider merging the curated overlay into
-    the catalog at build time.
-12. **Mixed language/comment density** — some services carry long inline comments
-    while adjacent modules are terse; standardize.
-13. **`docs/` drift** — `ARCHITECTURE.md` predates several 2.0 services; the new
-    `ARCHITECTURE_AUDIT.md` should become the canonical current-state document.
-
-## Fixed in prior app-store accuracy pass
-
-* **Cross-store package misattribution** (`apps_osint.lookup_public_app`): Apple
-  results received Play packages by list index. Replaced with corroborated matching.
-* **Unranked catalog search**: `search_play_catalog` broke early and returned
-  arbitrary order. Replaced with match-quality + installs ranking.
-* **No provenance/confidence on app results**: every record now carries
-  `store`, `match_type`, `verified`, `confidence`, `confidence_basis`, `provenance`.
-* **Silent unverified results**: unverified records are now `verified=False` with a
-  reduced confidence and are excluded from findings below the 0.68 floor.
-* **Apps endpoints could 500** on catalog/network failure: now return 200 with
-  `warnings` and empty lists.
-
-
-## Follow-up status (2026-12-07)
-
-- Completed: app-matrix alias collision and boolean-only probability scoring improvements.
-- Completed: distinction between store listing confidence and target association; exact publisher-domain matching is the only higher-confidence domain-to-app attribution implemented in this pass.
-- Completed: Google Play search results preserve explicit package/title pairs and remain low-confidence candidates, not ownership claims.
-- Completed: phone region/carrier language clarifies numbering-plan scope and portability limitations.
-- Current tests: 69 backend passed; 12 frontend passed; build succeeded with the existing chunk-size warning.
-
-- **Google owner-authorized data is a limited subset.** The owner-bound OIDC profile / optional primary Calendar workflow is implemented with PKCE and encrypted tokens. Workspace customer metadata is available through optional Admin SDK `customers.get(my_customer)` scope for a real Workspace admin, but Chat-specific entity type/activity still lacks a supported collector. Play Games is limited to the documented owner `players.get(me)` profile (no global played-games history or cross-developer achievements); People private fields, GAIA mapping, and profile fields not exposed by OIDC remain unavailable. Do not reuse operator tokens or numeric IDs across namespaces.
+- Collector metadata no longer claims all registry entries are live/healthy; it reports `runtime_health=not_checked`, configuration state and only `collect` as generic supported operation.
+- `/api/v1/modules` now includes per-user recent module-run summaries; the UI says modules are registered and labels health as unprobed.
+- Cache hits preserve original fetch/expiry time; evidence freshness derives from source observation time instead of cache retrieval time. Regression tests cover cache replay and live identical re-fetch.
+- Current full test/build verification is recorded in `DEVELOPMENT_STATUS.md` and `AUDIT.md`.

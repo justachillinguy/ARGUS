@@ -286,7 +286,15 @@ def test_google_oauth_module_status_is_honest_when_token_is_present(monkeypatch)
         app.dependency_overrides.clear()
         monkeypatch.setattr(settings, "google_play_oauth_token", "")
     assert response.status_code == 200
-    integration = next(item for item in response.json()["provider_integrations"] if item["id"] == "google_play_games")
+    payload = response.json()
+    integration = next(item for item in payload["provider_integrations"] if item["id"] == "google_play_games")
     assert integration["configured"] is True
     assert integration["status"] == "configured_but_not_used"
+    assert integration["runtime_health"] == "not_checked"
+    assert integration["health_checked_at"] is None
     assert "informational only" in integration["scope"]
+    assert payload["modules"]
+    assert all(module["runtime_health"] == "not_checked" for module in payload["modules"])
+    assert all(module["status"] == "implemented_not_health_checked" for module in payload["modules"])
+    assert all(module["supported_operations"] == ["collect"] for module in payload["modules"])
+    assert all("recent_run_summary" in module for module in payload["modules"])

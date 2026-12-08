@@ -31,7 +31,7 @@ export function ModulesPage() {
   }
 
   return <div className="page-stack">
-    <div className="page-heading"><div><div className="eyebrow">COLLECTION ECOSYSTEM</div><h1>Data sources, modules & plugins</h1><p>Inspect collector reliability, rate limits, data freshness, provider status, and isolated plugin contracts.</p></div><Badge className="status-completed"><i className="badge-dot"/> {data?.modules?.length || 0} Modules active</Badge></div>
+    <div className="page-heading"><div><div className="eyebrow">COLLECTION ECOSYSTEM</div><h1>Data sources, modules & plugins</h1><p>Inspect implemented collectors and their observed run history. Provider health is only shown when an explicit health check has actually run.</p></div><Badge className="status-muted">{data?.modules?.length || 0} registered modules</Badge></div>
     <div className="entity-filter-pills">
       {TYPE_FILTERS.map((f) => (
         <button key={f} className={typeFilter === f ? 'active' : ''} onClick={() => setTypeFilter(f)}>{f}</button>
@@ -39,30 +39,42 @@ export function ModulesPage() {
     </div>
     <div className="section-title"><div><h2>Built-in collection modules</h2><p>Each adapter exposes reliability scoring, rate limits, freshness, and supported target operations.</p></div><span>{modules.length} MODULES</span></div>
     <div className="module-grid">
-      {isLoading ? <Card>Loading modules...</Card> : modules.map((module: any) => (
-        <Card className="module-card" key={module.id}>
-          <div className="module-card-top"><div className="module-icon"><RadioTower size={18}/></div><Badge className={module.configured ? 'status-completed' : 'status-warning'}>{module.status}</Badge></div>
+      {isLoading ? <Card>Loading modules...</Card> : modules.map((module: any) => {
+        const lastRun = module.recent_run_summary || {}
+        const configLabel = module.required_credentials?.length
+          ? module.configured ? 'Required credentials configured' : 'Missing required credentials'
+          : module.optional_credentials?.length
+            ? module.optional_credentials_configured ? 'Public mode · optional credentials configured' : 'Public mode · optional credentials not set'
+            : 'No credentials required'
+        return <Card className="module-card" key={module.id}>
+          <div className="module-card-top"><div className="module-icon"><RadioTower size={18}/></div><Badge className="status-muted">Health not checked</Badge></div>
           <h3>{module.name}</h3>
           <p>{module.description}</p>
           <div className="module-meta"><span>MODULE ID</span><code>{module.id}</code></div>
           <div className="module-telemetry">
-            <small>Reliability {Math.round((module.reliability || 0.85) * 100)}%</small>
-            <small>Rate {module.rate_limit_rpm || 30} rpm</small>
-            <small>{module.data_freshness || 'real-time'}</small>
+            <small>{configLabel}</small>
+            <small>Declared reliability {Math.round((module.reliability || 0.85) * 100)}%</small>
+            <small>Rate cap {module.rate_limit_rpm || 30} rpm</small>
+            <small>Last run: {lastRun.last_status || 'Not run'}</small>
           </div>
           <div className="module-footer">
             <span>Supports {module.supported_types.join(', ')}</span>
             <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=${encodeURIComponent(module.supported_types[0] || 'domain')}&title=${encodeURIComponent(module.name)}`)}>Launch <ArrowRight size={11}/></button>
           </div>
         </Card>
-      ))}
+      })}
     </div>
 
     <div className="section-title provider-title"><div><h2>Provider integrations</h2><p>Optional external APIs. Credentials belong in the backend environment, never in the browser.</p></div></div>
     <div className="provider-grid">{data?.provider_integrations?.map((provider: any) => {
-      const unavailable = /unavailable|not_implemented/i.test(String(provider.status || ''))
-      const badge = unavailable ? 'Unavailable' : provider.configured ? 'Configured' : 'Optional'
-      return <Card className="provider-card" key={provider.id}><div className="provider-icon"><KeyRound size={17}/></div><div className="provider-main"><b>{provider.name}</b><p>{provider.scope}</p><small>{String(provider.status || '').replace(/_/g, ' ')}</small></div><Badge className={unavailable ? 'status-warning' : provider.configured ? 'status-completed' : 'status-warning'}>{badge}</Badge></Card>
+      const status = String(provider.status || '')
+      const unavailable = /unavailable|not_implemented/i.test(status)
+      const unused = /not_used/i.test(status)
+      const publicFeed = /public_feed/i.test(status)
+      const needsSetup = /not_configured|optional|not_connected|scope_required|requires_/i.test(status)
+      const badge = unavailable ? 'Unavailable' : unused ? 'Present but not used' : publicFeed ? 'Public feed · not checked' : needsSetup ? (provider.configured ? 'Setup / scope needed' : 'Optional · not configured') : provider.configured ? 'Configured · not checked' : 'Not configured'
+      const tone = unavailable || needsSetup ? 'status-warning' : unused ? 'status-muted' : provider.runtime_health === 'healthy' ? 'status-completed' : 'status-warning'
+      return <Card className="provider-card" key={provider.id}><div className="provider-icon"><KeyRound size={17}/></div><div className="provider-main"><b>{provider.name}</b><p>{provider.scope}</p><small>Configuration: {status.replace(/_/g, ' ')} · Runtime health: {provider.runtime_health || 'not checked'}</small></div><Badge className={tone}>{badge}</Badge></Card>
     })}</div>
 
     <div className="section-title provider-title"><div><h2>Isolated Plugin SDK ({plugins.length})</h2><p>Plugins declare strict permissions and run inside isolated subprocess workers — never imported into the API process.</p></div></div>

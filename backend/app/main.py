@@ -547,19 +547,52 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
 @app.get("/api/v1/modules")
 def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     plugins = db.query(PluginManifest).order_by(PluginManifest.created_at.desc()).all()
+
+    # Report observed runs separately from provider health. A recorded run is not
+    # an active health probe and must never imply that an upstream is currently up.
+    recent_runs = (
+        db.query(ModuleRun)
+        .join(Investigation, ModuleRun.investigation_id == Investigation.id)
+        .filter(Investigation.owner_id == user.id)
+        .order_by(ModuleRun.id.desc())
+        .limit(500)
+        .all()
+    )
+    run_windows: dict[str, list[ModuleRun]] = {}
+    for run in recent_runs:
+        run_windows.setdefault(run.module_id, []).append(run)
+
+    modules = []
+    for module in public_module_catalog():
+        history = run_windows.get(module["id"], [])
+        terminal = [run for run in history if run.status in {"completed", "failed"}]
+        latest = history[0] if history else None
+        module["recent_run_summary"] = {
+            "last_status": latest.status if latest else None,
+            "last_at": (latest.finished_at or latest.started_at).isoformat() if latest and (latest.finished_at or latest.started_at) else None,
+            "sample_size": len(terminal),
+            "success_rate": round(sum(run.status == "completed" for run in terminal) / len(terminal), 3) if terminal else None,
+        }
+        modules.append(module)
+
+    provider_integrations = [
+        {"id": "hibp", "name": "Have I Been Pwned", "configured": bool(settings.hibp_api_key), "status": "configured" if settings.hibp_api_key else "optional", "scope": "Optional API key for HIBP v3; public XposedOrNot & Hudson Rock checks run automatically."},
+        {"id": "internetdb", "name": "Shodan InternetDB, GeoIP, OTX & RIPEstat", "configured": True, "status": "configured", "scope": "Built-in IP geolocation, ASN/BGP, open ports, CPEs, CVEs, AlienVault OTX pulses, Tor & Feodo feeds."},
+        {"id": "nvd_kev", "name": "CISA KEV & NVD Vulnerability Feeds", "configured": True, "status": "configured" if settings.nvd_api_key else "public_feed", "scope": "Built-in CISA Known Exploited Vulnerabilities feed; optional NVD_API_KEY raises NVD lookup quota."},
+        {"id": "abusech", "name": "abuse.ch ThreatFox, MalwareBazaar & Feodo", "configured": bool(settings.abusech_auth_key), "status": "configured" if settings.abusech_auth_key else "optional", "scope": "Optional ABUSECH_AUTH_KEY for ThreatFox and MalwareBazaar IOC lookups; Feodo Tracker runs without a key."},
+        {"id": "google_owner_oauth", "name": "Google owner profile, Play Games & Calendar (OAuth)", "configured": settings.google_owner_oauth_ready, "status": "available_not_connected" if settings.google_owner_oauth_ready else "requires_oauth_client_and_encryption_key", "scope": "OAuth connects only the signed-in ARGUS user's matching, email-verified Google account. OIDC profile is baseline; Play Games `players.get(me)`, primary Calendar, and Workspace Admin customer lookup each require separate optional scope grants and per-collection confirmation. Chat messages/entity type, Google+, and GAIA mapping are not included."},
+        {"id": "google_play_games_owner_api", "name": "Google Play Games Services (owner profile)", "configured": settings.google_owner_oauth_ready, "status": "owner_oauth_and_games_scope_required", "scope": "Uses documented Google Play Games Services players.get(me) only for the connected owner. Returns available profile, player ID, avatar/banner and experience fields; does not resolve arbitrary emails/GAIA/player IDs or return global play history. Legacy GHunt/operator tokens are not used."},
+        {"id": "google_workspace_admin_customer", "name": "Google Workspace customer metadata (Admin SDK)", "configured": settings.google_owner_oauth_ready, "status": "owner_oauth_admin_scope_and_admin_role_required", "scope": "Optional customers.get(my_customer) query with separate admin.directory.customer.readonly consent. Returns Workspace customer fields only, not Chat-specific entity types, users or messages."},
+        {"id": "google_play_games", "name": "Legacy GHunt / operator Play Games token", "configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token), "status": "configured_but_not_used" if (settings.ghunt_oauth_token or settings.google_play_oauth_token) else "not_configured", "scope": "Legacy token presence is informational only. The undocumented `v1whitelisted` and first-party endpoints are not called."},
+        {"id": "ai", "name": "OpenAI-compatible / Anthropic / Ollama LLM", "configured": bool((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model), "status": "configured" if ((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model) else "not_configured"},
+    ]
+    for provider in provider_integrations:
+        provider["runtime_health"] = "not_checked"
+        provider["health_checked_at"] = None
+
     return {
-        "modules": public_module_catalog(),
-        "provider_integrations": [
-            {"id": "hibp", "name": "Have I Been Pwned", "configured": bool(settings.hibp_api_key), "status": "configured" if settings.hibp_api_key else "optional", "scope": "Optional API key for HIBP v3; public XposedOrNot & Hudson Rock checks run automatically."},
-            {"id": "internetdb", "name": "Shodan InternetDB, GeoIP, OTX & RIPEstat", "configured": True, "status": "configured", "scope": "Built-in IP geolocation, ASN/BGP, open ports, CPEs, CVEs, AlienVault OTX pulses, Tor & Feodo feeds."},
-            {"id": "nvd_kev", "name": "CISA KEV & NVD Vulnerability Feeds", "configured": True, "status": "configured" if settings.nvd_api_key else "public_feed", "scope": "Built-in CISA Known Exploited Vulnerabilities feed; optional NVD_API_KEY raises NVD lookup quota."},
-            {"id": "abusech", "name": "abuse.ch ThreatFox, MalwareBazaar & Feodo", "configured": bool(settings.abusech_auth_key), "status": "configured" if settings.abusech_auth_key else "optional", "scope": "Optional ABUSECH_AUTH_KEY for ThreatFox and MalwareBazaar IOC lookups; Feodo Tracker runs without a key."},
-            {"id": "google_owner_oauth", "name": "Google owner profile, Play Games & Calendar (OAuth)", "configured": settings.google_owner_oauth_ready, "status": "available_not_connected" if settings.google_owner_oauth_ready else "requires_oauth_client_and_encryption_key", "scope": "OAuth connects only the signed-in ARGUS user's matching, email-verified Google account. OIDC profile is baseline; Play Games `players.get(me)`, primary Calendar, and Workspace Admin customer lookup each require separate optional scope grants and per-collection confirmation. Chat messages/entity type, Google+, and GAIA mapping are not included."},
-            {"id": "google_play_games_owner_api", "name": "Google Play Games Services (owner profile)", "configured": settings.google_owner_oauth_ready, "status": "owner_oauth_and_games_scope_required", "scope": "Uses documented Google Play Games Services players.get(me) only for the connected owner. Returns available profile, player ID, avatar/banner and experience fields; does not resolve arbitrary emails/GAIA/player IDs or return global play history. Legacy GHunt/operator tokens are not used."},
-            {"id": "google_workspace_admin_customer", "name": "Google Workspace customer metadata (Admin SDK)", "configured": settings.google_owner_oauth_ready, "status": "owner_oauth_admin_scope_and_admin_role_required", "scope": "Optional customers.get(my_customer) query with separate admin.directory.customer.readonly consent. Returns Workspace customer fields only, not Chat-specific entity types, users or messages."},
-            {"id": "google_play_games", "name": "Legacy GHunt / operator Play Games token", "configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token), "status": "configured_but_not_used" if (settings.ghunt_oauth_token or settings.google_play_oauth_token) else "not_configured", "scope": "Legacy token presence is informational only. The undocumented `v1whitelisted` and first-party endpoints are not called."},
-            {"id": "ai", "name": "OpenAI-compatible / Anthropic / Ollama LLM", "configured": bool((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model), "status": "configured" if ((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model) else "not_configured"},
-        ],
+        "modules": modules,
+        "provider_integrations": provider_integrations,
         "plugins": [
             {
                 "id": p.plugin_id,
