@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     otx_api_key: str = ""
     abusech_auth_key: str = ""
     brave_search_api_key: str = ""
+    # SearXNG is optional. `allow_private_network` is a deliberate operator trust switch
+    # for a local/private self-hosted instance; caller-supplied URLs are never fetched.
+    searxng_url: str = ""
+    searxng_allow_private_network: bool = False
     google_play_oauth_token: str = ""
     ghunt_oauth_token: str = ""
     google_oauth_client_id: str = ""

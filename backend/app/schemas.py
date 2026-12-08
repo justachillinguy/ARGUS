@@ -1,3 +1,5 @@
+import re
+
 from pydantic import BaseModel, Field, field_validator
 from typing import Any, Literal
 
@@ -221,6 +223,7 @@ class CustomDorkBuildRequest(BaseModel):
 class DorkSearchRequest(BaseModel):
     query: str = Field(min_length=2, max_length=600)
     limit: int = Field(default=12, ge=1, le=25)
+    confirm_external_search: bool = False
 
 
 class ContextualDorkRequest(BaseModel):
@@ -232,9 +235,56 @@ class ContextualDorkRequest(BaseModel):
     after: str = Field(default="", max_length=10)
 
 
+class SearchFabricRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=500)
+    providers: list[Literal["auto", "searxng", "github"]] = Field(min_length=1, max_length=2)
+    query_kind: Literal["general", "username", "social", "comment", "domain", "developer", "repository", "application"] = "general"
+    site_domains: list[str] = Field(default_factory=list, max_length=10)
+    language: str = Field(default="", max_length=16)
+    region: str = Field(default="", max_length=8)
+    time_range: Literal["", "day", "month", "year"] = ""
+    safe_search: int = Field(default=1, ge=0, le=2)
+    page: int = Field(default=1, ge=1, le=10)
+    limit: int = Field(default=20, ge=1, le=50)
+    confirm_external_search: bool = False
+    investigation_id: int | None = Field(default=None, ge=1)
+
+    @field_validator("query")
+    @classmethod
+    def normalize_query(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("Query must contain at least two non-whitespace characters")
+        return cleaned
+
+    @field_validator("providers")
+    @classmethod
+    def validate_provider_selection(cls, values: list[str]) -> list[str]:
+        clean = list(dict.fromkeys(values))
+        if "auto" in clean and len(clean) != 1:
+            raise ValueError("The auto option cannot be combined with explicit providers")
+        return clean
+
+    @field_validator("language")
+    @classmethod
+    def validate_search_language(cls, value: str) -> str:
+        cleaned = value.strip()
+        if cleaned and not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z]{2})?", cleaned):
+            raise ValueError("language must be a 2–3 letter language code with optional region")
+        return cleaned
+
+    @field_validator("region")
+    @classmethod
+    def validate_search_region(cls, value: str) -> str:
+        cleaned = value.strip()
+        if cleaned and not re.fullmatch(r"[A-Za-z]{2}", cleaned):
+            raise ValueError("region must be a two-letter region code")
+        return cleaned.upper()
+
+
 class ProviderScoutSearchRequest(BaseModel):
     query: str = Field(min_length=2, max_length=160)
-    sources: list[Literal["github", "web"]] = Field(min_length=1, max_length=2)
+    sources: list[Literal["github", "web", "searxng"]] = Field(min_length=1, max_length=3)
     confirm_external_search: bool = False
 
     @field_validator("query")

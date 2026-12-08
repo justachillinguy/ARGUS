@@ -202,6 +202,25 @@ class InvestigationEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class SearchFabricRun(Base):
+    __tablename__ = "search_fabric_runs"
+    __table_args__ = (Index("ix_search_fabric_runs_owner_time", "owner_id", "created_at"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    investigation_id: Mapped[int | None] = mapped_column(ForeignKey("investigations.id", ondelete="SET NULL"), nullable=True, index=True)
+    query_text: Mapped[str] = mapped_column(Text)
+    query_kind: Mapped[str] = mapped_column(String(32), default="general")
+    status: Mapped[str] = mapped_column(String(24), default="completed", index=True)
+    providers_json: Mapped[str] = mapped_column(Text, default="[]")
+    plan_json: Mapped[str] = mapped_column(Text, default="[]")
+    filters_json: Mapped[str] = mapped_column(Text, default="{}")
+    results_json: Mapped[str] = mapped_column(Text, default="[]")
+    failures_json: Mapped[str] = mapped_column(Text, default="[]")
+    result_count: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 class ProviderScoutCandidate(Base):
     __tablename__ = "provider_scout_candidates"
     __table_args__ = (UniqueConstraint("owner_id", "source", "candidate_key", name="uq_provider_scout_candidate"),)

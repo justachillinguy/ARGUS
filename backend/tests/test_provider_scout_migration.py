@@ -8,7 +8,8 @@ from app.models import User
 
 def test_provider_scout_schema_addition_preserves_existing_user_rows():
     engine = create_engine("sqlite://")
-    existing_tables = [table for table in Base.metadata.sorted_tables if table.name != "provider_scout_candidates"]
+    new_tables = {"provider_scout_candidates", "search_fabric_runs"}
+    existing_tables = [table for table in Base.metadata.sorted_tables if table.name not in new_tables]
     Base.metadata.create_all(engine, tables=existing_tables)
     Session = sessionmaker(bind=engine)
     try:
@@ -19,6 +20,7 @@ def test_provider_scout_schema_addition_preserves_existing_user_rows():
         migrate_schema(engine)
 
         assert "provider_scout_candidates" in inspect(engine).get_table_names()
+        assert "search_fabric_runs" in inspect(engine).get_table_names()
         with Session() as db:
             existing = db.query(User).filter_by(email="preserved@example.test").one()
             assert existing.password_hash == "existing-hash"

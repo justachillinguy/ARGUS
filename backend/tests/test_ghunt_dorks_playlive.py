@@ -194,8 +194,22 @@ def test_ghdb_dorks_compiler_builder_collector_and_api(monkeypatch):
         r2 = client.post("/api/v1/dorks/build", headers=headers, json={"site": "acme.org", "filetype": "pdf"})
         assert r2.status_code == 200 and r2.json()["compiled_query"] == "site:acme.org filetype:pdf"
 
-        r3 = client.post("/api/v1/dorks/search", headers=headers, json={"query": "site:acme.org", "limit": 5})
-        assert r3.status_code == 200 and len(r3.json()["results"]) >= 1
+        monkeypatch.setattr("app.main.run_search_fabric", lambda query, providers, filters: {
+            "query": query, "query_kind": "general", "plan": ["fixture"], "selected_providers": providers,
+            "provider_outcomes": {"searxng": {"status": "completed", "count": 1}},
+            "results": [{"title": "Public Doc", "url": "https://docs.google.com/document/d/123",
+                         "canonical_url": "https://docs.google.com/document/d/123", "description": "Fixture",
+                         "provider": "searxng", "providers": ["searxng"], "engine": "fixture", "engines": ["fixture"],
+                         "query": query, "search_position": 1, "published_at": None, "relevance": 0.9,
+                         "domain": "docs.google.com", "language": "en", "retrieved_at": "2026-12-07T00:00:00Z",
+                         "verification_status": "search_index_reference", "indexed_by_providers": ["searxng"],
+                         "independent_sources": 1, "metadata": {}}],
+            "result_count": 1, "verification_status": "search_index_reference", "limitations": [],
+            "paid_spend_estimate_usd": 0.0, "paid_provider_fallback": False, "execution_mode": "fixture",
+        })
+        r3 = client.post("/api/v1/dorks/search", headers=headers,
+                         json={"query": "site:acme.org", "limit": 5, "confirm_external_search": True})
+        assert r3.status_code == 200 and len(r3.json()["results"]) == 1
 
         # Verify live Play Store API route (monkeypatching apps_mod)
         monkeypatch.setattr(apps_mod, "safe_http_get", lambda *a, **kw: (404, {}, b""))
