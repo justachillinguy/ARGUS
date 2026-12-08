@@ -27,6 +27,8 @@ interface PassiveSearchResult {
   warnings: string[]
 }
 
+interface ContextQuery { category: string; purpose: string; query: string; executed: boolean; google_url: string; bing_url: string; brave_url: string }
+
 export function DorksPage() {
   const [target, setTarget] = useState('example.com')
   const [targetType, setTargetType] = useState('domain')
@@ -46,6 +48,13 @@ export function DorksPage() {
   const [builtDork, setBuiltDork] = useState<{ compiled_query: string; google_url: string; duckduckgo_url: string; bing_url: string } | null>(null)
 
   const [searchResults, setSearchResults] = useState<PassiveSearchResult | null>(null)
+  const [contextUsername, setContextUsername] = useState('')
+  const [contextPlatform, setContextPlatform] = useState('')
+  const [contextPostUrl, setContextPostUrl] = useState('')
+  const [contextPhrase, setContextPhrase] = useState('')
+  const [contextAfter, setContextAfter] = useState('')
+  const [contextBefore, setContextBefore] = useState('')
+  const [contextResults, setContextResults] = useState<{ queries: ContextQuery[]; notice: string } | null>(null)
 
   const { data: invs } = useQuery({
     queryKey: ['investigations-for-dorks'],
@@ -68,6 +77,11 @@ export function DorksPage() {
       },
     ),
     onSuccess: (res) => setBuiltDork(res),
+  })
+
+  const contextualMutation = useMutation({
+    mutationFn: () => api<{ queries: ContextQuery[]; notice: string }>('/api/v1/dorks/contextual', { method: 'POST', body: JSON.stringify({ username: contextUsername, platform: contextPlatform, post_url: contextPostUrl, phrase: contextPhrase, after: contextAfter, before: contextBefore }) }),
+    onSuccess: setContextResults,
   })
 
   const searchMutation = useMutation({
@@ -196,6 +210,23 @@ export function DorksPage() {
             ))}
           </div>
         )}
+      </Card>
+
+      <Card>
+        <div className="card-head"><div><h3>Comment &amp; post reference query builder</h3><p className="muted-copy">Compile exact-phrase, handle and public-post URL searches. Queries open in the search provider; ARGUS does not claim they were run.</p></div><Badge>Suggestion only</Badge></div>
+        <form onSubmit={(event) => { event.preventDefault(); contextualMutation.mutate() }}>
+          <div className="form-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '9px', marginBottom: '10px' }}>
+            <label><span className="field-label">Username / handle</span><input className="input" value={contextUsername} onChange={(e) => setContextUsername(e.target.value)} maxLength={120} placeholder="public handle"/></label>
+            <label><span className="field-label">Platform (optional)</span><select className="input" value={contextPlatform} onChange={(e) => setContextPlatform(e.target.value)}><option value="">Any / infer from post</option><option value="instagram">Instagram</option><option value="tiktok">TikTok</option><option value="reddit">Reddit</option><option value="youtube">YouTube</option><option value="x">X</option><option value="threads">Threads</option></select></label>
+            <label><span className="field-label">Public post URL (optional)</span><input className="input" value={contextPostUrl} onChange={(e) => setContextPostUrl(e.target.value)} maxLength={1000} placeholder="https://…"/></label>
+            <label><span className="field-label">Exact phrase (optional)</span><input className="input" value={contextPhrase} onChange={(e) => setContextPhrase(e.target.value)} maxLength={240} placeholder="publicly visible phrase"/></label>
+            <label><span className="field-label">After date (optional)</span><input className="input" type="date" value={contextAfter} onChange={(e) => setContextAfter(e.target.value)}/></label>
+            <label><span className="field-label">Before date (optional)</span><input className="input" type="date" value={contextBefore} onChange={(e) => setContextBefore(e.target.value)}/></label>
+          </div>
+          <Button type="submit" size="sm" disabled={contextualMutation.isPending || !(contextUsername || contextPostUrl || contextPhrase).trim()}><Search size={13}/>{contextualMutation.isPending ? 'Compiling…' : 'Generate search suggestions'}</Button>
+        </form>
+        {contextualMutation.error && <p role="alert" className="error-message">{(contextualMutation.error as Error).message}</p>}
+        {contextResults && <div className="context-query-list"><p className="muted-copy">{contextResults.notice}</p>{contextResults.queries.map((item, index) => <div className="context-query" key={`${item.query}-${index}`}><div><Badge>{item.category}</Badge><p>{item.purpose}</p><code>{item.query}</code><small>{item.executed ? 'Executed' : 'Not executed'}</small></div><div className="row-actions"><button type="button" className="pivot-btn" onClick={() => copyText(`context-${index}`, item.query)}>{copiedId === `context-${index}` ? <Check size={10}/> : <Copy size={10}/>}Copy</button><a className="mini-link" href={item.google_url} target="_blank" rel="noreferrer">Google <ExternalLink size={10}/></a><a className="mini-link" href={item.bing_url} target="_blank" rel="noreferrer">Bing <ExternalLink size={10}/></a><a className="mini-link" href={item.brave_url} target="_blank" rel="noreferrer">Brave <ExternalLink size={10}/></a></div></div>)}</div>}
       </Card>
 
       <Card>

@@ -223,6 +223,26 @@ class DorkSearchRequest(BaseModel):
     limit: int = Field(default=12, ge=1, le=25)
 
 
+class ContextualDorkRequest(BaseModel):
+    username: str = Field(default="", max_length=120)
+    platform: Literal["instagram", "tiktok", "reddit", "youtube", "x", "threads", ""] = ""
+    post_url: str = Field(default="", max_length=1000)
+    phrase: str = Field(default="", max_length=240)
+    before: str = Field(default="", max_length=10)
+    after: str = Field(default="", max_length=10)
+
+
+class UsernameVariantsRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    limit: int = Field(default=60, ge=1, le=100)
+    aliases: list[str] = Field(default_factory=list, max_length=12)
+
+    @field_validator("aliases")
+    @classmethod
+    def clean_aliases(cls, values: list[str]) -> list[str]:
+        return [value.strip()[:100] for value in values if value.strip()]
+
+
 class Image2LocationRequest(BaseModel):
     image_entity_id: int | None = None
     landmark: str = Field(default="", max_length=200)

@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users } from 'lucide-react'
+import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users } from 'lucide-react'
 import { useAuth } from '../store/auth'
 import { setToken } from '../lib/api'
 
@@ -11,6 +11,7 @@ const nav = [
   { label: 'Intelligence graph', path: '/graph', icon: GitFork },
   { label: 'Entity explorer', path: '/entities', icon: Globe2 },
   { label: 'Search center', path: '/search', icon: Search },
+  { label: 'Username workbench', path: '/usernames', icon: Fingerprint },
   { label: 'GHDB Dorks & OSINT', path: '/dorks', icon: Terminal },
   { label: 'AI analyst', path: '/ai', icon: BrainCircuit },
   { label: 'Reports', path: '/reports', icon: FileText },

@@ -33,9 +33,9 @@ Exact module IDs from `collectors/registry.py`; target associations are collecto
 | URL and public network/IP | `web.url`, `network.rdap`, `ip.geolocation`, `ip.internetdb`, `ip.ports`, `network.asn` | Implemented/partial. `ip.ports` is light active probing, disabled by default and requires backend opt-in; restrict it to authorized, public scope. Public IP/ASN observations are not attribution to an individual. |
 | Threat, vulnerability, hash and certificate indicators | `threat.intel`, `threat.hash`, `cert.ct`, `threat.vuln_intel` | Implemented/partial with feed availability, quota and optional-key limits. No live uptime is asserted. |
 | Email and breach exposure | `email.dns`, `email.breaches`, `email.platforms`, `breach.universal` | Implemented/partial; HIBP optional key, other upstream availability varies. Domain/MX and handle pivots are not mailbox/identity proof; credential contents are excluded. |
-| Username/social/name | `username.platforms`, `username.connections`, `social.deep_extract`, `web.mentions`, `social.search`, `name.identity` | Curated public checks and extractors; best-effort, coverage differs by platform, auth gates and anti-bot restrictions apply. No uniform Story capability or private account access. |
+| Username/social/name | `username.platforms`, `username.connections`, `social.deep_extract`, `web.mentions`, `social.search`, `name.identity` | Existing public checks/extractors are best-effort and platform-specific. A new bounded username candidate engine parses supplied tokens, normalizes accents/case, proposes explainable variants, applies syntax rules for 9 platforms and builds manual profile links; it does **not** check availability. No uniform Story capability or private account access. |
 | Public development/apps/Google | `github.deep`, `apps.google_ecosystem`, `google.gaia`, `google.assetlinks`, `google.drive`, `apps.store` | Public APIs/indexes and curated catalog/store searches. Store listings and shared handles are not proof of target ownership. Numeric Google IDs are not cross-mapped across namespaces. |
-| Search and organization | `dorks.osint_search`, `web.discovery`, `org.public_profile` | Passive dorks/index discovery and organization metadata; search results do not prove a result URL is accessible. No dynamic provider discovery or general search broker. |
+| Search and organization | `dorks.osint_search`, `web.discovery`, `org.public_profile` | Existing passive dorks/index discovery and organization metadata; a new authenticated contextual query compiler creates exact phrase/handle/post-URL suggestions with Google/Bing/Brave links but does not execute those suggestions. Search results do not prove source accessibility. No dynamic provider discovery or general search broker. |
 | Phone, crypto, image | `phone.intel`, `crypto.blockchain`, `image.metadata` | Public/format/ledger metadata with limitations. Phone numbering region is not current location or subscriber identity; image reverse-search is not a guaranteed API. |
 
 ### Provider and platform integrations
@@ -66,6 +66,8 @@ Exact module IDs from `collectors/registry.py`; target associations are collecto
 | AI analyst and task prompt approvals | Partial / Gated | Configured model required for external LLM use; no autonomous specialized-agent orchestration. |
 | MCP server | Implemented / Partial | Stdio server; deployment exposure/permissions need review per integration. |
 | Plugin manifests and subprocess execution | Partial | Manifest/policy checks and subprocess; not an OS-level sandbox or arbitrary public plugin marketplace. |
+| Username candidate generation | Implemented / Limited | `services/username_variants.py` and authenticated `POST /api/v1/usernames/variants`; bounded to 1–100 candidates, nine syntax profiles, explicit aliases, explanation, normalized text similarity, manual URLs and export UI. No availability check, persistence, live lookup or identity inference. |
+| Contextual indexed-reference dorks | Implemented / Limited | `services/contextual_dorks.py` and authenticated `POST /api/v1/dorks/contextual`; bounded exact-phrase/handle/post URL suggestions with date operators and direct Google/Bing/Brave links. Suggestion-only; providers are not queried and snippets are not evidence. |
 
 ## Frontend surfaces
 
@@ -74,7 +76,7 @@ Exact module IDs from `collectors/registry.py`; target associations are collecto
 | Dashboard | Implemented | Real DB investigation/evidence/run metrics; no real provider-health dashboard. |
 | Investigations and workspace | Implemented | Targets, collection controls, evidence, entities, reports, app and breach panels. |
 | Entity explorer/search | Implemented / Partial | Search and entity listings; pagination and end-to-end workflow coverage can improve. |
-| Social/email/phone/domain/web/media/geo | Partial | Existing capabilities are distributed across workspace tabs/modules, not separate mature workspaces for every category. |
+| Social/email/phone/domain/web/media/geo | Partial | Existing capabilities are distributed across workspace tabs/modules, not separate mature workspaces for every category. The new username workbench is a generation/review surface, not a platform-lookup executor. |
 | Graph | Implemented / Partial | React Flow exploration, layouts/filters; node actions and live updates remain incomplete. |
 | AI analyst/intelligence/dorks | Implemented / Gated | UI surfaces work with available server features; AI depends on model config. |
 | Module marketplace/data sources | Partial | Lists static collectors/plugins/integration summaries; no config, health test, priority or real fallback manager. |

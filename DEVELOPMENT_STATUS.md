@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-07
 
+## Current incremental upgrade (active branch)
+
+- Added authenticated `POST /api/v1/usernames/variants` and `/usernames`: deterministic bounded candidate generation from a seed and explicit aliases, conservative common-token parsing/transliteration, de-duplication, explanation, similarity ranking (explicitly not identity confidence), syntax checks/profile-link templates for nine platforms, and JSON/CSV workbench export. It performs **no** platform availability requests; candidate state remains “not checked.”
+- Added authenticated `POST /api/v1/dorks/contextual` and a contextual query panel in `/dorks`: exact phrase, handle, supplied public post URL, platform and date-bounded suggestions with Google/Bing/Brave direct links. Suggestions are **not executed** by this endpoint.
+- No models, persisted data, or migrations changed; no new provider keys/dependencies were added. Reviewed the reference repository's MIT license and modules; no reference code was copied.
+- Verification on this branch: backend **97 passed, 1 warning**; frontend **14 passed**; production TypeScript/build succeeded (existing large-bundle warning); `git diff --check` and backend `compileall` passed. No live provider or search requests were performed.
+- Remaining major scope includes actual authorized/policy-compliant public-profile lookup of selected candidates, search-provider result ingestion, Thread Trace reconstruction/persistence, broader provider adapters, UI redesign, bounded AI execution, and browser E2E. These are not represented as shipped.
+
 ## Delivery state
 
 ARGUS 2.0 is a working local-first OSINT application with FastAPI, SQLAlchemy, 38 registered collectors, a React/TypeScript frontend, evidence services, and tests. It remains Termux-compatible (SQLite without Redis/Docker) and supports a PostgreSQL/Docker option. Important scope correction: task records are stored in SQL, but execution is currently a synchronous, sequential runner launched through FastAPI `BackgroundTasks`; this is not a separate durable worker or configured parallel execution. See the current [repository audit](docs/AUDIT.md), [architecture](docs/ARCHITECTURE.md), [feature inventory](docs/FEATURE_INVENTORY.md), and [roadmap](docs/ROADMAP.md).

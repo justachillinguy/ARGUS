@@ -42,11 +42,12 @@ from app.models import (
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
     AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest, CustomDorkBuildRequest,
-    DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
+    ContextualDorkRequest, DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
     IntelligenceCorrelateRequest, IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate,
     InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
     NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest,
     SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
+    UsernameVariantsRequest,
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.palantir_fusion import build_palantir_fusion_dossier
@@ -58,6 +59,7 @@ from app.services.decoding import analyze_encodings_and_obfuscation
 from app.services.dorks import (
     build_custom_dork, compile_dorks_for_target, ghdb_categories, run_safe_passive_dork_search,
 )
+from app.services.contextual_dorks import compile_contextual_dorks
 from app.services.intelligence_engine import (
     analyze_content_preview, correlate_intelligence_record, ingest_intelligence_record,
     reprocess_intelligence_record, serialize_intelligence_record,
@@ -75,6 +77,7 @@ from app.services.runner import (
     resume_investigation_tasks, schedule_module_runs,
 )
 from app.services.search_nl import filtered_search, natural_language_search
+from app.services.username_variants import generate_username_variants
 from app.services.targets import UPLOADS_DIR, detect_target_type, normalize_target, parse_universal_target, resolve_target_input
 from app.services.temporal import build_timeline, upsert_monitoring_schedule
 from app.services.google_owner import (
@@ -687,6 +690,25 @@ def apps_play_live(
         "unverified_count": unverified,
         "warnings": warnings,
     }
+
+
+@app.post("/api/v1/dorks/contextual")
+def contextual_dorks(payload: ContextualDorkRequest, user: User = Depends(get_current_user)):
+    try:
+        return compile_contextual_dorks(
+            username=payload.username, platform=payload.platform, post_url=payload.post_url,
+            phrase=payload.phrase, before=payload.before, after=payload.after,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/usernames/variants")
+def username_variants(payload: UsernameVariantsRequest, user: User = Depends(get_current_user)):
+    try:
+        return generate_username_variants(payload.username, limit=payload.limit, aliases=payload.aliases)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/dorks")
