@@ -9,10 +9,11 @@ import {
 } from 'lucide-react'
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  api, BreachDetailItem, downloadInvestigationBundle, downloadReport, Entity, ImportantAppItem, InvestigationDetail, investigationEventsUrl,
-  InvestigationMode, mediaUrl, PlayCatalogItem,
+  api, BreachDetailItem, downloadInvestigationBundle, downloadReport, Entity, ImportantAppItem, InvestigationDetail,
+  InvestigationMode, PlayCatalogItem, streamInvestigationEvents,
 } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
+import { AuthenticatedImage } from '../components/AuthenticatedImage'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -82,13 +83,13 @@ function EntityExtras({ entity }: { entity: Entity }) {
   const reverseSearch = (data.reverse_search && typeof data.reverse_search === 'object') ? (data.reverse_search as Record<string, string>) : null
   const isImageUrl = entity.type === 'image' && (entity.value.startsWith('upload://') || entity.value.startsWith('http://') || entity.value.startsWith('https://'))
   const thumbSrc = entity.type === 'image'
-    ? (entity.value.startsWith('upload://') ? mediaUrl(entity.value) : entity.value)
+    ? entity.value
     : (typeof data.avatar_url === 'string' && data.avatar_url.startsWith('http')
       ? data.avatar_url
       : (typeof data.icon_url === 'string' && data.icon_url.startsWith('http') ? data.icon_url : ''))
 
   return <div className="entity-extras">
-    {thumbSrc && <img className="entity-thumb" src={thumbSrc} alt={entity.label || entity.value} referrerPolicy="no-referrer"/>}
+    {thumbSrc && <AuthenticatedImage className="entity-thumb" source={thumbSrc} alt={entity.label || entity.value} referrerPolicy="no-referrer"/>}
     {entity.type === 'social_profile' && entity.value.startsWith('http') && (
       <a href={entity.value} target="_blank" rel="noreferrer" className="mini-link">Profile <ExternalLink size={11}/></a>
     )}
@@ -173,25 +174,23 @@ export function WorkspacePage() {
     if (data?.investigation?.mode) setRunMode(data.investigation.mode)
   }, [data?.investigation?.mode])
 
-  // Real-time SSE stream for live investigation updates without page reload
+  // Fetch-based SSE carries bearer auth in a header and resumes with Last-Event-ID;
+  // native EventSource cannot set authorization headers without exposing a URL token.
   useEffect(() => {
-    if (!id || typeof EventSource === 'undefined') return
-    const es = new EventSource(investigationEventsUrl(id))
-    const handleEvent = (ev: MessageEvent) => {
+    if (!id) return
+    const controller = new AbortController()
+    streamInvestigationEvents(id, (eventName, data) => {
       try {
-        const parsed = JSON.parse(ev.data)
+        const parsed = JSON.parse(data)
         const p = parsed.payload || {}
-        const label = `${parsed.type}: ${p.module_id || p.status || (p.count ? `${p.count} follow-up(s)` : '')}`
+        const label = `${parsed.type || eventName}: ${p.module_id || p.status || (p.count ? `${p.count} follow-up(s)` : '')}`
         setLiveEvents((prev) => [label, ...prev].slice(0, 8))
       } catch {
-        // ignore malformed keepalive
+        // Ignore malformed frames; keepalives contain no data frames.
       }
       queryClient.invalidateQueries({ queryKey: ['investigation', id] })
-    }
-    for (const evName of ['investigation.started', 'task.started', 'task.completed', 'task.failed', 'planner.scheduled', 'investigation.paused', 'investigation.resumed', 'investigation.completed']) {
-      es.addEventListener(evName, handleEvent as EventListener)
-    }
-    return () => es.close()
+    }, controller.signal)
+    return () => controller.abort()
   }, [id, queryClient])
 
   const run = useMutation({
@@ -364,7 +363,7 @@ export function WorkspacePage() {
     const list: { src: string; title: string; subtitle: string; entity: Entity }[] = []
     for (const ent of data.entities) {
       if (ent.type === 'image') {
-        const src = ent.value.startsWith('upload://') ? mediaUrl(ent.value) : ent.value
+        const src = ent.value
         if (src && !seen.has(src)) {
           seen.add(src)
           const d = ent.data || {}
@@ -1144,8 +1143,8 @@ export function WorkspacePage() {
           <div className="card-heading"><div><h2>Pictures &amp; internet images gallery</h2><p>Avatars, app icons, banners, website images and uploaded photos with EXIF &amp; perceptual hash pivots</p></div><Badge>{galleryImages.length} pictures</Badge></div>
           {galleryImages.length > 0 ? <div className="picture-gallery">{galleryImages.map((pic, idx) => (
             <div className="picture-card" key={idx}>
-              <a href={pic.src} target="_blank" rel="noreferrer" className="picture-frame"><img src={pic.src} alt={pic.title} referrerPolicy="no-referrer"/></a>
-              <div className="picture-meta"><b>{pic.title}</b><small>{pic.subtitle}</small><div className="picture-actions">{pic.entity.type === 'image' && pic.entity.value !== item.target && <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=image&target=${encodeURIComponent(pic.entity.value)}&title=${encodeURIComponent(`Image EXIF: ${pic.title}`)}`)}><SearchCheck size={11}/> Inspect EXIF</button>}<a className="mini-link" href={pic.src} target="_blank" rel="noreferrer">Open <ExternalLink size={10}/></a></div></div>
+              <div className="picture-frame"><AuthenticatedImage source={pic.src} alt={pic.title} referrerPolicy="no-referrer"/></div>
+              <div className="picture-meta"><b>{pic.title}</b><small>{pic.subtitle}</small><div className="picture-actions">{pic.entity.type === 'image' && pic.entity.value !== item.target && <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=image&target=${encodeURIComponent(pic.entity.value)}&title=${encodeURIComponent(`Image EXIF: ${pic.title}`)}`)}><SearchCheck size={11}/> Inspect EXIF</button>}{!pic.src.startsWith('upload://') && <a className="mini-link" href={pic.src} target="_blank" rel="noreferrer">Open <ExternalLink size={10}/></a>}</div></div>
             </div>
           ))}</div> : <EmptyState icon={<ImageIcon size={20}/>} title="No pictures collected yet" description="Run collection to populate the pictures gallery."/>}
         </Card>

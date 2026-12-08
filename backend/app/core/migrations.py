@@ -13,13 +13,14 @@ from app.core.database import Base
 from app.models import SchemaMigration
 
 
-MIGRATION_VERSION = "2026_12_07_006_leased_tasks_persistent_events"
-MIGRATION_DESCRIPTION = "Task leases and durable investigation event log"
+MIGRATION_VERSION = "2026_12_07_007_initial_admin_media_ownership"
+MIGRATION_DESCRIPTION = "Atomic first-admin registration and owner-scoped media metadata"
 
 COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
     "users": [
         ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0"),
         ("auth_token_version", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_initial_admin", "BOOLEAN NOT NULL DEFAULT 0"),
     ],
     "google_oauth_states": [
         ("requested_scopes", "TEXT NOT NULL DEFAULT ''"),
@@ -91,6 +92,9 @@ def migrate_schema(target_engine: Engine) -> list[str]:
                         ddl = ddl.replace("DATETIME", "TIMESTAMP WITH TIME ZONE").replace("DEFAULT 0", "DEFAULT FALSE")
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {ddl}"))
                     applied_changes.append(f"{table_name}.{col_name}")
+        if "users" in existing_tables:
+            initial_admin_predicate = "is_initial_admin IS TRUE" if target_engine.dialect.name == "postgresql" else "is_initial_admin = 1"
+            conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS uq_users_initial_admin ON users (is_initial_admin) WHERE {initial_admin_predicate}"))
         if "investigation_tasks" in existing_tables:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_tasks_lease_owner ON investigation_tasks (lease_owner)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_tasks_lease_expires_at ON investigation_tasks (lease_expires_at)"))

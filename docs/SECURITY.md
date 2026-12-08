@@ -8,7 +8,7 @@ ARGUS is for authorized security reviews, asset inventory, incident response and
 
 - Initial IP targets must be globally routable individual IPv4/IPv6 addresses. CIDR ranges are not accepted in this baseline.
 - Domain inputs must be valid fully-qualified public DNS hostnames; URL paths, ports, credentials and local suffixes are rejected.
-- The central safe GET/TLS client refuses loopback, private, link-local, reserved, multicast and other non-global destinations, pins connections to a resolved public IP, restricts ports to 80/443, caps response bodies, and validates any explicitly allowed redirect hop. A small set of fixed-host JSON-RPC/provider/LLM `requests.post` calls still bypasses this central client; these are tracked as technical debt and are not a general user-supplied URL fetch path.
+- The central safe HTTP client refuses non-public destinations for public GET/TLS calls, pins resolved addresses, restricts ports, caps response/request bodies, validates allowed GET redirects, and routes fixed-host POST integrations through exact host allowlists with no redirects. This does not authorize caller-supplied arbitrary URLs; continue to test every adapter's allowed hosts, timeouts, response schema and logging.
 - TLS inspection uses the same public-IP resolution and pinning policy.
 - No port scanning, vulnerability exploitation, password attacks, authentication bypass, private-content extraction or CAPTCHA/paywall bypass is implemented.
 - Robots.txt and sitemaps are not crawled in this baseline. The homepage metadata collector requests the public homepage once and records headers/title metadata only.

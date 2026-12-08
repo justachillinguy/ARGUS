@@ -21,7 +21,7 @@ from app.collectors.registry import COLLECTORS
 from app.core.config import Settings
 from app.core.database import Base, get_db
 from app.core.logging import redact_sensitive
-from app.core.security import resolve_sse_user
+from app.core.security import resolve_bearer_user
 from app.main import app
 from app.models import ChangeEvent, Entity, Investigation, InvestigationEvent, ModuleRun
 from app.services.planner import MODULE_PRIORITY
@@ -193,9 +193,8 @@ def test_resolve_sse_user_and_events_replay(monkeypatch):
         tok = headers["Authorization"].split(" ", 1)[1]
         with TestingSession() as db:
             with pytest.raises(HTTPException):
-                resolve_sse_user(db)
-            assert resolve_sse_user(db, token=tok).email == "auditor@example.com"
-            assert resolve_sse_user(db, authorization=f"Bearer {tok}").email == "auditor@example.com"
+                resolve_bearer_user(db)
+            assert resolve_bearer_user(db, authorization=f"Bearer {tok}").email == "auditor@example.com"
 
         res = client.post(
             "/api/v1/investigations",
@@ -207,7 +206,10 @@ def test_resolve_sse_user_and_events_replay(monkeypatch):
             db.add(InvestigationEvent(investigation_id=inv_id, event_type="task.started", payload_json='{"ok": true}'))
             db.commit()
 
-        with client.stream("GET", f"/api/v1/investigations/{inv_id}/events?token={tok}") as resp:
+        # URL query token must not authenticate SSE
+        assert client.get(f"/api/v1/investigations/{inv_id}/events?token={tok}").status_code == 401
+
+        with client.stream("GET", f"/api/v1/investigations/{inv_id}/events", headers=headers) as resp:
             assert resp.status_code == 200
             lines = []
             for line in resp.iter_lines():

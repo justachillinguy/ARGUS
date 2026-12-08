@@ -27,7 +27,7 @@ export function DashboardPage() {
     try { return localStorage.getItem('argus_hide_onboarding') !== '1' } catch { return true }
   })
 
-  const { data: stats, isLoading } = useQuery({
+  const { data: stats, isLoading, isError } = useQuery({
     queryKey: ['dashboard'],
     queryFn: () => api<any>('/api/v1/dashboard'),
     refetchInterval: 8000,
@@ -228,12 +228,12 @@ export function DashboardPage() {
         <Card className="health-card">
           <div className="card-heading">
             <div><h2>Source availability &amp; collectors</h2><p>Registered adapters and recent execution health</p></div>
-            <Badge className={failedRuns.length > 0 ? 'status-warning' : 'status-completed'}>
-              {failedRuns.length > 0 ? `${failedRuns.length} degraded` : `${sourceSummary.registered_collectors ?? 38} registered`}
+            <Badge className={isError ? 'status-failed' : failedRuns.length > 0 ? 'status-warning' : 'status-completed'}>
+              {isError ? 'Unavailable' : failedRuns.length > 0 ? `${failedRuns.length} degraded` : `${sourceSummary.registered_collectors ?? 38} registered`}
             </Badge>
           </div>
           <div className="health-list">
-            <div><span className="health-icon"><Boxes size={15} /></span><span><b>Collector catalog</b><small>{sourceSummary.registered_collectors ?? 38} built-in modules · {stats?.module_runs?.completed ?? 0} completed · {stats?.module_runs?.failed ?? 0} failed</small></span><i className="status-dot" /></div>
+            <div><span className="health-icon"><Boxes size={15} /></span><span><b>Collector catalog</b><small>{sourceSummary.registered_collectors ?? 38} built-in modules · {stats?.module_runs?.completed ?? 0} completed · {stats?.module_runs?.failed ?? 0} failed</small></span><i className={`status-dot ${isError ? 'status-failed' : ''}`} /></div>
             <div><span className="health-icon"><Activity size={15} /></span><span><b>Task queue</b><small>{stats?.task_queue?.queued ?? 0} queued · {stats?.task_queue?.running ?? 0} running · {stats?.task_queue?.failed ?? 0} failed</small></span><i className={`status-dot ${(stats?.task_queue?.running || 0) > 0 ? '' : 'status-neutral'}`} /></div>
             <div><span className="health-icon"><ShieldCheck size={15} /></span><span><b>Optional providers</b><small>AI: {sourceSummary.ai_configured ? 'configured' : 'not set'} · HIBP: {sourceSummary.hibp_configured ? 'key set' : 'public mode'} · Google OAuth: {sourceSummary.google_oauth_ready ? 'ready' : 'not set'}</small></span><i className={`status-dot ${sourceSummary.ai_configured ? '' : 'status-neutral'}`} /></div>
           </div>
@@ -250,7 +250,7 @@ export function DashboardPage() {
               ))}
             </div>
           )}
-          <div className="health-note">Metrics reflect recorded database runs and server configuration—no synthetic health probes. <Link to="/modules" className="text-link">Manage sources</Link></div>
+          <div className="health-note">Metrics reflect recorded database runs and server configuration—no synthetic health probes. Sequential in-process runner. <Link to="/modules" className="text-link">Manage sources</Link></div>
         </Card>
 
         <Card className="health-card">

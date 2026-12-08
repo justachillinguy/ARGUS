@@ -1,5 +1,7 @@
 # ARGUS Repository Audit
 
+> **Snapshot note:** this repository audit describes the earlier `ac6b605` baseline, not every subsequent change in the current checkout. For current verified test results and staged end-to-end acceptance, see [PRODUCT_COMPLETION_CHECKLIST.md](PRODUCT_COMPLETION_CHECKLIST.md) and [FIRST_RELEASE_AUDIT.md](FIRST_RELEASE_AUDIT.md). Later task leases and persisted event replay are documented in the current feature inventory; SSE live delivery remains process-local.
+
 **Audit date:** 2026-12-07  
 **Branch baseline:** `main` at `ac6b605f7efc9980dfa3f0fef9fafe0a93360782`  
 **Scope:** complete tracked application source, test suites, configuration, deployment files, and current documentation. The audit inspected the directory tree, route declarations, model/schema classes, collector registry, settings references, queue/cache/event flow, frontend routes/pages, and existing documentation. No live third-party provider lookups were made.
@@ -94,7 +96,7 @@ The initial implementation audit's first test invocation could not run because t
 - AI mode includes analyst calls and approval-oriented task prompts. It is not the bounded, autonomous multi-agent execution system described in the request. A future agent loop needs explicit time/call/cost/concurrency budgets and human gates.
 - Dashboard metrics are database-backed, but provider health, current job queue depth, latency/failure trends and live search activity are not established as real system health data.
 - CSV/JSON/HTML/Markdown/PDF routes exist; PDF is a small custom text PDF renderer and is not a styled, paginated professional report engine. Validate report redaction and formula-injection protection on every export.
-- Frontend has two Vitest files and no configured browser E2E/visual regression suite. Workspace, settings, provider failure states and the full run lifecycle need workflow coverage.
+- Frontend has three Vitest files (15 test cases) and no configured browser E2E/visual regression suite. Workspace, settings, provider failure states and the full run lifecycle need workflow coverage.
 
 ## Existing environment configuration
 

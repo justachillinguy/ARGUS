@@ -288,8 +288,26 @@ def test_image_upload_exif_gps_and_media_serving():
             uploaded_filename = up.json()["filename"]
             assert target.startswith("upload://")
 
-            media_resp = client.get(f"/api/v1/media/{uploaded_filename}?token={token}")
+            media_resp = client.get(f"/api/v1/media/{uploaded_filename}", headers=headers)
             assert media_resp.status_code == 200
+            assert "token=" not in str(media_resp.request.url)
+            assert client.get(f"/api/v1/media/{uploaded_filename}?token={token}").status_code == 401
+            assert client.get(f"/api/v1/media/{uploaded_filename}").status_code == 401
+
+            from app.core.security import create_access_token
+            from app.models import User
+            with TestingSession() as db:
+                other_user = User(email="other@example.com", password_hash="unused")
+                db.add(other_user)
+                db.commit()
+                other_headers = {"Authorization": f"Bearer {create_access_token(other_user.id, other_user.auth_token_version)}"}
+            assert client.get(f"/api/v1/media/{uploaded_filename}", headers=other_headers).status_code == 404
+
+            with TestingSession() as db:
+                owner = db.query(User).filter_by(email="admin@example.com").one()
+                owner.auth_token_version += 1
+                db.commit()
+            assert client.get(f"/api/v1/media/{uploaded_filename}", headers=headers).status_code == 401
 
             res = image_mod.ImageOSINTCollector().collect(target)
             vals = {(e["entity_type"], e["value"]) for e in res.entities}

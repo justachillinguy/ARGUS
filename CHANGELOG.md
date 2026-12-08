@@ -10,8 +10,8 @@ All notable changes to ARGUS. Dates are ISO-8601.
 * Added `assets/argus-showcase.gif`, hero/divider SVGs, live UI screenshots, and redesigned `README.md` with beginner-friendly OSINT orientation, verified capability matrix, Windows/Linux/macOS/Termux install steps, 10-minute walkthrough, troubleshooting, and MIT licensing.
 * Added Windows PowerShell installer (`install.ps1`) and fixed `install.sh` local development environment defaults (`ENVIRONMENT=development` + `TRUSTED_HOSTS`) and LF line endings.
 * Finalized MIT License attribution (`Copyright (c) 2026 justachillinguy`) in `LICENSE` and `frontend/package.json`.
-* Backend reliability & audit fixes: aligned stale `MODULE_PRIORITY` IDs in `planner.py`, replaced regexes in `fetch_live_play_app` with `HTMLParser` + JSON-LD and added bounded TTL caching in `apps_osint.py`, bounded enrichment fan-out in `enrichment.py`, added centralized JSON logging with secret redaction (`core/logging.py`), removed shadowed duplicate `DELETE /api/v1/investigations/{investigation_id}` route, enriched `/api/v1/dashboard` with real queue/agent/finding/failure telemetry, added `/api/v1/entities` pagination `offset`, fixed SPA fallback exclusion for root icon/manifest assets, and refactored `/events` SSE auth (`resolve_sse_user` + `_ephemeral_db`) to release DB sessions before streaming.
-* Verification: backend `compileall` and `pytest -q` (`146 passed`), frontend `vitest run` (`20 passed` across 4 files) and `vite build`, `install.ps1` PowerShell AST parse check, and `bash -n install.sh scripts/check.sh scripts/start-search.sh`.
+* Backend reliability & audit fixes: aligned stale `MODULE_PRIORITY` IDs in `planner.py`, replaced regexes in `fetch_live_play_app` with `HTMLParser` + JSON-LD and added bounded TTL caching in `apps_osint.py`, bounded enrichment fan-out in `enrichment.py`, added centralized JSON logging with secret redaction (`core/logging.py`), removed shadowed duplicate `DELETE /api/v1/investigations/{investigation_id}` route, enriched `/api/v1/dashboard` with real queue/agent/finding/failure telemetry, added `/api/v1/entities` pagination `offset`, fixed SPA fallback exclusion for root icon/manifest assets, and refactored `/events` SSE auth (`resolve_bearer_user` + `_ephemeral_db`) to enforce Bearer-header auth and release DB sessions before streaming.
+* Verification: backend `compileall` and `pytest -q` (`150 passed`), frontend `vitest run` (`22 passed` across 5 files) and `vite build`, `install.ps1` PowerShell AST parse check, and `bash -n install.sh scripts/check.sh scripts/start-search.sh`.
 
 ## [Unreleased] — 2026-12-07
 
@@ -26,6 +26,8 @@ All notable changes to ARGUS. Dates are ISO-8601.
 * Added Vercel-native static frontend configuration and a persistent-backend deployment guide; no Vercel project or deployment is claimed.
 * Added single-investigation portable export alongside bulk export, SHA-256 bundle integrity checks, import body/record/attachment bounds, validated image attachment round trips, and upload-reference/record-ID remapping. This is not a full database backup.
 * Removed the active GitHub Actions workflow and its unused workflow template per project policy; local/manual checks are provided by `scripts/check.sh`.
+* Added the source-backed ARGUS 6 final audit and staged production-completion gates. Fixed inconsistent target-type persistence when a domain-form URL is promoted to a URL, and made creation of the investigation/primary target/seed entity atomic.
+* Vercel static frontend builds now run locked `npm ci`, Vitest, TypeScript and Vite build; added `scripts/release_check.sh` for required manual backend/full-stack release validation. This is config/script validation only; no Vercel project or deployment was accessed.
 
 ## [Earlier unreleased work] — 2026-12-07
 

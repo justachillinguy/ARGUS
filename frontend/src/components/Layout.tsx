@@ -89,8 +89,17 @@ export function Layout({ children }: { children: ReactNode }) {
   const alertCount = (dash?.unresolved_contradictions || 0) + (dash?.pending_resolutions || 0) + (dash?.recent_failed_runs?.length || 0)
   const registeredCount = dash?.source_summary?.registered_collectors ?? 38
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
-  const logout = () => { setToken(null); clear(); navigate('/login') }
-
+  const logout = async () => {
+    try {
+      await api('/api/v1/auth/logout', { method: 'POST' })
+    } catch {
+      // Always clear local state; if offline, server-side expiry still applies.
+    } finally {
+      setToken(null)
+      clear()
+      navigate('/login')
+    }
+  }
   const sidebar = <>
     <div className="brand-header-row">
       <Link to="/" className="brand" style={{ padding: 0 }} title="ARGUS Intelligence Platform" onClick={() => setMobileOpen(false)}>
