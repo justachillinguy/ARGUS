@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     nvd_api_key: str = ""
     otx_api_key: str = ""
     abusech_auth_key: str = ""
+    brave_search_api_key: str = ""
     google_play_oauth_token: str = ""
     ghunt_oauth_token: str = ""
     google_oauth_client_id: str = ""

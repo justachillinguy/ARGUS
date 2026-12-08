@@ -15,6 +15,7 @@ import { AnalystPage } from './pages/AnalystPage'
 import { IntelligencePage } from './pages/IntelligencePage'
 import { DorksPage } from './pages/DorksPage'
 import { UsernameWorkbenchPage } from './pages/UsernameWorkbenchPage'
+import { ProviderScoutPage } from './pages/ProviderScoutPage'
 import { AuditPage, EntitiesPage, ReportsPage, SearchPage, SettingsPage, UsersPage } from './pages/UtilityPages'
 
 function Protected({ children }: { children: JSX.Element }) {
@@ -47,6 +48,7 @@ export default function App() {
     <Route path="/reports" element={<Protected><Layout><ReportsPage/></Layout></Protected>}/>
     <Route path="/modules" element={<Protected><Layout><ModulesPage/></Layout></Protected>}/>
     <Route path="/sources" element={<Protected><Layout><ModulesPage/></Layout></Protected>}/>
+    <Route path="/provider-scout" element={<Protected><Layout><ProviderScoutPage/></Layout></Protected>}/>
     <Route path="/settings" element={<Protected><Layout><SettingsPage/></Layout></Protected>}/>
     <Route path="/users" element={<Protected><Layout><UsersPage/></Layout></Protected>}/>
     <Route path="/audit" element={<Protected><Layout><AuditPage/></Layout></Protected>}/>

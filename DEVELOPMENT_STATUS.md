@@ -2,13 +2,14 @@
 
 Last updated: 2026-12-07
 
-## Current incremental upgrade (active branch)
+## Current incremental upgrade (active branch, 2026-12-07)
 
-- Added authenticated `POST /api/v1/usernames/variants` and `/usernames`: deterministic bounded candidate generation from a seed and explicit aliases, conservative common-token parsing/transliteration, de-duplication, explanation, similarity ranking (explicitly not identity confidence), syntax checks/profile-link templates for nine platforms, and JSON/CSV workbench export. It performs **no** platform availability requests; candidate state remains “not checked.”
-- Added authenticated `POST /api/v1/dorks/contextual` and a contextual query panel in `/dorks`: exact phrase, handle, supplied public post URL, platform and date-bounded suggestions with Google/Bing/Brave direct links. Suggestions are **not executed** by this endpoint.
-- No models, persisted data, or migrations changed; no new provider keys/dependencies were added. Reviewed the reference repository's MIT license and modules; no reference code was copied.
-- Verification on this branch: backend **97 passed, 1 warning**; frontend **14 passed**; production TypeScript/build succeeded (existing large-bundle warning); `git diff --check` and backend `compileall` passed. No live provider or search requests were performed.
-- Remaining major scope includes actual authorized/policy-compliant public-profile lookup of selected candidates, search-provider result ingestion, Thread Trace reconstruction/persistence, broader provider adapters, UI redesign, bounded AI execution, and browser E2E. These are not represented as shipped.
+- Existing username variants and contextual dork suggestions remain bounded/manual; they do not check platform availability or execute suggested searches.
+- Added Provider Scout at `/provider-scout` and authenticated `/api/v1/provider-scout/*` endpoints. User-selected GitHub repository and optional Brave web-index searches require explicit confirmation that the query phrase is sent externally. Never enter investigation targets or personal data unless separately authorized. Brave credentials are backend-only; service usage may be charged.
+- Candidates are persisted per user with a limited, explainable GitHub metadata signal score and review/reject annotations. Results are untrusted; score is not safety, quality, legality, policy or license approval. Candidate URLs are not fetched; neither reviewed nor rejected status enables code execution or provider installation.
+- Added `ProviderScoutCandidate` as a safe additive startup schema addition; no existing records are reset or deleted. Added backend and frontend regression coverage. No live searches or third-party service calls were made during verification.
+- Verification: backend **110 passed, 1 warning**; frontend **15 passed**; TypeScript and production build succeeded with the existing >500 kB bundle advisory. `git diff --check` passed. `npm ci` reported 8 dependency advisories (4 moderate, 2 high, 2 critical); no forced upgrades were made.
+- Social provider coverage and source-policy evaluation remain incomplete. No new social provider is integrated. See `docs/PROVIDER_SCOUT.md` for capability boundaries and reviewed candidates.
 
 ## Delivery state
 
