@@ -14,10 +14,10 @@ This file is the concise status index. Read [AUDIT.md](AUDIT.md) for evidence, a
 |---|---|---|
 | First-user registration, JWT login, users/roles | Implemented | `main.py`, `core/security.py`; no MFA, SSO or password reset. |
 | Owner-scoped investigation CRUD and targets | Implemented | `main.py`, `models.py`, schemas and API tests. |
-| SQL-backed planning, task records, budgets, dedupe, retry | Partial | `planner.py`/`runner.py`; FastAPI BackgroundTasks launches a blocking sequential runner. No independent durable worker or configured parallel execution. |
-| Pause/resume/cancel and startup recovery | Partial | Implemented in runner/API; synchronous collector calls cannot be interrupted mid-request. |
+| SQL-backed planning, task records, leases, budgets, dedupe, retry | Partial | `planner.py`/`runner.py` plus `task_queue.py`; SQL task records use conditional claims, worker leases/heartbeats and stale-lease recovery. FastAPI BackgroundTasks still launches a blocking sequential runner; there is no independent durable worker or configured parallel execution. |
+| Pause/resume/cancel and interrupted-task recovery | Partial | Implemented in runner/API; expired leases can be retried with backoff/dead-lettering. Synchronous collector calls cannot be interrupted mid-request; broader restart/concurrency behavior needs integration testing. |
 | TTL result cache | Partial | `ProviderCache`; source timestamps survive cache reads and cached replay does not refresh `collected_at`. Cache key remains global module/target, so only public non-user-specific output may enter it. |
-| SSE progress | Partial | `events.py`; process-local broker/history, not shared across workers or retained after restart. |
+| SSE progress and event replay | Partial | `events.py`; investigation events persist and can be replayed by ID, while live fan-out/history remains process-local and not shared across workers. Per-subscriber queues are bounded; saturation now drops the oldest in-memory wake-up without raising on the event loop, and persisted replay remains authoritative. Disconnect cleanup removes empty subscriber buckets; full browser reconnect/backpressure and multi-worker behavior still need integration testing. |
 | Audit log | Implemented | DB-backed user/admin actions; no centralized structured runtime logging/metrics. |
 | Schema setup | Partial | Idempotent schema helper and Alembic coexist; production migration operating procedure needs consolidation. |
 | Provider/module status | Partial | Collector metadata distinguishes implementation/configuration and emits `runtime_health=not_checked`; the module API includes a per-user recent-run summary. No active provider health probes exist. |

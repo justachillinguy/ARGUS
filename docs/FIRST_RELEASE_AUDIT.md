@@ -1,7 +1,7 @@
 # ARGUS first-release readiness audit
 
 **Current audit date:** 2026-12-07 UTC
-**Current checkout:** `arena/1a648af4-argus`, fast-forwarded to merged `main` commit `e7a55796dd6bcfc3d8038c6fedbd79e848219487`; working changes are under review.
+**Current checkout:** `arena/1a648af4-argus` at `37a49c5e3f4c388a14e3884b8c34bca93325346e` (same as `origin/main` at audit time); this product-completion pass adds bounded SSE queue-overflow handling and an explicit completion checklist. No deployment or release action was taken.
 **Decision: NO-GO for a public `v1.0.0` release, production promotion, or legal license assertion.** This is a code/documentation readiness review, not a legal opinion, penetration test, WCAG certification, provider-availability survey, or successful deployment report.
 
 ## Executive status
@@ -12,11 +12,11 @@ There are **no active GitHub Actions workflows**. The user's deployment preferen
 
 ## Current implementation and verification snapshot
 
-Final branch-local verification was run after the portability, frontend, Vercel, and documentation changes. Historical test results in other audit/status documents describe earlier commits and are not proof for this checkout.
+Final branch-local verification was run after the portability, frontend, Vercel, SSE queue-saturation, and documentation changes. Historical test results in other audit/status documents describe earlier commits and are not proof for this checkout.
 
-- `PATH=backend/.venv/bin:$PATH ./scripts/check.sh`: backend `compileall` passed; full Python 3.11 suite **139 passed, 1 Starlette/httpx deprecation warning**. Frontend clean `npm ci` passed; `npm audit --audit-level=moderate` found **0 vulnerabilities**; frontend **15 passed across 3 files**; TypeScript and Vite production build passed.
+- `PATH=backend/.venv/bin:$PATH ./scripts/check.sh`: backend `compileall` passed; full Python 3.11 suite **141 passed, 1 Starlette/httpx deprecation warning**. Frontend clean `npm ci` passed; `npm audit --audit-level=moderate` found **0 vulnerabilities**; frontend **15 passed across 3 files**; TypeScript and Vite production build passed.
 - `pip-audit -r backend/requirements.lock`: **No known vulnerabilities found** (pip-audit 2.10.1 run on 2026-12-07). Scanner coverage and advisories can change; re-run at release time.
-- Latest Vite build: main JS chunk **232.14 kB minified / 75.57 kB gzip**; graph page **217.53 kB / 70.96 kB gzip**. This is build output, not measured browser performance.
+- Latest Vite build: main JS chunk **232.14 kB minified / 75.58 kB gzip**; graph page **217.53 kB / 70.96 kB gzip**. This is build output, not measured browser performance.
 - `frontend/vercel.json` parsed as valid JSON. No Vercel project, preview, backend, Docker/Compose, PostgreSQL, browser E2E, accessibility, backup/restore, or live provider validation was performed.
 - No Docker/Compose/PostgreSQL runtime, data migration, backup/restore rehearsal, Vercel deployment, browser E2E, responsive visual QA, WCAG/axe, screen-reader, or live third-party provider validation has been performed for this checkout.
 
@@ -49,7 +49,7 @@ Final branch-local verification was run after the portability, frontend, Vercel,
 ## Architecture and safety limits that must remain explicit
 
 - Collection registry is curated and fixed; provider configuration is not provider health. Network operations are not all centralized in one egress client.
-- Task records are persisted, but execution currently runs sequentially through FastAPI `BackgroundTasks`; no independent durable worker or horizontal scaling contract is supplied. SSE delivery is process-local.
+- Task records use SQL conditional claims, worker leases/heartbeats, stale-lease recovery and fencing, but execution still runs sequentially through FastAPI `BackgroundTasks`; there is no independent durable worker or horizontal scaling contract. SSE events persist and replay by ID, while live fan-out remains process-local.
 - SQLite data and upload files are not application-encrypted at rest. Local device, host, database, `.env`, and backups require operator protection.
 - Search results and username/provider candidates are unverified leads. Store listings do not prove target ownership. AI output/hypotheses require analyst verification.
 - The plugin subprocess is not an OS sandbox. Optional integrations have independent privacy, availability, quota, cost, and license terms.

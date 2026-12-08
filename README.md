@@ -87,6 +87,7 @@ The script runs Python compile/tests, an optional `pip-audit` check when install
 - [Vercel frontend deployment](docs/VERCEL.md)
 - [Current-state architecture](docs/ARCHITECTURE.md)
 - [Feature inventory](docs/FEATURE_INVENTORY.md)
+- [Product-completion checklist and acceptance criteria](docs/PRODUCT_COMPLETION_CHECKLIST.md)
 - [Repository audit](docs/AUDIT.md)
 - [First-release audit / NO-GO gates](docs/FIRST_RELEASE_AUDIT.md)
 - [Security, privacy, and operational safeguards](docs/SECURITY.md)
