@@ -37,7 +37,7 @@ from app.models import (
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
     InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
-    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate,
+    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate, SearchFabricRun,
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
@@ -47,7 +47,7 @@ from app.schemas import (
     InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
     NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest,
     SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
-    UsernameVariantsRequest, ProviderScoutSearchRequest, ProviderScoutReviewRequest,
+    UsernameVariantsRequest, ProviderScoutSearchRequest, ProviderScoutReviewRequest, SearchFabricRequest,
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.palantir_fusion import build_palantir_fusion_dossier
@@ -57,7 +57,7 @@ from app.services.ai_mode import (
 )
 from app.services.decoding import analyze_encodings_and_obfuscation
 from app.services.dorks import (
-    build_custom_dork, compile_dorks_for_target, ghdb_categories, run_safe_passive_dork_search,
+    build_custom_dork, compile_dorks_for_target, ghdb_categories,
 )
 from app.services.contextual_dorks import compile_contextual_dorks
 from app.services.intelligence_engine import (
@@ -79,6 +79,8 @@ from app.services.runner import (
 from app.services.search_nl import filtered_search, natural_language_search
 from app.services.username_variants import generate_username_variants
 from app.services.provider_scout import discover as scout_discover, serialize_candidate as serialize_scout_candidate
+from app.services.search_fabric import (SearchProviderError, provider_catalog as search_provider_catalog,
+                                        run_search as run_search_fabric)
 from app.services.targets import UPLOADS_DIR, detect_target_type, normalize_target, parse_universal_target, resolve_target_input
 from app.services.temporal import build_timeline, upsert_monitoring_schedule
 from app.services.google_owner import (
@@ -552,8 +554,11 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
 def provider_scout_status(user: User = Depends(get_current_user)):
     return {"sources": [{"id": "github", "search_supported": True, "configured": True,
                           "runtime_health": "not_checked", "cost_note": "Public GitHub REST search; unauthenticated rate limits apply."},
-                         {"id": "web", "search_supported": True, "configured": bool(settings.brave_search_api_key),
-                          "runtime_health": "not_checked", "cost_note": "Brave Search API; may incur account usage charges."}],
+                         {"id": "searxng", "search_supported": True, "configured": bool(settings.searxng_url),
+                          "runtime_health": "not_checked", "cost_note": "Operator-configured SearXNG; upstream engine limits apply."},
+                         {"id": "web", "search_supported": False, "configured": False,
+                          "credential_present": bool(settings.brave_search_api_key), "runtime_health": "not_checked",
+                          "cost_note": "Disabled until Search Fabric has enforceable per-user spend limits; no query will be sent."}],
             "requires_confirmation": True, "candidate_execution_enabled": False}
 
 
@@ -583,6 +588,64 @@ def provider_scout_review(candidate_id: int, request: ProviderScoutReviewRequest
     db.commit()
     audit(db, user, "provider_scout_candidate_review", "provider_scout_candidate", str(row.id), {"decision": request.decision})
     return serialize_scout_candidate(row)
+
+
+@app.get("/api/v1/search-fabric/providers")
+def search_fabric_providers(user: User = Depends(get_current_user)):
+    return {"providers": search_provider_catalog(), "default_mode": "auto_free_only", "paid_auto_fallback": False,
+            "health_note": "Configuration is reported; upstream availability is not probed."}
+
+
+@app.post("/api/v1/search-fabric/search", status_code=201)
+def search_fabric_search(request: SearchFabricRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if not request.confirm_external_search:
+        raise HTTPException(status_code=400, detail="Confirm that this query will be sent to the selected search provider(s). Search phrases may disclose investigation data.")
+    if request.investigation_id is not None:
+        owned_investigation(db, user, request.investigation_id)
+    filters = {"query_kind": request.query_kind, "site_domains": request.site_domains, "language": request.language,
+               "region": request.region, "time_range": request.time_range, "safe_search": request.safe_search,
+               "page": request.page, "limit": request.limit}
+    try:
+        result = run_search_fabric(request.query, request.providers, filters)
+    except SearchProviderError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "message": exc.message}) from exc
+    completed = any(value.get("status") == "completed" for value in result["provider_outcomes"].values())
+    run = SearchFabricRun(
+        owner_id=user.id, investigation_id=request.investigation_id, query_text=request.query,
+        query_kind=request.query_kind, status="completed" if completed else "unavailable",
+        providers_json=json.dumps(result["selected_providers"]), plan_json=json.dumps(result["plan"], ensure_ascii=False),
+        filters_json=json.dumps(filters, ensure_ascii=False), results_json=json.dumps(result["results"], ensure_ascii=False),
+        failures_json=json.dumps(result["provider_outcomes"], ensure_ascii=False), result_count=result["result_count"],
+    )
+    db.add(run)
+    db.commit()
+    result["run_id"] = run.id
+    result["created_at"] = run.created_at.isoformat()
+    audit(db, user, "search_fabric_run", "search_fabric_run", str(run.id),
+          {"providers": result["selected_providers"], "result_count": result["result_count"], "status": run.status})
+    return result
+
+
+@app.get("/api/v1/search-fabric/runs")
+def search_fabric_runs(limit: int = Query(50, ge=1, le=100), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rows = db.query(SearchFabricRun).filter_by(owner_id=user.id).order_by(SearchFabricRun.created_at.desc()).limit(limit).all()
+    return {"items": [{"id": row.id, "investigation_id": row.investigation_id, "query": row.query_text,
+                       "query_kind": row.query_kind, "status": row.status, "providers": _safe_list(row.providers_json),
+                       "result_count": row.result_count, "created_at": row.created_at.isoformat(),
+                       "verification_status": "search_index_reference"} for row in rows], "total": len(rows)}
+
+
+@app.get("/api/v1/search-fabric/runs/{run_id}")
+def search_fabric_run_detail(run_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = db.query(SearchFabricRun).filter_by(id=run_id, owner_id=user.id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Search Fabric run not found")
+    return {"id": row.id, "investigation_id": row.investigation_id, "query": row.query_text,
+            "query_kind": row.query_kind, "status": row.status, "providers": _safe_list(row.providers_json),
+            "plan": _safe_list(row.plan_json), "filters": _safe_json(row.filters_json),
+            "results": _safe_list(row.results_json), "provider_outcomes": _safe_json(row.failures_json),
+            "result_count": row.result_count, "created_at": row.created_at.isoformat(),
+            "verification_status": "search_index_reference", "paid_spend_estimate_usd": row.estimated_cost_usd}
 
 
 @app.get("/api/v1/modules")
@@ -776,8 +839,10 @@ def build_dork(payload: CustomDorkBuildRequest, user: User = Depends(get_current
 
 
 @app.post("/api/v1/dorks/search")
-def search_dork_passive(payload: DorkSearchRequest, user: User = Depends(get_current_user)):
-    return run_safe_passive_dork_search(payload.query, limit=payload.limit)
+def search_dork_passive(payload: DorkSearchRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    fabric_request = SearchFabricRequest(query=payload.query, providers=["searxng"], query_kind="general",
+                                         limit=payload.limit, confirm_external_search=payload.confirm_external_search)
+    return search_fabric_search(fabric_request, db, user)
 
 
 @app.get("/api/v1/investigations/{investigation_id}/dorks")

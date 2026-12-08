@@ -84,3 +84,17 @@ ARGUS 2.0 is a working local-first OSINT application with FastAPI, SQLAlchemy, 3
 **Current verification:** 38 collector instances are registered in `app.collectors.registry.COLLECTORS`. Backend `compileall` and `pytest -q`: **69 passed**. Frontend `npm test`: **12 passed**. `npm run build`: succeeded with a Vite warning that the main JavaScript chunk is larger than 500 kB. `npm ci` also reported 8 dependency advisories; they were not force-upgraded because a major-version update could break compatibility.
 
 **Remaining high-value work:** centralize the fixed-host POST clients noted in `docs/TECHNICAL_DEBT.md`; add app lookup caching and true evidence-ID linkage through app-matrix aggregation; add route-level frontend splitting and broaden UI interaction coverage; continue provider-specific fixture and adapter coverage. Google OAuth is optional and is not live until operators configure a Google Cloud OAuth client, callback URI, encryption key, and required API/consent setup.
+
+## ARGUS 4.0 incremental delivery — Search Fabric (2026-12-07)
+
+- [x] Added authenticated Search Fabric provider catalog, consent-gated query, owner-scoped run history/detail, persistence, and audit records. Optional investigation linkage is checked for ownership before provider requests.
+- [x] Implemented shared SearXNG and GitHub repository adapters, safe bounded GET handling, normalized results/deduplication/provenance, typed provider outcomes, query filters, and additive `search_fabric_runs` schema creation through the existing idempotent migration path.
+- [x] Updated Provider Scout to reuse Search Fabric for GitHub and SearXNG candidates. Paid Brave is now disabled in both Search Fabric and Scout until actual spend ceilings can be enforced; an environment key alone does not enable or trigger requests.
+- [x] Routed Dorks external execution through the Search Fabric consent flow; retained local compilation and manual search links.
+- [x] Added Search Fabric frontend page, navigation, outcome/provenance/history display, cost/disclosure warnings, and Dorks/Search Scout UI updates. Query/provider/filter changes invalidate the current consent checkbox; consent resets after each attempt.
+- [x] Strengthened automation behavior: Auto uses only GitHub for repository/developer intent. SearXNG upstream engines/costs are opaque to ARGUS and therefore SearXNG is explicit-selection only; no paid/provider fallback occurs.
+- [x] Added `docs/ARGUS_4_AUDIT.md` describing verified functionality, migration behavior, data retention, limitations, operational caveats, and provider documentation references.
+
+**Verification:** backend `compileall` succeeded; full `pytest -q` → **121 passed, 1 warning** (Starlette/httpx deprecation). Frontend `npm test` → **15 passed across 3 files**. `npm run build`/TypeScript check succeeded; Vite reports the existing main bundle exceeds 500 kB (699.78 kB minified, 203.86 kB gzip). `git diff --check` and shell syntax checks passed. Tests use provider fixtures/mocks; no live third-party search was performed. Migration regression verifies the new table appears and existing user data survives.
+
+**Not implemented/verified in this increment:** SearXNG runtime health and upstream engine/cost configuration; real live-provider availability/rate quotas; any paid adapter or per-user spend ceiling; page fetching, Playwright, crawling, authenticated/private social access, or complete ARGUS 4.0 acceptance. Search results remain unverified index references. See `docs/ARGUS_4_AUDIT.md` for exact boundaries.

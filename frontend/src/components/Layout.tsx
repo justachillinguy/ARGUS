@@ -11,6 +11,7 @@ const nav = [
   { label: 'Intelligence graph', path: '/graph', icon: GitFork },
   { label: 'Entity explorer', path: '/entities', icon: Globe2 },
   { label: 'Search center', path: '/search', icon: Search },
+  { label: 'Search Fabric', path: '/search-fabric', icon: Globe2 },
   { label: 'Username workbench', path: '/usernames', icon: Fingerprint },
   { label: 'GHDB Dorks & OSINT', path: '/dorks', icon: Terminal },
   { label: 'AI analyst', path: '/ai', icon: BrainCircuit },

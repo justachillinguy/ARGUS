@@ -8,17 +8,11 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
-import requests
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models import ProviderScoutCandidate
-
-TIMEOUT = (3.05, 12)
-MAX_BODY_BYTES = 1_500_000
-
+from app.services.search_fabric import run_search as run_search_fabric
 
 class ScoutError(Exception):
     def __init__(self, code: str, message: str, status_code: int = 502):
@@ -28,66 +22,43 @@ class ScoutError(Exception):
         super().__init__(message)
 
 
-def _request_json(url: str, *, headers: dict, params: dict) -> dict:
-    try:
-        with requests.get(url, headers=headers, params=params, timeout=TIMEOUT, allow_redirects=False, stream=True) as response:
-            if response.status_code != 200:
-                raise ScoutError("upstream_error", f"Search provider returned HTTP {response.status_code}.")
-            length = response.headers.get("content-length")
-            if length and int(length) > MAX_BODY_BYTES:
-                raise ScoutError("response_too_large", "Search response exceeded the 1.5 MB safety limit.")
-            body = response.raw.read(MAX_BODY_BYTES + 1, decode_content=True)
-            if len(body) > MAX_BODY_BYTES:
-                raise ScoutError("response_too_large", "Search response exceeded the 1.5 MB safety limit.")
-            return json.loads(body.decode("utf-8"))
-    except ScoutError:
-        raise
-    except (requests.RequestException, ValueError, UnicodeDecodeError) as exc:
-        raise ScoutError("search_failed", "Search provider request failed; no candidate was executed.") from exc
-
-
-def _safe_web_url(value: str) -> str | None:
-    try:
-        parsed = urlsplit(value)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-            return None
-        return value[:2000]
-    except ValueError:
-        return None
-
-
 def _github_candidates(query: str) -> list[dict]:
-    payload = _request_json(
-        "https://api.github.com/search/repositories",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "ARGUS-Provider-Scout/1.0"},
-        params={"q": query, "sort": "updated", "order": "desc", "per_page": 10},
-    )
+    result = run_search_fabric(query, ["github"], {"query_kind": "repository", "limit": 10, "page": 1})
+    outcome = result["provider_outcomes"].get("github", {})
+    if outcome.get("status") != "completed":
+        raise ScoutError(outcome.get("code", "search_failed"), outcome.get("message", "GitHub repository search failed."))
     candidates = []
-    for repo in payload.get("items", [])[:10]:
-        url = _safe_web_url(str(repo.get("html_url", "")))
-        if not url or not url.startswith("https://github.com/"):
-            continue
-        license_info = repo.get("license") or {}
-        metadata = {
-            "stars": int(repo.get("stargazers_count") or 0),
-            "forks": int(repo.get("forks_count") or 0),
-            "open_issues": int(repo.get("open_issues_count") or 0),
-            "pushed_at": str(repo.get("pushed_at") or "")[:40],
-            "license_spdx": str(license_info.get("spdx_id") or "unknown")[:80],
-            "archived": bool(repo.get("archived")),
-            "topics": [str(x)[:80] for x in (repo.get("topics") or [])[:20]],
-            "owner": str((repo.get("owner") or {}).get("login") or "")[:100],
-        }
+    for hit in result["results"][:10]:
+        metadata = dict(hit.get("metadata") or {})
+        metadata["pushed_at"] = hit.get("published_at") or ""
+        metadata["stars"] = int(metadata.get("stars") or 0)
+        metadata["license_spdx"] = str(metadata.get("license_spdx") or "unknown")
+        metadata["archived"] = bool(metadata.get("archived"))
         score, signals = _github_score(metadata)
         candidates.append({
-            "source": "github", "candidate_key": str(repo.get("full_name") or url)[:500],
-            "title": str(repo.get("full_name") or "GitHub repository")[:500], "url": url,
-            "summary": str(repo.get("description") or "")[:2000], "metadata": metadata,
+            "source": "github", "candidate_key": str(hit.get("title") or hit["canonical_url"])[:500],
+            "title": str(hit.get("title") or "GitHub repository")[:500], "url": hit["url"],
+            "summary": str(hit.get("description") or "")[:2000], "metadata": metadata,
             "assessment": {"metadata_signal_score": score, "signals": signals,
                            "limitations": ["Heuristic metadata only; not a quality, safety, legality, or terms approval.",
                                            "Review repository code, maintainer, license compatibility, platform terms, privacy, and supply-chain risk manually."]},
         })
     return candidates
+
+
+def _searxng_candidates(query: str) -> list[dict]:
+    result = run_search_fabric(query, ["searxng"], {"query_kind": "general", "limit": 10, "page": 1})
+    outcome = result["provider_outcomes"].get("searxng", {})
+    if outcome.get("status") != "completed":
+        raise ScoutError(outcome.get("code", "search_failed"), outcome.get("message", "SearXNG search failed."))
+    return [{
+        "source": "searxng", "candidate_key": hashlib.sha256(hit["canonical_url"].encode("utf-8")).hexdigest(),
+        "title": hit["title"], "url": hit["url"], "summary": hit["description"],
+        "metadata": {"domain": hit["domain"], "indexed_by": hit["indexed_by_providers"],
+                     "retrieved_at": hit["retrieved_at"], "verification_status": hit["verification_status"]},
+        "assessment": {"metadata_signal_score": None, "signals": [],
+                       "limitations": ["Search-index candidate only; source identity, currentness, trustworthiness, terms, and licensing remain unverified."]},
+    } for hit in result["results"][:10]]
 
 
 def _github_score(data: dict) -> tuple[int, list[str]]:
@@ -115,30 +86,12 @@ def _github_score(data: dict) -> tuple[int, list[str]]:
     return min(50, score), signals
 
 
-def _web_candidates(query: str) -> list[dict]:
-    if not settings.brave_search_api_key:
-        raise ScoutError("credentials_missing", "Web discovery needs a backend BRAVE_SEARCH_API_KEY; no query was sent.", 424)
-    payload = _request_json(
-        "https://api.search.brave.com/res/v1/web/search",
-        headers={"Accept": "application/json", "X-Subscription-Token": settings.brave_search_api_key,
-                 "User-Agent": "ARGUS-Provider-Scout/1.0"},
-        params={"q": query, "count": 10, "safesearch": "moderate"},
+def _web_candidates(_query: str) -> list[dict]:
+    raise ScoutError(
+        "paid_budget_controls_missing",
+        "Brave web discovery is disabled until enforceable per-user paid-search spend limits are available; no query was sent.",
+        424,
     )
-    results = ((payload.get("web") or {}).get("results") or [])[:10]
-    output = []
-    for item in results:
-        url = _safe_web_url(str(item.get("url") or ""))
-        if not url:
-            continue
-        output.append({
-            "source": "web", "candidate_key": hashlib.sha256(url.encode("utf-8")).hexdigest(),
-            "title": str(item.get("title") or url)[:500], "url": url,
-            "summary": str(item.get("description") or "")[:2000],
-            "metadata": {"age": str(item.get("age") or "")[:80], "language": str(item.get("language") or "")[:32]},
-            "assessment": {"metadata_signal_score": None, "signals": [],
-                           "limitations": ["Search-index result only; source identity, currentness, trustworthiness, terms, and licensing are unverified."]},
-        })
-    return output
 
 
 def discover(db: Session, owner_id: int, query: str, sources: list[str]) -> dict:
@@ -146,7 +99,12 @@ def discover(db: Session, owner_id: int, query: str, sources: list[str]) -> dict
     found = 0
     for source in dict.fromkeys(sources):
         try:
-            records = _github_candidates(query) if source == "github" else _web_candidates(query)
+            if source == "github":
+                records = _github_candidates(query)
+            elif source == "searxng":
+                records = _searxng_candidates(query)
+            else:
+                records = _web_candidates(query)
             for candidate in records:
                 row = db.query(ProviderScoutCandidate).filter_by(
                     owner_id=owner_id, source=source, candidate_key=candidate["candidate_key"]

@@ -1,6 +1,7 @@
 import json
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -56,18 +57,22 @@ def test_provider_scout_github_score_is_bounded_and_marks_archive_penalty():
     assert any("license identifier declared" in item for item in signals)
 
 
-def test_brave_discovery_without_key_does_not_call_network(monkeypatch):
-    monkeypatch.setattr(provider_scout.settings, "brave_search_api_key", "")
-    monkeypatch.setattr(provider_scout, "_request_json", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network must not be called")))
+def test_brave_discovery_is_disabled_without_budget_controls():
     try:
         provider_scout._web_candidates("generic search")
     except provider_scout.ScoutError as exc:
-        assert exc.code == "credentials_missing"
+        assert exc.code == "paid_budget_controls_missing"
+        assert "no query was sent" in exc.message
     else:
-        raise AssertionError("expected credentials_missing")
+        raise AssertionError("expected paid provider to be disabled")
 
 
-def test_candidate_url_validation_rejects_non_https_and_credentials():
-    assert provider_scout._safe_web_url("http://github.com/example/tool") is None
-    assert provider_scout._safe_web_url("https://user:secret@example.com/tool") is None
-    assert provider_scout._safe_web_url("https://example.com/tool") == "https://example.com/tool"
+def test_search_fabric_url_validation_rejects_non_https_and_credentials():
+    from app.services.search_fabric import SearchProviderError, _safe_canonical_url
+
+    for unsafe in ("http://127.0.0.1/admin", "https://user:secret@example.com/tool"):
+        with pytest.raises(SearchProviderError):
+            _safe_canonical_url(unsafe)
+    canonical, domain = _safe_canonical_url("https://example.com/tool")
+    assert canonical == "https://example.com/tool"
+    assert domain == "example.com"

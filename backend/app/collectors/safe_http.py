@@ -1,9 +1,10 @@
-"""Pinned-IP HTTP client for public OSINT GETs and explicitly configured provider POSTs.
+"""Pinned-IP HTTP client for public OSINT requests and configured provider endpoints.
 
-GET/TLS destinations must resolve only to global addresses and use ports 80/443. POST
-requires an exact host allowlist, uses HTTPS by default, pins DNS results, caps request and
-response sizes, validates successful content types, and never follows redirects. A caller
-may opt one exact private host/port into POST for a configured local model endpoint only.
+Public GET/TLS destinations must resolve only to global addresses and use ports 80/443.
+Configured GET and POST integrations require exact host allowlists; private-network access
+is opt-in for the exact configured host. Requests pin DNS results, cap response sizes, and
+never follow redirects. POST additionally caps the request body and validates successful
+response content types.
 """
 import http.client
 import ipaddress
@@ -67,10 +68,10 @@ def _safe_http_request_once(
     private_allowlist = {item.encode("idna").decode("ascii").lower().rstrip(".") for item in allow_private_hosts}
     if method == "POST" and (not normalized_allowlist or host not in normalized_allowlist):
         raise SafeFetchError("POST host is not present in the explicit provider allowlist")
+    if method == "GET" and normalized_allowlist and host not in normalized_allowlist:
+        raise SafeFetchError("GET host is not present in the explicit provider allowlist")
     if port not in allowed_ports:
         raise SafeFetchError("Only standard HTTP and HTTPS ports are permitted by this request")
-    if host in private_allowlist and method != "POST":
-        raise SafeFetchError("Private destinations are only permitted for explicitly allowlisted POST integrations")
     addresses = resolve_public(host, allow_private=host in private_allowlist)
     path = parts.path or "/"
     if parts.query:
@@ -243,6 +244,43 @@ def safe_http_get(url: str, headers: dict[str, str] | None = None, max_redirects
         # The next hop is resolved and checked for public IPs before connecting.
         current = next_url
     raise SafeFetchError("Too many redirects")
+
+def safe_http_get_configured(
+    url: str,
+    *,
+    allowed_hosts: tuple[str, ...] | list[str],
+    allow_private_hosts: tuple[str, ...] | list[str] = (),
+    allowed_ports: tuple[int, ...] = (80, 443),
+    headers: dict[str, str] | None = None,
+    max_bytes: int = 1_500_000,
+    timeout_seconds: int | float | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """GET an exact operator-configured provider endpoint without following redirects.
+
+    Private/loopback destinations are possible only when the operator explicitly names
+    that hostname in ``allow_private_hosts``. DNS answers are still pinned and must all
+    remain in private address space. This is intended for configured local SearXNG, not
+    for caller-supplied URLs.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+        raise SafeFetchError("Configured provider URL must be an absolute HTTP(S) URL without credentials")
+    try:
+        host = parts.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        allowed = {item.encode("idna").decode("ascii").lower().rstrip(".") for item in allowed_hosts}
+        private = {item.encode("idna").decode("ascii").lower().rstrip(".") for item in allow_private_hosts}
+    except (UnicodeError, ValueError) as exc:
+        raise SafeFetchError("Invalid configured provider hostname or port") from exc
+    if host not in allowed:
+        raise SafeFetchError("Configured provider hostname is not allowlisted")
+    if port not in allowed_ports:
+        raise SafeFetchError("Configured provider port is not allowlisted")
+    return _safe_http_request_once(
+        "GET", url, headers=headers, max_bytes=max_bytes, allowed_hosts=allowed,
+        allow_private_hosts=private, allowed_ports=allowed_ports, timeout_seconds=timeout_seconds,
+    )
+
 
 def safe_tls_inspect(hostname: str) -> dict:
     """TLS handshake pinned to a resolved public IP; returns certificate metadata."""

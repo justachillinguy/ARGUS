@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Copy, ExternalLink, Search, Sparkles, Terminal, Check } from 'lucide-react'
 import { api } from '../lib/api'
@@ -20,11 +20,15 @@ interface CompiledDork {
 }
 
 interface PassiveSearchResult {
+  run_id: number
   query: string
-  search_url: string
-  google_url: string
-  results: { title: string; url: string; hostname: string }[]
-  warnings: string[]
+  result_count: number
+  plan: string[]
+  selected_providers: string[]
+  provider_outcomes: Record<string, { status: string; code?: string; message?: string; count?: number }>
+  results: { title: string; url: string; canonical_url: string; domain: string; description: string; verification_status: string; providers: string[]; relevance: number }[]
+  limitations: string[]
+  verification_status: string
 }
 
 interface ContextQuery { category: string; purpose: string; query: string; executed: boolean; google_url: string; bing_url: string; brave_url: string }
@@ -48,6 +52,7 @@ export function DorksPage() {
   const [builtDork, setBuiltDork] = useState<{ compiled_query: string; google_url: string; duckduckgo_url: string; bing_url: string } | null>(null)
 
   const [searchResults, setSearchResults] = useState<PassiveSearchResult | null>(null)
+  const [externalSearchConfirmed, setExternalSearchConfirmed] = useState(false)
   const [contextUsername, setContextUsername] = useState('')
   const [contextPlatform, setContextPlatform] = useState('')
   const [contextPostUrl, setContextPostUrl] = useState('')
@@ -55,6 +60,14 @@ export function DorksPage() {
   const [contextAfter, setContextAfter] = useState('')
   const [contextBefore, setContextBefore] = useState('')
   const [contextResults, setContextResults] = useState<{ queries: ContextQuery[]; notice: string } | null>(null)
+
+  const { data: searchProviders } = useQuery({
+    queryKey: ['search-fabric-providers'],
+    queryFn: () => api<any>('/api/v1/search-fabric/providers'),
+  })
+  const searxngConfigured = !!searchProviders?.providers?.some((provider: any) => provider.id === 'searxng' && provider.configured)
+
+  useEffect(() => { setExternalSearchConfirmed(false) }, [target, targetType, category, filterText])
 
   const { data: invs } = useQuery({
     queryKey: ['investigations-for-dorks'],
@@ -76,7 +89,7 @@ export function DorksPage() {
         body: JSON.stringify({ site, inurl, intitle, intext, filetype, exact, exclude, raw }),
       },
     ),
-    onSuccess: (res) => setBuiltDork(res),
+    onSuccess: (res) => { setBuiltDork(res); setExternalSearchConfirmed(false) },
   })
 
   const contextualMutation = useMutation({
@@ -87,9 +100,10 @@ export function DorksPage() {
   const searchMutation = useMutation({
     mutationFn: (query: string) => api<PassiveSearchResult>(
       '/api/v1/dorks/search',
-      { method: 'POST', body: JSON.stringify({ query, limit: 12 }) },
+      { method: 'POST', body: JSON.stringify({ query, limit: 12, confirm_external_search: externalSearchConfirmed }) },
     ),
     onSuccess: (res) => setSearchResults(res),
+    onSettled: () => setExternalSearchConfirmed(false),
   })
 
   const copyText = (id: string, text: string) => {
@@ -114,6 +128,8 @@ export function DorksPage() {
           </p>
         </div>
       </div>
+      <label className="consent-line dork-search-consent"><input type="checkbox" checked={externalSearchConfirmed} onChange={(event) => setExternalSearchConfirmed(event.target.checked)} /><span>For Search Fabric execution, I authorize sending each selected dork query (which may contain the target above) to my configured SearXNG instance and its upstream engines. Queries are not sent when unchecked. Review retention, provider terms and potential upstream charges first.</span></label>
+      {!searxngConfigured && <div className="scope-note">Search Fabric execution is unavailable until a trusted SearXNG instance is configured; generated Google/Bing/DDG links remain manual options. Runtime health has not been checked.</div>}
 
       <Card>
         <div className="card-head">
@@ -200,10 +216,10 @@ export function DorksPage() {
                   <button
                     type="button"
                     className="pivot-btn"
-                    disabled={searchMutation.isPending}
+                    disabled={searchMutation.isPending || !externalSearchConfirmed || !searxngConfigured}
                     onClick={() => searchMutation.mutate(d.compiled_query)}
                   >
-                    <Search size={10} /> Passive Search
+                    <Search size={10} /> Search via Fabric
                   </button>
                 </div>
               </div>
@@ -263,8 +279,8 @@ export function DorksPage() {
               </button>
               <a className="mini-link" href={builtDork.google_url} target="_blank" rel="noreferrer">Open in Google <ExternalLink size={10} /></a>
               <a className="mini-link" href={builtDork.duckduckgo_url} target="_blank" rel="noreferrer">Open in DDG <ExternalLink size={10} /></a>
-              <button type="button" className="pivot-btn" onClick={() => searchMutation.mutate(builtDork.compiled_query)}>
-                <Sparkles size={10} /> Run Passive Search
+              <button type="button" className="pivot-btn" disabled={searchMutation.isPending || !externalSearchConfirmed || !searxngConfigured} onClick={() => searchMutation.mutate(builtDork.compiled_query)}>
+                <Sparkles size={10} /> Search via Fabric
               </button>
             </div>
           </div>
@@ -273,37 +289,11 @@ export function DorksPage() {
 
       {searchResults && (
         <Card>
-          <div className="card-head">
-            <div>
-              <h3>Passive OSINT Search Results</h3>
-              <p className="muted-copy">{searchResults.query}</p>
-            </div>
-          </div>
-          {searchResults.warnings.length > 0 && (
-            <div className="scope-note" style={{ marginBottom: '10px' }}>
-              {searchResults.warnings.map((w, i) => <div key={i}>{w}</div>)}
-            </div>
-          )}
-          <div className="row-actions" style={{ marginBottom: '10px' }}>
-            <a className="mini-link" href={searchResults.google_url} target="_blank" rel="noreferrer">Open Query Directly in Google <ExternalLink size={11} /></a>
-          </div>
-          {searchResults.results.length === 0 ? (
-            <div className="muted-copy">No passive index snippets returned directly; open the Google Search link above manually in your browser.</div>
-          ) : (
-            <div className="catalog-grid">
-              {searchResults.results.map((r, idx) => (
-                <div key={`${r.url}-${idx}`} className="catalog-item">
-                  <div className="catalog-item-main">
-                    <b>{r.title}</b>
-                    <small>{r.hostname}</small>
-                    <code className="mono" style={{ fontSize: '11px', wordBreak: 'break-all' }}>{r.url}</code>
-                  </div>
-                  <div className="catalog-item-actions">
-                    <a className="mini-link" href={r.url} target="_blank" rel="noreferrer">Open <ExternalLink size={10} /></a>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="card-head"><div><h3>Search Fabric results · run #{searchResults.run_id}</h3><p className="muted-copy">{searchResults.query} · {searchResults.result_count} results · {searchResults.verification_status}</p></div></div>
+          <div className="row-actions" style={{ marginBottom: '10px' }}>{Object.entries(searchResults.provider_outcomes).map(([provider, outcome]) => <Badge key={provider} className={outcome.status === 'completed' ? 'status-completed' : 'status-warning'}>{provider}: {outcome.status === 'completed' ? `${outcome.count} results` : `${outcome.code} · ${outcome.message}`}</Badge>)}</div>
+          {searchResults.limitations.map((item) => <p key={item} className="muted-copy">{item}</p>)}
+          {searchResults.results.length === 0 ? <div className="muted-copy">No SearXNG results returned. The configured index may be unavailable or return no matches; no alternate provider was queried.</div> : (
+            <div className="catalog-grid">{searchResults.results.map((result, index) => <div key={result.canonical_url} className="catalog-item"><div className="catalog-item-main"><b>{result.title}</b><small>{result.domain} · {result.providers.join(', ')} · {Math.round(result.relevance * 100)}% relevance</small><p>{result.description || 'No index snippet.'}</p><code className="mono" style={{fontSize:'11px',wordBreak:'break-all'}}>{result.url}</code><Badge>{result.verification_status.replace(/_/g, ' ')}</Badge></div><div className="catalog-item-actions"><a className="mini-link" href={result.url} target="_blank" rel="noreferrer">Open source <ExternalLink size={10}/></a></div></div>)}</div>
           )}
         </Card>
       )}

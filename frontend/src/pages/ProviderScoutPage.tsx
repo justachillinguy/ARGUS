@@ -18,6 +18,7 @@ export function ProviderScoutPage() {
   const search = useMutation({
     mutationFn: () => api<any>('/api/v1/provider-scout/search', { method: 'POST', body: JSON.stringify({ query: query.trim(), sources, confirm_external_search: confirmed }) }),
     onSuccess: () => client.invalidateQueries({ queryKey: ['provider-scout-candidates'] }),
+    onSettled: () => setConfirmed(false),
   })
   const review = useMutation({
     mutationFn: ({ id, decision }: { id: number; decision: 'reviewed' | 'rejected' }) => api(`/api/v1/provider-scout/candidates/${id}`, { method: 'PATCH', body: JSON.stringify({ decision, note: decision === 'reviewed' ? 'Manually reviewed; no adapter authorization implied.' : 'Rejected during manual review.' }) }),
@@ -30,13 +31,14 @@ export function ProviderScoutPage() {
     <div className="page-heading"><div><div className="eyebrow">TRANSPARENT SOURCE DISCOVERY</div><h1>Provider Scout</h1><p>Find candidate repositories and indexed sources for analyst review. Discovery never installs or runs a provider.</p></div><Badge className="status-warning">Recommendation only</Badge></div>
     <Card className="provider-scout-search">
       <div className="card-heading"><div><h2><Radar size={15}/> Search potential sources</h2><p>Use generic capability terms. Do not submit investigation targets, personal data, or confidential material.</p></div></div>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onChange={(event) => { if (!(event.target as HTMLElement).closest('.scout-consent')) setConfirmed(false) }}>
         <label className="scout-query-label">Search phrase<input className="input" value={query} onChange={(e) => setQuery(e.target.value)} minLength={2} maxLength={160} placeholder="e.g. public social profile API client" required /></label>
         <div className="scout-source-list">
           <label><input type="checkbox" checked={sources.includes('github')} onChange={() => toggle('github')}/> GitHub repository search <small>Public REST API · unauthenticated limits · health not checked</small></label>
-          <label className={!status.data?.sources?.find((x: any) => x.id === 'web')?.configured ? 'disabled' : ''}><input type="checkbox" checked={sources.includes('web')} disabled={!status.data?.sources?.find((x: any) => x.id === 'web')?.configured} onChange={() => toggle('web')}/> Brave web search <small>{status.data?.sources?.find((x: any) => x.id === 'web')?.configured ? 'Backend API key configured · provider usage may incur charges' : 'Not configured · add BRAVE_SEARCH_API_KEY to backend environment'}</small></label>
+          <label className={!status.data?.sources?.find((x: any) => x.id === 'searxng')?.configured ? 'disabled' : ''}><input type="checkbox" checked={sources.includes('searxng')} disabled={!status.data?.sources?.find((x: any) => x.id === 'searxng')?.configured} onChange={() => toggle('searxng')}/> Self-hosted SearXNG <small>{status.data?.sources?.find((x: any) => x.id === 'searxng')?.configured ? 'Configured · health not checked · upstream engines/costs are operator-defined' : 'Optional · configure SEARXNG_URL on the backend'}</small></label>
+          <label className="disabled"><input type="checkbox" checked={false} disabled /> Brave web search <small>Disabled until per-user paid-provider spend ceilings are enforceable; a configured API key is not used.</small></label>
         </div>
-        <label className="consent-line scout-consent"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)}/><span>I understand this exact phrase and selected source names will be sent to those third parties under their terms and rate/usage limits.</span></label>
+        <label className="consent-line scout-consent"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)}/><span>I authorize sending this exact phrase and selected source names to those providers. It may reveal investigation context; review retention, terms, usage limits and possible upstream charges first.</span></label>
         <Button type="submit" disabled={query.trim().length < 2 || !sources.length || !confirmed || search.isPending}><Search size={14}/>{search.isPending ? 'Searching…' : 'Discover candidates'}</Button>
       </form>
       {search.error && <div className="error-message">{(search.error as Error).message}</div>}
