@@ -45,6 +45,7 @@ if [ ! -f "$ARGUS_HOME/backend/.env" ]; then
   SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
   cat > "$ARGUS_HOME/backend/.env" <<ENVVARS
 ENVIRONMENT=production
+ARGUS_BOOTSTRAP_DEFAULT_ADMIN=true
 SECRET_KEY=$SECRET
 DATABASE_URL=sqlite:///./data/argus.db
 CORS_ORIGINS=http://127.0.0.1:8000,http://localhost:8000

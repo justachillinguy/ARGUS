@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     secret_key: str = "change-this-before-production"
     database_url: str = "sqlite:///./data/argus.db"
     access_token_minutes: int = 720
+    # Optional local installer bootstrap; the account is captive until its password is changed.
+    argus_bootstrap_default_admin: bool = False
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
     request_timeout_seconds: int = 12
     max_http_response_bytes: int = 2_500_000

@@ -1,0 +1,19 @@
+# ARGUS optional local Search Fabric profile. This is configuration for the
+# separately deployed SearXNG service, not copied SearXNG application code.
+# Keep upstream engine defaults; enable only JSON output needed by ARGUS.
+use_default_settings: true
+
+search:
+  formats:
+    - html
+    - json
+  safe_search: 1
+  default_lang: ""
+
+server:
+  limiter: false
+  image_proxy: false
+
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 10.0

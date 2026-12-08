@@ -231,9 +231,16 @@ describe('ARGUS 2.0 Frontend Components', () => {
           status: 200,
           headers: new Headers({ 'content-type': 'application/json' }),
           json: async () => ({
-            nodes: [{ id: '1', data: { label: 'example.com', value: 'example.com', entityType: 'domain', confidence: 0.95 } }],
-            edges: [],
-            metrics: { density: 0, connected_components: 1, orphan_count: 1, top_degree_hubs: [], bridge_entities: [] },
+            nodes: [
+              { id: '1', data: { label: 'example.com', value: 'example.com', entityType: 'domain', confidence: 0.95 } },
+              { id: '2', data: { label: 'public-user', value: 'public-user', entityType: 'username', confidence: 0.8 } },
+            ],
+            edges: [{ id: 'r11', source: '1', target: '2', label: 'authored', data: { relationshipId: 11, relationshipType: 'authored', relationshipFamily: 'social', confidence: 0.8, verificationStatus: 'directly_observed', evidenceIds: [], sources: [] } }],
+            relationship_bundles: [{ id: 'bundle-abc', source: '1', target: '2', relationshipFamily: 'social', relationshipType: 'authored', direction: 'directed', count: 2, typeBreakdown: { authored: 2 }, memberRelationshipIds: ['r11', 'r12'], evidenceCount: 0, distinctProvenanceSourceIds: 0, independentSourceCount: null, confidenceDistribution: { values: [0.8, 0.9] }, verificationBreakdown: { directly_observed: 2 }, members: [] }],
+            relationship_family_bundles: [{ id: 'bundle-family', source: '1', target: '2', relationshipFamily: 'social', relationshipType: 'social', direction: 'directed', count: 2, typeBreakdown: { authored: 2 }, memberRelationshipIds: ['r11', 'r12'], evidenceCount: 0, distinctProvenanceSourceIds: 0, independentSourceCount: null, confidenceDistribution: { values: [0.8, 0.9] }, verificationBreakdown: { directly_observed: 2 }, members: [] }],
+            facets: { entity_types: [{ value: 'domain', count: 1 }, { value: 'username', count: 1 }], relationship_types: [{ value: 'authored', count: 2 }], relationship_families: [{ value: 'social', count: 2 }] },
+            pagination: { total_entities: 2, limit: 250, offset: 0, has_more: false, eligible_relationships: 1, loaded_relationships: 1, omitted_relationships_due_to_node_page: 0, all_relationships_loaded: true },
+            metrics: { density: 1, connected_components: 1, orphan_count: 0, top_degree_hubs: [], bridge_entities: [] },
           }),
         })
       }
@@ -249,6 +256,13 @@ describe('ARGUS 2.0 Frontend Components', () => {
     }))
     render(wrap(<GraphPage />))
     expect(await screen.findByRole('button', { name: /Reset/i })).toBeInTheDocument()
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: '1' } })
+    expect(await screen.findByText(/Relationship display & filters/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Compact relationships/i })).toHaveClass('active')
+    const allRelations = screen.getByRole('button', { name: 'Show all relationships' })
+    fireEvent.click(allRelations)
+    expect(allRelations).toHaveClass('active')
+    expect(screen.getByText(/Relationship families and actual types/i)).toBeInTheDocument()
     const dragBtn = screen.getByRole('button', { name: /Drag/i })
     fireEvent.click(dragBtn)
     expect(screen.getByRole('button', { name: /Locked/i })).toBeInTheDocument()

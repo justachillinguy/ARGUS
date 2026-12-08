@@ -17,3 +17,6 @@ frontend/*.tsbuildinfo
 *.pyc
 *.log
 .DS_Store
+
+# Generated local-only SearXNG secret (do not commit)
+.searxng-secret

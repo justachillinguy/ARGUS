@@ -1,4 +1,4 @@
-export type User = { id: number; email: string; display_name: string; role: string }
+export type User = { id: number; email: string; display_name: string; role: string; must_change_password?: boolean }
 export type InvestigationMode = 'quick' | 'standard' | 'deep' | 'targeted' | 'monitoring' | 'manual'
 export type AIInteractionMode = 'manual' | 'hybrid' | 'ai_only'
 export type TargetType =

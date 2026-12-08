@@ -175,6 +175,15 @@ function GraphCanvasInner() {
   const [pathSource, setPathSource] = useState('')
   const [pathTarget, setPathTarget] = useState('')
   const [layoutVersion, setLayoutVersion] = useState(0)
+  const [relationshipView, setRelationshipView] = useState<'compact' | 'groups' | 'all'>('compact')
+  const [relationshipTypes, setRelationshipTypes] = useState<string[]>([])
+  const [relationshipFamilies, setRelationshipFamilies] = useState<string[]>([])
+  const [focusEntityId, setFocusEntityId] = useState('')
+  const [neighborDepth, setNeighborDepth] = useState(1)
+  const [focusDirection, setFocusDirection] = useState<'both' | 'incoming' | 'outgoing'>('both')
+  const [graphOffset, setGraphOffset] = useState(0)
+  const [directedPath, setDirectedPath] = useState(false)
+  const [revealedMemberIds, setRevealedMemberIds] = useState<string[]>([])
 
   // Persistent map of user-dragged node positions so interacting with nodes doesn't snap back
   const draggedPositionsRef = useRef<Record<string, { x: number; y: number }>>({})
@@ -183,9 +192,17 @@ function GraphCanvasInner() {
 
   const { data: list } = useQuery({ queryKey: ['investigations'], queryFn: () => api<{items: Investigation[]}>('/api/v1/investigations') })
   const investigationId = selectedId || String(list?.items?.[0]?.id || '')
+  const graphParams = new URLSearchParams({ mode: graphMode, min_confidence: String(minConfidence), limit: '250', offset: String(graphOffset) })
+  if (relationshipTypes.length) graphParams.set('relationship_type', relationshipTypes.join(','))
+  if (relationshipFamilies.length) graphParams.set('relationship_family', relationshipFamilies.join(','))
+  if (focusEntityId) {
+    graphParams.set('focus_entity_id', focusEntityId)
+    graphParams.set('neighbor_depth', String(neighborDepth))
+    graphParams.set('focus_direction', focusDirection)
+  }
   const { data: graph } = useQuery({
-    queryKey: ['graph', investigationId, graphMode, minConfidence],
-    queryFn: () => api<any>(`/api/v1/investigations/${investigationId}/graph?mode=${graphMode}&min_confidence=${minConfidence}`),
+    queryKey: ['graph', investigationId, graphMode, minConfidence, relationshipTypes, relationshipFamilies, focusEntityId, neighborDepth, focusDirection, graphOffset],
+    queryFn: () => api<any>(`/api/v1/investigations/${investigationId}/graph?${graphParams.toString()}`),
     enabled: !!investigationId,
   })
   const { data: detail } = useQuery({ queryKey: ['investigation', investigationId], queryFn: () => api<any>(`/api/v1/investigations/${investigationId}`), enabled: !!investigationId })
@@ -198,13 +215,33 @@ function GraphCanvasInner() {
   })
 
   const { data: pathData } = useQuery({
-    queryKey: ['graph-path', investigationId, pathSource, pathTarget],
-    queryFn: () => api<any>(`/api/v1/investigations/${investigationId}/graph/path?source_id=${pathSource}&target_id=${pathTarget}`),
+    queryKey: ['graph-path', investigationId, pathSource, pathTarget, directedPath],
+    queryFn: () => api<any>(`/api/v1/investigations/${investigationId}/graph/path?source_id=${pathSource}&target_id=${pathTarget}&directed=${directedPath}`),
     enabled: !!investigationId && !!pathSource && !!pathTarget && pathSource !== pathTarget,
   })
 
   const highlightedNodeIds = useMemo(() => new Set<string>((pathData?.nodes || []).map((n: any) => String(n.id))), [pathData])
   const highlightedEdgeIds = useMemo(() => new Set<string>((pathData?.edges || []).map((e: any) => `r${e.id}`)), [pathData])
+
+  const displayEdges = useMemo(() => {
+    if (!graph) return [] as any[]
+    const rawEdges = graph.edges || []
+    if (relationshipView === 'all') return rawEdges
+    const bundles = relationshipView === 'groups' ? graph.relationship_family_bundles : graph.relationship_bundles
+    const grouped = (bundles || []).map((bundle: any) => {
+      const typeNames = Object.keys(bundle.typeBreakdown || {})
+      const label = relationshipView === 'groups'
+        ? `${bundle.relationshipFamily.replace(/_/g, ' ')} × ${bundle.count}`
+        : `${bundle.relationshipType.replace(/_/g, ' ')} × ${bundle.count}`
+      return {
+        id: bundle.id, source: bundle.source, target: bundle.target,
+        label: typeNames.length > 1 && relationshipView === 'groups' ? `${label} · ${typeNames.length} types` : label,
+        type: 'bezier', data: { ...bundle, isBundle: true },
+      }
+    })
+    const revealed = rawEdges.filter((edge: any) => revealedMemberIds.includes(String(edge.id)))
+    return [...grouped, ...revealed]
+  }, [graph, relationshipView, revealedMemberIds])
 
   const availableTypes = useMemo(() => {
     const counts = new Map<string, number>()
@@ -304,33 +341,36 @@ function GraphCanvasInner() {
   }, [filteredRawNodes, layoutMode, highlightedNodeIds, neighborIds, selectedNodeId, dragLocked, layoutVersion, setNodes])
 
   useEffect(() => {
-    const nextEdges: Edge[] = (graph?.edges || [])
+    const nextEdges: Edge[] = displayEdges
       .filter((edge: any) => visibleNodeIds.has(String(edge.source)) && visibleNodeIds.has(String(edge.target)))
       .map((edge: any) => {
-        const isPath = highlightedEdgeIds.has(String(edge.id))
+        const data = edge.data || {}
+        const isPath = data.isBundle
+          ? (data.memberRelationshipIds || []).some((id: string) => highlightedEdgeIds.has(id))
+          : highlightedEdgeIds.has(String(edge.id))
         const isNeighborEdge = !neighborIds || (neighborIds.has(String(edge.source)) && neighborIds.has(String(edge.target)))
-        const color = isPath ? '#f59e0b' : (edge.data?.cross_match ? '#f59e0b' : '#607caa')
+        const familyColors: Record<string, string> = { social: '#38bdf8', identity: '#c084fc', infrastructure: '#55c7a6', application_developer: '#fb923c', evidence: '#94a3b8', analytical: '#fb7185', other: '#718096' }
+        const color = isPath ? '#f59e0b' : (data.cross_match ? '#f59e0b' : (familyColors[data.relationshipFamily] || '#607caa'))
+        const countWidth = data.isBundle ? Math.min(5, 1.5 + Math.log2(Math.max(1, data.count || 1))) : 1.5
+        const verificationStates = Object.keys(data.verificationBreakdown || {})
+        const disputed = verificationStates.some((value: string) => /disput|contradict/i.test(value))
+        const inferred = Boolean(data.isInferred) || verificationStates.includes('inferred')
         return {
           ...edge,
-          id: String(edge.id),
-          source: String(edge.source),
-          target: String(edge.target),
-          type: 'smoothstep',
-          animated: isPath || Boolean(edge.animated),
+          id: String(edge.id), source: String(edge.source), target: String(edge.target),
+          type: 'bezier', animated: isPath || Boolean(edge.animated),
           markerEnd: { type: MarkerType.ArrowClosed, color },
           style: {
-            stroke: color,
-            strokeWidth: isPath ? 2.8 : (edge.data?.cross_match ? 2.0 : 1.5),
-            strokeDasharray: edge.data?.cross_match ? '5 4' : undefined,
-            opacity: isNeighborEdge ? 1 : 0.16,
+            stroke: color, strokeWidth: isPath ? 3 : countWidth,
+            strokeDasharray: data.cross_match ? '5 4' : disputed ? '2 5' : inferred ? '8 5' : undefined,
+            opacity: isNeighborEdge ? 0.88 : 0.14,
           },
-          labelStyle: { fill: '#b3c2d9', fontSize: 10, opacity: isNeighborEdge ? 1 : 0.2 },
-          labelBgStyle: { fill: '#0b1321' },
-          labelBgPadding: [4, 3] as [number, number],
+          labelStyle: { fill: '#d0dced', fontSize: 9, opacity: isNeighborEdge ? 0.9 : 0.1 },
+          labelBgStyle: { fill: '#0b1321' }, labelBgPadding: [4, 3] as [number, number],
         }
       })
     setEdges(nextEdges)
-  }, [graph, visibleNodeIds, highlightedEdgeIds, neighborIds, setEdges])
+  }, [displayEdges, visibleNodeIds, highlightedEdgeIds, neighborIds, setEdges])
 
   const handleNodeDragStop = useCallback((_event: unknown, node: Node) => {
     draggedPositionsRef.current[node.id] = { x: node.position.x, y: node.position.y }
@@ -428,11 +468,37 @@ function GraphCanvasInner() {
             <option value="">Path to entity...</option>
             {entityOptions.map((n: any) => <option key={n.id} value={n.id}>{n.data.entityType}: {n.data.label}</option>)}
           </select>
+          <label className="graph-path-directed"><input type="checkbox" checked={directedPath} onChange={(event) => setDirectedPath(event.target.checked)}/> Directed path</label>
           {pathData && (
             <Badge className={pathData.found ? 'status-completed' : 'status-warning'}>
               {pathData.found ? `${pathData.length} hop(s)` : 'No path'}
             </Badge>
           )}
+        </div>
+        <div className="graph-relationship-controls">
+          <div className="graph-filter-heading"><b>Relationship display & filters</b><span>{graph?.pagination?.eligible_relationships ?? 0} eligible · {graph?.pagination?.omitted_relationships_due_to_node_page ?? 0} not loaded on this entity page</span></div>
+          <div className="layout-pills" role="group" aria-label="Relationship display mode">
+            <button className={relationshipView === 'compact' ? 'active' : ''} onClick={() => setRelationshipView('compact')}>Compact relationships</button>
+            <button className={relationshipView === 'groups' ? 'active' : ''} onClick={() => setRelationshipView('groups')}>Relationship groups</button>
+            <button className={relationshipView === 'all' ? 'active' : ''} onClick={() => setRelationshipView('all')}>Show all relationships</button>
+            <Button size="sm" variant="secondary" onClick={() => { setRelationshipView('all'); setRelationshipTypes([]); setRelationshipFamilies([]); setTypeFilter('all'); setNodeQuery(''); setMinConfidence(0); setFocusEntityId(''); setGraphMode('standard'); setGraphOffset(0) }}>Show all relationships and clear filters</Button>
+          </div>
+          <details className="graph-filter-details" open>
+            <summary>Relationship families and actual types</summary>
+            <div className="graph-filter-chip-list">
+              {(graph?.facets?.relationship_families || []).map((facet: any) => <label key={facet.value} className="graph-filter-chip"><input type="checkbox" checked={relationshipFamilies.includes(facet.value)} onChange={() => { setGraphOffset(0); setRelationshipFamilies((current) => current.includes(facet.value) ? current.filter((v) => v !== facet.value) : [...current, facet.value]) }}/>{facet.value.replace(/_/g, ' ')} <small>{facet.count}</small></label>)}
+            </div>
+            <div className="graph-filter-chip-list graph-filter-types">
+              {(graph?.facets?.relationship_types || []).map((facet: any) => <label key={facet.value} className="graph-filter-chip"><input type="checkbox" checked={relationshipTypes.includes(facet.value)} onChange={() => { setGraphOffset(0); setRelationshipTypes((current) => current.includes(facet.value) ? current.filter((v) => v !== facet.value) : [...current, facet.value]) }}/>{facet.value.replace(/_/g, ' ')} <small>{facet.count}</small></label>)}
+            </div>
+          </details>
+          <div className="graph-focus-controls">
+            <label>Focus entity<select className="input" value={focusEntityId} onChange={(event) => { setGraphOffset(0); setFocusEntityId(event.target.value) }}><option value="">No focus</option>{entityOptions.map((node: any) => <option key={node.id} value={node.id}>{node.data.entityType}: {node.data.label}</option>)}</select></label>
+            <label>Neighborhood<select className="input" value={neighborDepth} onChange={(event) => { setGraphOffset(0); setNeighborDepth(Number(event.target.value)) }}><option value={1}>1 hop</option><option value={2}>2 hops</option><option value={3}>3 hops</option></select></label>
+            <label>Direction<select className="input" value={focusDirection} onChange={(event) => { setGraphOffset(0); setFocusDirection(event.target.value as 'both' | 'incoming' | 'outgoing') }}><option value="both">Both</option><option value="incoming">Incoming only</option><option value="outgoing">Outgoing only</option></select></label>
+            <div className="graph-page-controls"><Button size="sm" variant="secondary" disabled={!graphOffset} onClick={() => setGraphOffset((value) => Math.max(0, value - (graph?.pagination?.limit || 250)))}>Previous entities</Button><span>{graphOffset + 1}–{Math.min(graphOffset + (graph?.pagination?.limit || 250), graph?.pagination?.total_entities || 0)} / {graph?.pagination?.total_entities || 0}</span><Button size="sm" variant="secondary" disabled={!graph?.pagination?.has_more} onClick={() => setGraphOffset((value) => value + (graph?.pagination?.limit || 250))}>Next entities</Button></div>
+          </div>
+          {graph?.pagination?.omitted_relationships_due_to_node_page > 0 && <div className="graph-page-warning">{graph.pagination.omitted_relationships_due_to_node_page} relationships connect to entities on other pages and are not drawn on this page. Browse the remaining entity pages; graph-wide edge loading is not yet implemented.</div>}
         </div>
       </Card>
     )}
@@ -499,28 +565,39 @@ function GraphCanvasInner() {
               <div className="card-heading">
                 <div><h2>Relationship provenance</h2><p>{String(selectedEdge.label || 'link')}</p></div>
                 <div className="row-actions">
-                  {selectedEdge.data?.probabilityLabel && (
+                  {!selectedEdge.data?.isBundle && selectedEdge.data?.probabilityLabel && (
                     <Badge className={`prob-badge prob-${selectedEdge.data?.probabilityLevel || 'moderate'}`}>
                       {selectedEdge.data.probabilityLabel}
                     </Badge>
                   )}
-                  <Badge>{Math.round(Number(selectedEdge.data?.confidence || 0) * 100)}%</Badge>
+                  {selectedEdge.data?.isBundle
+                    ? <Badge>{selectedEdge.data.count} relationship records</Badge>
+                    : <Badge>{Math.round(Number(selectedEdge.data?.confidence || 0) * 100)}%</Badge>}
                 </div>
               </div>
-              <p className="inspector-desc">{selectedEdge.data?.explanation || 'Observed relationship.'}</p>
+              <p className="inspector-desc">{selectedEdge.data?.isBundle
+                ? `Visualization bundle only: ${selectedEdge.data.count} original relation record(s); member confidence values are not combined.`
+                : (selectedEdge.data?.explanation || 'Observed relationship.')}</p>
               <div className="inspector-meta-list">
-                <small>Verification: <b>{selectedEdge.data?.verificationStatus || 'directly_observed'}</b></small>
-                <small>Type: <b>{selectedEdge.data?.isInferred ? 'Inferred' : 'Directly observed'}</b></small>
-                {(selectedEdge.data?.probabilityFactors || []).length > 0 && (
-                  <small>Probability basis: {(selectedEdge.data.probabilityFactors as string[]).join(' · ')}</small>
-                )}
-                {(selectedEdge.data?.evidenceIds || []).length > 0 && (
-                  <small>Supporting evidence: <code>{(selectedEdge.data.evidenceIds as number[]).map((eid) => `E${eid}`).join(', ')}</code></small>
-                )}
-                {(selectedEdge.data?.sources || []).length > 0 && (
-                  <small>Sources: {(selectedEdge.data.sources as string[]).join(', ')}</small>
-                )}
+                {selectedEdge.data?.isBundle ? <>
+                  <small>Family/type: <b>{selectedEdge.data.relationshipFamily} / {selectedEdge.data.relationshipType}</b></small>
+                  <small>Type breakdown: <b>{Object.entries(selectedEdge.data.typeBreakdown || {}).map(([type, count]) => `${type} (${count})`).join(' · ')}</b></small>
+                  <small>Evidence references: <b>{selectedEdge.data.evidenceCount}</b> · Distinct provenance source IDs: <b>{selectedEdge.data.distinctProvenanceSourceIds}</b> · independent corroboration: <b>not established</b></small>
+                  <small>Verification breakdown: <b>{Object.entries(selectedEdge.data.verificationBreakdown || {}).map(([status, count]) => `${status} (${count})`).join(' · ')}</b></small>
+                  <small>Confidence values: <b>{(selectedEdge.data.confidenceDistribution?.values || []).map((value: number) => `${Math.round(value * 100)}%`).join(', ')}</b></small>
+                  <small>First / last seen: <b>{selectedEdge.data.firstSeen || 'unknown'} / {selectedEdge.data.lastSeen || 'unknown'}</b></small>
+                </> : <>
+                  <small>Verification: <b>{selectedEdge.data?.verificationStatus || 'unknown'}</b></small>
+                  <small>Direction: <b>{selectedEdge.data?.direction || 'source → target'}</b> · Type: <b>{selectedEdge.data?.isInferred ? 'Inferred' : 'directed record'}</b></small>
+                  {(selectedEdge.data?.probabilityFactors || []).length > 0 && <small>Probability basis: {(selectedEdge.data.probabilityFactors as string[]).join(' · ')}</small>}
+                  {(selectedEdge.data?.evidenceIds || []).length > 0 && <small>Supporting evidence: <code>{(selectedEdge.data.evidenceIds as number[]).map((eid) => `E${eid}`).join(', ')}</code></small>}
+                  {(selectedEdge.data?.sources || []).length > 0 && <small>Sources: {(selectedEdge.data.sources as string[]).join(', ')}</small>}
+                  {(selectedEdge.data?.collectionSource || selectedEdge.data?.firstSeen || selectedEdge.data?.lastSeen) && <small>Collection: {selectedEdge.data.collectionSource || 'unknown'} · first {selectedEdge.data.firstSeen || 'unknown'} · last {selectedEdge.data.lastSeen || 'unknown'}</small>}
+                </>}
               </div>
+              {selectedEdge.data?.isBundle && <div className="graph-bundle-members"><div className="row-actions"><b>Underlying records</b><Button size="sm" variant="secondary" onClick={() => setRelationshipView('all')}>Show all members</Button></div>
+                {(selectedEdge.data.members || []).map((member: any) => <div className="graph-bundle-member" key={member.id}><span><b>{member.data?.relationshipType || member.label}</b><small>R{member.data?.relationshipId ?? member.id} · {member.data?.verificationStatus || 'unknown'} · {Math.round(Number(member.data?.confidence || 0) * 100)}% · {member.data?.sources?.join(', ') || 'source unknown'} · evidence {(member.data?.evidenceIds || []).map((id: number) => `E${id}`).join(', ') || 'unknown'}</small><small>{member.data?.explanation || 'No explanation recorded.'}</small></span><Button size="sm" variant="secondary" onClick={() => { setRevealedMemberIds((current) => current.includes(String(member.id)) ? current : [...current, String(member.id)]); setSelectedEdge(member); setSelectedNodeId(null) }}>Reveal</Button></div>)}
+              </div>}
             </Card>
           )}
 

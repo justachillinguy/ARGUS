@@ -23,8 +23,11 @@ services:
     environment:
       ENVIRONMENT: production
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in your .env file}
+      ARGUS_BOOTSTRAP_DEFAULT_ADMIN: ${ARGUS_BOOTSTRAP_DEFAULT_ADMIN:-false}
       DATABASE_URL: postgresql+psycopg://argus:${POSTGRES_PASSWORD}@db:5432/argus
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
+      SEARXNG_URL: ${SEARXNG_URL:-}
+      SEARXNG_ALLOW_PRIVATE_NETWORK: ${SEARXNG_ALLOW_PRIVATE_NETWORK:-false}
       OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
       OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
       OPENAI_COMPATIBLE_MODEL: ${OPENAI_COMPATIBLE_MODEL:-}
@@ -37,6 +40,25 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - argus-data:/app/backend/data
+
+  searxng:
+    image: searxng/searxng:latest
+    profiles: ["search"]
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Generate it with scripts/start-search.sh}
+      SEARXNG_BASE_URL: http://localhost:${SEARXNG_HOST_PORT:-8080}/
+    ports:
+      - "127.0.0.1:${SEARXNG_HOST_PORT:-8080}:8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - searxng-cache:/var/cache/searxng
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
 
 volumes:
   argus-postgres:

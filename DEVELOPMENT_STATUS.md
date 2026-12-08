@@ -2,13 +2,30 @@
 
 Last updated: 2026-12-07
 
+## ARGUS 5.1 incremental work (active branch `arena/9dd2c347-argus`, 2026-12-07)
+
+The current working branch was based on `2685fc814c785038e416e0bd064d2709627be6e9`, the `origin/main` head at the beginning of this work. Existing application services and modes were preserved; this is a phased implementation, not a declaration that all ARGUS 5.1 scope is complete.
+
+- Graph API now supplies display-only relationship bundles (exact type and family), member-level record/evidence/provenance details, dynamic relationship facets, focus neighborhoods and explicit page-boundary omission counts. Frontend adds compact/group/all-record modes, relationship filters, focus controls, entity page navigation and page-boundary warning. The graph still lacks a global relationship cursor, so records crossing entity pages are counted and reported, not loaded into the visible canvas together.
+- Pathfinding now permits directed/undirected selection, type/verification/confidence filters and hop limits. Density uses unique pair semantics with multiedge counts separately reported; Brandes sampling is capped/deterministic for larger graphs and marked approximate. The broader requested graph exploration/algorithm/performance scope remains outstanding; see `docs/ARGUS_5_1_AUDIT.md`.
+- Added optional separately deployed SearXNG Compose profile and loopback-only startup launcher. Core service is independent of it. Current environment has no Docker CLI, so `docker compose config`, startup, healthcheck and live SearXNG API behavior were **not run**. API semantics were checked against official SearXNG repository docs: [Search API](https://github.com/searxng/searxng/blob/master/docs/dev/search_api.rst), [container Compose example](https://github.com/searxng/searxng/blob/master/container/docker-compose.yml).
+- Installer opts into default local `argus` / `argus` bootstrap only for a new empty database, gates normal APIs until password rotation, enforces stronger replacement password, increments token version to revoke old tokens and issues a replacement token. General environment and Compose defaults remain disabled. Password bootstrap is not intended for network-exposed deployments.
+- SearXNG engine health/availability, engine suspension/CAPTCHA reporting enhancements, complete privacy/cost panel, actual local full-text evidence index, local/offline indexed search, unified local+web workflows, saved search runs and integrated result-to-evidence are still incomplete. Do not describe external SearXNG queries as offline or local-only.
+- Full audit: `docs/ARGUS_5_1_AUDIT.md` describes pre-existing behavior reviewed, delivered changes, explicit remaining work and honest verification boundaries.
+
+**Verification after current 5.1 changes:** backend `compileall` and full `pytest -q`: **127 passed, 1 warning** (Starlette/httpx deprecation). Frontend `npm test`: **15 passed across 3 files**; `npm run build` and TypeScript passed; Vite emitted its large main chunk warning (**712.00 kB minified, 206.94 kB gzip**). `bash -n install.sh scripts/start-search.sh scripts/check.sh` passed; `git diff --check` passed. Focused tests cover bootstrap/password captive flow and revocation, existing-user preservation, relationship grouping/provenance retention, filters/focus/pagination metadata, path direction/filters, multiedge density and approximate metric metadata. Frontend graph test uses mocked data, not a browser E2E test. No live third-party search, Docker/SearXNG runtime, load benchmark or live deployment smoke test was executed. Compose/YAML parser validation was not available (PyYAML absent; Docker CLI absent).
+
+**Dependency state:** existing dependency advisories and larger frontend chunk were not forcibly upgraded or concealed. See prior Search Fabric record below and repository audit docs.
+
+---
+
 ## Current incremental upgrade (active branch, 2026-12-07)
 
 - Existing username variants and contextual dork suggestions remain bounded/manual; they do not check platform availability or execute suggested searches.
 - Added Provider Scout at `/provider-scout` and authenticated `/api/v1/provider-scout/*` endpoints. User-selected GitHub repository and optional Brave web-index searches require explicit confirmation that the query phrase is sent externally. Never enter investigation targets or personal data unless separately authorized. Brave credentials are backend-only; service usage may be charged.
 - Candidates are persisted per user with a limited, explainable GitHub metadata signal score and review/reject annotations. Results are untrusted; score is not safety, quality, legality, policy or license approval. Candidate URLs are not fetched; neither reviewed nor rejected status enables code execution or provider installation.
 - Added `ProviderScoutCandidate` as a safe additive startup schema addition; no existing records are reset or deleted. Added backend and frontend regression coverage. No live searches or third-party service calls were made during verification.
-- Verification: backend **110 passed, 1 warning**; frontend **15 passed**; TypeScript and production build succeeded with the existing >500 kB bundle advisory. `git diff --check` passed. `npm ci` reported 8 dependency advisories (4 moderate, 2 high, 2 critical); no forced upgrades were made.
+- Verification at that earlier point: backend **110 passed, 1 warning**; frontend **15 passed**; TypeScript and production build succeeded with the existing >500 kB bundle advisory. `git diff --check` passed. `npm ci` reported 8 dependency advisories (4 moderate, 2 high, 2 critical); no forced upgrades were made.
 - Social provider coverage and source-policy evaluation remain incomplete. No new social provider is integrated. See `docs/PROVIDER_SCOUT.md` for capability boundaries and reviewed candidates.
 
 ## Delivery state
@@ -81,7 +98,7 @@ ARGUS 2.0 is a working local-first OSINT application with FastAPI, SQLAlchemy, 3
 - [x] Removed unsafe GAIA-to-Maps/Blogger/Play Developer ID assumptions and prevented configured operator OAuth tokens from being queried against arbitrary investigation targets. Bare numeric IDs are shape-checked but explicitly unverified; all 10 requested fields have capability/status reporting. Added an optional owner-bound OAuth workflow for verified OIDC profile, separately scoped Play Games owner profile, and individually consented primary-Calendar events; Chat administrator data, Google+, global Play Games history, GAIA mapping, and unavailable profile attributes remain gated or unsupported.
 - [x] Added regression tests for phone scope, Play search attribution, store candidate handling, app-matrix confidence, and alias collisions.
 
-**Current verification:** 38 collector instances are registered in `app.collectors.registry.COLLECTORS`. Backend `compileall` and `pytest -q`: **69 passed**. Frontend `npm test`: **12 passed**. `npm run build`: succeeded with a Vite warning that the main JavaScript chunk is larger than 500 kB. `npm ci` also reported 8 dependency advisories; they were not force-upgraded because a major-version update could break compatibility.
+**Current verification:** 38 collector instances are registered in `app.collectors.registry.COLLECTORS`. Backend `compileall` and `pytest -q`: **69 passed**. Frontend `npm test`: **12 passed**. `npm run build`: succeeded with a Vite warning that the main JavaScript chunk is larger than 500 kB. `git diff --check` and shell syntax checks passed. No live third-party provider lookups were run.
 
 **Remaining high-value work:** centralize the fixed-host POST clients noted in `docs/TECHNICAL_DEBT.md`; add app lookup caching and true evidence-ID linkage through app-matrix aggregation; add route-level frontend splitting and broaden UI interaction coverage; continue provider-specific fixture and adapter coverage. Google OAuth is optional and is not live until operators configure a Google Cloud OAuth client, callback URI, encryption key, and required API/consent setup.
 
