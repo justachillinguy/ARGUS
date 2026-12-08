@@ -753,56 +753,75 @@ class AppStoreCollector(Collector):
         for app_info in apps:
             app_name = app_info["name"]
             pkg = app_info.get("bundle_id") or app_info.get("play_package") or app_name
-            confidence = float(app_info.get("confidence") or CONF_UNVERIFIED_STUB)
+            listing_confidence = float(app_info.get("confidence") or CONF_UNVERIFIED_STUB)
             verified = bool(app_info.get("verified"))
             if verified:
                 verified_count += 1
-            result.entities.append(entity("app", app_name, f"{app_name} ({pkg})", app_info, confidence))
+
+            # A store search hit proves a public listing, not that the queried
+            # person/domain owns or is associated with it. Upgrade the target
+            # relationship only when the store's own publisher website exactly
+            # matches the investigated domain.
+            target_domain = ""
+            if "." in target and "@" not in target:
+                target_domain = (urlsplit(target if "://" in target else f"https://{target}").hostname or "").lower().removeprefix("www.")
+            publisher_url = str(app_info.get("seller_url") or app_info.get("developer_website") or "")
+            publisher_domain = (urlsplit(publisher_url).hostname or "").lower().removeprefix("www.") if publisher_url else ""
+            verified_target_link = bool(target_domain and publisher_domain == target_domain)
+            target_confidence = min(listing_confidence, 0.9) if verified_target_link else 0.35
+            app_record = {
+                **app_info,
+                "listing_confidence": round(listing_confidence, 3),
+                "target_match_confidence": round(target_confidence, 3),
+                "target_association_verified": verified_target_link,
+                "target_match_method": "exact_publisher_website_domain" if verified_target_link else "store_search_candidate",
+            }
+            result.entities.append(entity("app", app_name, f"{app_name} ({pkg})", app_record, target_confidence))
             result.relationships.append({
                 "source": target,
                 "target": app_name,
-                "type": "associated_app",
+                "type": "has_official_app" if verified_target_link else "returned_by_public_store_search",
                 "explanation": (
-                    f"App Store / Google Play search for '{term}' matched published package '{pkg}'. "
-                    f"Match type: {app_info.get('match_type', 'unknown')}. "
-                    f"{app_info.get('confidence_basis', '')}"
-                ).strip(),
-                "confidence": round(confidence * 0.95, 3),
+                    f"Publisher website exactly matches investigated domain '{target_domain}'. "
+                    if verified_target_link else
+                    f"Public app-store search for '{term}' returned package '{pkg}'. This search result does not establish target ownership, account presence, or publisher identity. "
+                ) + str(app_info.get("confidence_basis") or ""),
+                "confidence": round(target_confidence, 3),
             })
             if app_info.get("developer"):
                 dev = str(app_info["developer"]).strip()
                 result.entities.append(entity(
                     "organization", dev, "App developer / publisher",
-                    {"source": app_info.get("source"), "confidence": confidence}, confidence,
+                    {"source": app_info.get("source"), "confidence": listing_confidence}, listing_confidence,
                 ))
                 result.relationships.append({
                     "source": app_name,
                     "target": dev,
                     "type": "published_by",
                     "explanation": "Public store listing identifies this developer/publisher.",
-                    "confidence": round(confidence * 0.9, 3),
+                    "confidence": round(listing_confidence * 0.9, 3),
                 })
             if app_info.get("icon_url"):
                 icon = app_info["icon_url"]
-                result.entities.append(entity("image", icon, f"{app_name} app icon", {"image_url": icon, "app": app_name}, confidence))
+                result.entities.append(entity("image", icon, f"{app_name} app icon", {"image_url": icon, "app": app_name}, listing_confidence))
                 result.relationships.append({
                     "source": app_name,
                     "target": icon,
                     "type": "uses_icon",
                     "explanation": "Public store listing publishes this application icon.",
-                    "confidence": round(confidence * 0.9, 3),
+                    "confidence": round(listing_confidence * 0.9, 3),
                 })
             website = app_info.get("seller_url") or app_info.get("developer_website") or ""
             if website and website.startswith(("http://", "https://")):
                 host = (urlsplit(website).hostname or "").lower().removeprefix("www.")
                 if host and "." in host and host != target.lower():
-                    result.entities.append(entity("domain", host, "App developer website", {"url": website}, round(confidence * 0.95, 3)))
+                    result.entities.append(entity("domain", host, "App developer website", {"url": website}, round(listing_confidence * 0.95, 3)))
                     result.relationships.append({
                         "source": app_name,
                         "target": host,
                         "type": "developer_website",
                         "explanation": "Store listing links to this developer support/homepage domain.",
-                        "confidence": round(confidence * 0.95, 3),
+                        "confidence": round(listing_confidence * 0.95, 3),
                     })
 
         if apps:

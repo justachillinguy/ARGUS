@@ -129,9 +129,8 @@ export type BreachRemediation = {
 }
 export type BreachDetailItem = {
   name: string; date: string; provider: string; domain?: string; industry?: string;
-  xposed_records?: number; password_risk?: string; verified?: boolean; details?: string;
-  data_classes?: string[]; references?: string[]; stealer_family?: string; os?: string;
-  computer_name?: string; top_logins?: string[]; remediation?: BreachRemediation;
+  xposed_records?: number; password_data_implicated?: boolean; verified?: boolean;
+  data_classes?: string[]; references?: string[]; stealer_family?: string; remediation?: BreachRemediation;
 }
 export type AppMatrixRow = {
   service: string; icon_url?: string; developer?: string; category?: string;

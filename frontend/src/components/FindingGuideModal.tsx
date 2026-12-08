@@ -103,24 +103,18 @@ export function FindingGuideModal({
 
             {ent.type === 'breach' && (
               <div className="guide-section breach-box">
-                <b><ShieldAlert size={14}/> Full public breach details & removal steps</b>
+                <b><ShieldAlert size={14}/> Breach metadata &amp; removal steps</b>
                 <div className="breach-kv-grid">
                   {edata.provider && <span><b>Provider:</b> {String(edata.provider)}</span>}
                   {edata.date && <span><b>Breach Date:</b> {String(edata.date)}</span>}
                   {edata.domain && <span><b>Domain:</b> {String(edata.domain)}</span>}
                   {edata.industry && <span><b>Industry:</b> {String(edata.industry)}</span>}
                   {(edata.xposed_records || edata.pwn_count) && <span><b>Records:</b> {Number(edata.xposed_records || edata.pwn_count).toLocaleString()}</span>}
-                  {edata.password_risk && <span><b>Password Risk:</b> {String(edata.password_risk)}</span>}
+                  {edata.password_data_implicated && <span><b>Password data:</b> Implicated (contents not accessed)</span>}
                   {edata.stealer_family && <span><b>Stealer Family:</b> {String(edata.stealer_family)}</span>}
-                  {edata.os && <span><b>OS:</b> {String(edata.os)}</span>}
-                  {edata.computer_name && <span><b>Host:</b> {String(edata.computer_name)}</span>}
                 </div>
-                {edata.details && <p className="breach-desc">{String(edata.details)}</p>}
                 {Array.isArray(edata.data_classes) && edata.data_classes.length > 0 && (
                   <small><b>Exposed data classes:</b> {(edata.data_classes as string[]).join(', ')}</small>
-                )}
-                {Array.isArray(edata.top_logins) && edata.top_logins.length > 0 && (
-                  <small><b>Observed logins:</b> {(edata.top_logins as string[]).join(', ')}</small>
                 )}
                 {remediation && (
                   <div className="remediation-block">

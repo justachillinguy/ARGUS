@@ -128,10 +128,10 @@ def test_google_ecosystem_calendar_and_oauth(monkeypatch):
     finally:
         monkeypatch.setattr(settings, "ghunt_oauth_token", "")
 
-    vals = {e["entity_type"]: e["value"] for e in res.entities}
-    assert vals.get("person") == "Ada Lovelace"
+    assert not any(e["entity_type"] == "person" for e in res.entities)
     assert any(e["entity_type"] == "app" and "Google Play Games" in e["value"] for e in res.entities)
     assert any(e["entity_type"] == "social_profile" and "Google Calendar" in e["label"] for e in res.entities)
+    assert any("owner binding" in warning for warning in res.warnings)
 
 
 def test_live_play_store_search_and_catalog_merge(monkeypatch):
@@ -220,42 +220,73 @@ def test_expanded_sherlock_and_holehe_modules(monkeypatch):
     assert "google.assetlinks" in COLLECTORS and "google.drive" in COLLECTORS and "dorks.osint_search" in COLLECTORS and "google.gaia" in COLLECTORS
 
 
-def test_google_gaia_id_and_play_profile_apps_correlation(monkeypatch):
+def test_google_gaia_does_not_conflate_identifier_namespaces_or_query_private_data(monkeypatch):
     gaia_num = "109876543210987654321"
     parsed = parse_universal_target(gaia_num)
     assert parsed["target_type"] == "gaia" and parsed["normalized"] == gaia_num
 
     monkeypatch.setattr(settings, "ghunt_oauth_token", "dummy-gaia-oauth")
 
-    def fake_gaia_get(url: str, *args, **kwargs):
-        if "people.googleapis.com" in url and ":searchContacts" in url:
-            return 200, {}, json.dumps({
-                "results": [{"person": {"resourceName": f"people/{gaia_num}", "names": [{"displayName": "Ada Google"}]}}]
-            }).encode()
-        if "games.googleapis.com/games/v1/players/me/applications/played" in url:
-            return 200, {}, json.dumps({
-                "items": [{"applicationId": "app-1", "displayName": "Roblox", "packageName": "com.roblox.client"}]
-            }).encode()
-        if "www.google.com/maps/contrib/" in url:
-            return 200, {}, b'<html><head><meta property="og:title" content="Contributions by Ada LocalGuide"></head></html>'
-        if "www.blogger.com/profile/" in url:
-            return 200, {}, b"<html><h1>Ada Blogger</h1></html>"
-        if "play.google.com/store/apps/dev" in url:
-            return 200, {}, b'<a href="/store/apps/details?id=com.whatsapp">WhatsApp</a>'
-        return 404, {}, b""
+    def unexpected_private_request(*args, **kwargs):
+        raise AssertionError("Private Google endpoints must not be queried without target-owner scope")
 
-    monkeypatch.setattr(google_mod, "safe_http_get", fake_gaia_get)
-    monkeypatch.setattr(apps_mod, "safe_http_get", lambda *a, **kw: (404, {}, b""))
+    monkeypatch.setattr(google_mod, "safe_http_get", unexpected_private_request)
     try:
-        res = GoogleGaiaCollector().collect("ada@gmail.com")
+        result = GoogleGaiaCollector().collect(gaia_num)
+        email_result = GoogleGaiaCollector().collect("ada@gmail.com")
     finally:
         monkeypatch.setattr(settings, "ghunt_oauth_token", "")
 
-    ev_norm = res.evidence[0]["normalized"]
-    assert ev_norm["gaia_id"] == gaia_num
-    assert ev_norm["maps_contributor"]["name"] == "Ada LocalGuide"
-    assert ev_norm["blogger_profile"]["name"] == "Ada Blogger"
-    assert any(a["play_package"] == "com.whatsapp" for a in ev_norm.get("gaia_play_apps", []))
-    assert any(a["play_package"] == "com.roblox.client" for a in ev_norm.get("play_games_played_apps", []))
-    rel_types = {r["type"] for r in res.relationships}
-    assert {"has_gaia_id", "maps_contributor_profile", "blogger_profile", "publishes_app", "plays_app"} <= rel_types
+    gaia_report = result.evidence[0]["normalized"]
+    assert gaia_report["gaia_validation"] == "numeric_shape_only_unverified_namespace"
+    assert gaia_report["private_data_accessed"] is False
+    assert gaia_report["gaia_id_verified"] is False
+    assert gaia_report["gaia_alone_can_retrieve_all_requested_fields"] is False
+    assert len(gaia_report["requested_fields"]) == 10
+    assert {field["id"] for field in gaia_report["requested_fields"]} >= {
+        "gaia_from_email", "profile_photos", "last_profile_edit", "account_user_types",
+        "google_chat_extended_data", "google_plus_extended_data", "play_games_profile",
+        "maps_review_statistics", "public_calendar_events", "json_export",
+    }
+    assert any("distinct namespaces" in warning for warning in result.warnings)
+    assert not result.relationships
+    assert not any(entity["entity_type"] in {"social_profile", "app", "person"} for entity in result.entities)
+    assert any("owner-bound authorization" in warning for warning in email_result.warnings)
+    assert email_result.evidence[0]["normalized"]["gaia_id"] == ""
+    assert email_result.evidence[0]["normalized"]["private_data_accessed"] is False
+
+
+def test_google_ecosystem_does_not_attach_operator_oauth_data_to_target(monkeypatch):
+    monkeypatch.setattr(settings, "ghunt_oauth_token", "operator-token")
+
+    def fake_public_get(url: str, *args, **kwargs):
+        if "youtube.com/@alice" in url:
+            return 404, {}, b""
+        if "play.google.com/store/search" in url:
+            return 404, {}, b""
+        return 404, {}, b""
+
+    monkeypatch.setattr(google_mod, "safe_http_get", fake_public_get)
+    try:
+        result = GoogleEcosystemCollector().collect("alice@gmail.com")
+    finally:
+        monkeypatch.setattr(settings, "ghunt_oauth_token", "")
+
+    assert any("owner binding" in warning for warning in result.warnings)
+    assert not any(rel["type"] in {"plays_app", "has_gaia_id", "google_profile_name"} for rel in result.relationships)
+
+
+def test_google_oauth_module_status_is_honest_when_token_is_present(monkeypatch):
+    monkeypatch.setattr(settings, "google_play_oauth_token", "operator-token")
+    client, headers = _setup_test_client()
+    try:
+        response = client.get("/api/v1/modules", headers=headers)
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
+        monkeypatch.setattr(settings, "google_play_oauth_token", "")
+    assert response.status_code == 200
+    integration = next(item for item in response.json()["provider_integrations"] if item["id"] == "google_play_games")
+    assert integration["configured"] is True
+    assert integration["status"] == "configured_but_not_used"
+    assert "informational only" in integration["scope"]

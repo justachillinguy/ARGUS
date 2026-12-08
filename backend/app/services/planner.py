@@ -101,7 +101,7 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
         ("cert.ct", "cert", 72, 0.85, "Look up SAN hostnames sharing certificate fingerprint"),
     ],
     "gaia": [
-        ("google.gaia", "gaia", 90, 0.92, "Correlate Google GAIA ID with Google Play Games user profile, Blogger, Maps Contributor, and linked Play Store apps"),
+        ("google.gaia", "gaia", 90, 0.60, "Validate a user-supplied numeric identifier and report availability/authorization status for requested Google account fields"),
     ],
 }
 

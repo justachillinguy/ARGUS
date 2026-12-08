@@ -1,10 +1,11 @@
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
 import re
+import secrets
 from typing import Any
 import uuid
 
@@ -23,6 +24,7 @@ from app.collectors.apps_osint import (
 )
 from app.collectors.base import CollectionResult, entity as make_entity, evidence as make_evidence
 from app.collectors.registry import public_module_catalog
+from app.collectors.safe_http import SafeFetchError
 from app.services.breach_intel import build_breach_remediation
 from app.services.ip_classification import classify_public_ip
 from app.services.probability import probability_assessment
@@ -35,6 +37,7 @@ from app.models import (
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
     InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
+    GoogleOAuthConnection, GoogleOAuthState,
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
@@ -43,7 +46,7 @@ from app.schemas import (
     IntelligenceCorrelateRequest, IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate,
     InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
     NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest,
-    SavedSearchCreateRequest, TargetAddRequest,
+    SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.palantir_fusion import build_palantir_fusion_dossier
@@ -74,6 +77,11 @@ from app.services.runner import (
 from app.services.search_nl import filtered_search, natural_language_search
 from app.services.targets import UPLOADS_DIR, detect_target_type, normalize_target, parse_universal_target, resolve_target_input
 from app.services.temporal import build_timeline, upsert_monitoring_schedule
+from app.services.google_owner import (
+    CALENDAR_READ_SCOPE, GOOGLE_OWNER_SCOPES, PLAY_GAMES_SCOPE, WORKSPACE_CUSTOMER_SCOPE, GoogleOwnerError,
+    authorization_url, collect_owner_data, create_pkce_pair, decrypt_secret, encrypt_secret,
+    exchange_authorization_code, fetch_owner_profile, oauth_configured, revoke_token, state_digest,
+)
 
 
 @asynccontextmanager
@@ -289,6 +297,214 @@ def me(user: User = Depends(get_current_user)):
     return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role}
 
 
+@app.get("/api/v1/google/oauth/status")
+def google_oauth_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    connection = db.query(GoogleOAuthConnection).filter_by(owner_id=user.id).first()
+    return {
+        "configured": oauth_configured(),
+        "connected": bool(connection),
+        "account_email": connection.google_email if connection else "",
+        "display_name": connection.display_name if connection else "",
+        "profile_photo_url": connection.profile_photo_url if connection else "",
+        "granted_scopes": connection.granted_scopes.split() if connection else [],
+        "owner_email_match_required": user.email,
+        "play_games_profile_enabled": PLAY_GAMES_SCOPE in (connection.granted_scopes.split() if connection else []),
+        "calendar_read_enabled": CALENDAR_READ_SCOPE in (connection.granted_scopes.split() if connection else []),
+        "workspace_admin_scope_enabled": WORKSPACE_CUSTOMER_SCOPE in (connection.granted_scopes.split() if connection else []),
+        "private_data_scope": "Connected account owner's OIDC profile; Play Games profile and primary Calendar require separate OAuth scope grants and per-collection confirmation.",
+    }
+
+
+@app.post("/api/v1/google/oauth/start")
+def google_oauth_start(
+    payload: GoogleOAuthStartRequest = Body(default=GoogleOAuthStartRequest()),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if not oauth_configured():
+        raise HTTPException(status_code=503, detail="Google OAuth client, redirect URI, and token encryption key must be configured server-side")
+    requested_scopes = list(GOOGLE_OWNER_SCOPES)
+    if payload.request_calendar_scope:
+        requested_scopes.append(CALENDAR_READ_SCOPE)
+    if payload.request_play_games_scope:
+        requested_scopes.append(PLAY_GAMES_SCOPE)
+    if payload.request_workspace_admin_scope:
+        requested_scopes.append(WORKSPACE_CUSTOMER_SCOPE)
+    now = datetime.now(timezone.utc)
+    db.query(GoogleOAuthState).filter(GoogleOAuthState.expires_at < now).delete(synchronize_session=False)
+    state = secrets.token_urlsafe(32)
+    verifier, challenge = create_pkce_pair()
+    row = GoogleOAuthState(
+        state_hash=state_digest(state),
+        owner_id=user.id,
+        encrypted_code_verifier=encrypt_secret(verifier),
+        requested_scopes=" ".join(requested_scopes),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+    )
+    db.add(row)
+    db.commit()
+    audit(db, user, "google.oauth.start", "google_account", user.id, {"scopes": requested_scopes})
+    return {
+        "authorization_url": authorization_url(state, challenge, tuple(requested_scopes)),
+        "expires_in_seconds": 600,
+        "scopes": requested_scopes,
+    }
+
+
+@app.get("/api/v1/google/oauth/callback", response_class=HTMLResponse)
+def google_oauth_callback(
+    state: str = Query(default="", min_length=16, max_length=256),
+    code: str = Query(default="", max_length=4096),
+    error: str = Query(default="", max_length=256),
+    db: Session = Depends(get_db),
+):
+    if not state:
+        raise HTTPException(status_code=400, detail="Missing OAuth state")
+    row = db.query(GoogleOAuthState).filter_by(state_hash=state_digest(state), consumed_at=None).first()
+    if not row:
+        raise HTTPException(status_code=400, detail="OAuth state is invalid or already used")
+    expires_at = row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        row.consumed_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status_code=400, detail="OAuth state expired; restart account connection")
+    owner = db.query(User).filter_by(id=row.owner_id, is_active=True).first()
+    row.consumed_at = datetime.now(timezone.utc)
+    db.commit()  # one-time state is consumed before any external request
+    if not owner:
+        raise HTTPException(status_code=400, detail="OAuth owner is no longer available")
+    if error or not code:
+        audit(db, owner, "google.oauth.cancelled", "google_account", owner.id)
+        return HTMLResponse("<h1>Google connection not completed</h1><p>Authorization was cancelled. Return to ARGUS and try again if appropriate.</p>", status_code=200)
+    token_data: dict = {}
+    access_token = ""
+    try:
+        verifier = decrypt_secret(row.encrypted_code_verifier)
+        token_data = exchange_authorization_code(code, verifier)
+        access_token = str(token_data.get("access_token") or "")
+        if not access_token:
+            raise GoogleOwnerError("Google did not return an access token")
+        profile = fetch_owner_profile(access_token)
+    except (GoogleOwnerError, SafeFetchError) as exc:
+        try:
+            revoke_token(str(token_data.get("refresh_token") or access_token))
+        except SafeFetchError:
+            pass
+        audit(db, owner, "google.oauth.failed", "google_account", owner.id, {"reason": str(exc)[:180]})
+        raise HTTPException(status_code=502, detail="Google authorization could not be completed. Verify OAuth setup and retry.") from exc
+
+    if profile["email"].casefold() != owner.email.casefold():
+        try:
+            revoke_token(str(token_data.get("refresh_token") or access_token))
+        except SafeFetchError:
+            pass
+        audit(db, owner, "google.oauth.rejected", "google_account", owner.id, {"reason": "verified_email_mismatch"})
+        raise HTTPException(status_code=403, detail="Connected Google email must match the signed-in ARGUS account. No token was stored.")
+
+    scopes = str(token_data.get("scope") or row.requested_scopes or " ".join(GOOGLE_OWNER_SCOPES))
+    prior = db.query(GoogleOAuthConnection).filter_by(owner_id=owner.id).first()
+    refresh_token = str(token_data.get("refresh_token") or "")
+    if not refresh_token and prior and prior.google_subject == profile["google_subject"]:
+        refresh_token = decrypt_secret(prior.encrypted_refresh_token)
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(token_data.get("expires_in") or 3600))
+    if prior:
+        if prior.google_subject != profile["google_subject"]:
+            try:
+                revoke_token(decrypt_secret(prior.encrypted_refresh_token) or decrypt_secret(prior.encrypted_access_token))
+            except (GoogleOwnerError, SafeFetchError):
+                pass
+        db.delete(prior)
+        db.flush()
+    connection = GoogleOAuthConnection(
+        owner_id=owner.id,
+        google_subject=profile["google_subject"],
+        google_email=profile["email"],
+        display_name=profile["display_name"],
+        profile_photo_url=profile["profile_photo_url"],
+        granted_scopes=scopes,
+        encrypted_access_token=encrypt_secret(access_token),
+        encrypted_refresh_token=encrypt_secret(refresh_token),
+        access_token_expires_at=expires_at,
+    )
+    db.add(connection)
+    db.commit()
+    audit(db, owner, "google.oauth.connected", "google_account", owner.id, {"email": profile["email"], "scopes": scopes.split()})
+    return HTMLResponse("<h1>Google account connected</h1><p>Owner-authorized profile access is ready. Play Games profile and Calendar data are collected only when separately selected and explicitly confirmed in ARGUS.</p><p>You may close this window and return to ARGUS.</p>", status_code=200)
+
+
+@app.delete("/api/v1/google/oauth/connection")
+def google_oauth_disconnect(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    connection = db.query(GoogleOAuthConnection).filter_by(owner_id=user.id).first()
+    if not connection:
+        return {"disconnected": True}
+    try:
+        from app.services.google_owner import revoke_connection
+        revoke_connection(connection)
+    except (GoogleOwnerError, SafeFetchError):
+        pass
+    db.delete(connection)
+    db.commit()
+    audit(db, user, "google.oauth.disconnected", "google_account", user.id)
+    return {"disconnected": True}
+
+
+@app.post("/api/v1/google/oauth/collect")
+def google_oauth_collect(
+    payload: GoogleOAuthCollectRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if not payload.confirm_owner_authorized:
+        raise HTTPException(status_code=400, detail="Explicit confirmation is required to collect data from the connected account owner")
+    connection = db.query(GoogleOAuthConnection).filter_by(owner_id=user.id).first()
+    if not connection:
+        raise HTTPException(status_code=409, detail="Connect the matching owner Google account first")
+    investigation = owned_investigation(db, user, payload.investigation_id)
+    scope = _safe_json(investigation.scope_json)
+    if investigation.target_type != "email" or investigation.target.strip().casefold() != connection.google_email.casefold():
+        raise HTTPException(status_code=403, detail="Owner-authorized collection is limited to an email investigation matching the connected, verified Google account")
+    if not scope.get("authorization_confirmed"):
+        raise HTTPException(status_code=403, detail="The investigation must record authorization confirmation before owner data is collected")
+    granted_scopes = connection.granted_scopes.split()
+    if payload.include_primary_calendar_events and CALENDAR_READ_SCOPE not in granted_scopes:
+        raise HTTPException(status_code=403, detail="Calendar read scope was not granted; reconnect and select the Calendar permission")
+    if payload.include_play_games_profile and PLAY_GAMES_SCOPE not in granted_scopes:
+        raise HTTPException(status_code=403, detail="Play Games scope was not granted; reconnect and select the Play Games permission")
+    if payload.include_workspace_customer_data and WORKSPACE_CUSTOMER_SCOPE not in granted_scopes:
+        raise HTTPException(status_code=403, detail="Workspace Admin SDK scope was not granted; reconnect and select the Workspace administrator permission")
+    try:
+        result = collect_owner_data(
+            connection,
+            include_calendar_events=payload.include_primary_calendar_events,
+            include_play_games_profile=payload.include_play_games_profile,
+            include_workspace_customer_data=payload.include_workspace_customer_data,
+            max_events=payload.max_events,
+        )
+    except (GoogleOwnerError, SafeFetchError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    from app.services.google_owner import GoogleOwnerPersistAdapter
+    entities_added, evidence_added = persist_result(db, investigation.id, GoogleOwnerPersistAdapter(), result)
+    # Do not automatically send owner-authorized personal data to a configured LLM provider.
+    audit(db, user, "google.oauth.collect", "investigation", investigation.id, {
+        "include_primary_calendar_events": payload.include_primary_calendar_events,
+        "include_play_games_profile": payload.include_play_games_profile,
+        "include_workspace_customer_data": payload.include_workspace_customer_data,
+        "max_events": payload.max_events if payload.include_primary_calendar_events else 0,
+        "entities_added": entities_added,
+        "evidence_added": evidence_added,
+    })
+    return {
+        "collected": True,
+        "entities_added": entities_added,
+        "evidence_added": evidence_added,
+        "warnings": result.warnings,
+        "collection_scope": "connected_google_owner_only",
+        "calendar_events_requested": payload.include_primary_calendar_events,
+    }
+
+
 @app.get("/api/v1/dashboard")
 def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     investigations = db.query(Investigation).filter(Investigation.owner_id == user.id, Investigation.is_hidden.is_(False))
@@ -338,7 +554,10 @@ def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current
             {"id": "internetdb", "name": "Shodan InternetDB, GeoIP, OTX & RIPEstat", "configured": True, "status": "configured", "scope": "Built-in IP geolocation, ASN/BGP, open ports, CPEs, CVEs, AlienVault OTX pulses, Tor & Feodo feeds."},
             {"id": "nvd_kev", "name": "CISA KEV & NVD Vulnerability Feeds", "configured": True, "status": "configured" if settings.nvd_api_key else "public_feed", "scope": "Built-in CISA Known Exploited Vulnerabilities feed; optional NVD_API_KEY raises NVD lookup quota."},
             {"id": "abusech", "name": "abuse.ch ThreatFox, MalwareBazaar & Feodo", "configured": bool(settings.abusech_auth_key), "status": "configured" if settings.abusech_auth_key else "optional", "scope": "Optional ABUSECH_AUTH_KEY for ThreatFox and MalwareBazaar IOC lookups; Feodo Tracker runs without a key."},
-            {"id": "google_play_games", "name": "GHunt Google Ecosystem / Play Games", "configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token), "status": "configured" if (settings.ghunt_oauth_token or settings.google_play_oauth_token) else "requires_user_oauth", "scope": "Private People/Play Games histories require explicit user OAuth consent (GHUNT_OAUTH_TOKEN / GOOGLE_PLAY_OAUTH_TOKEN); public Google Calendar, Drive, AssetLinks, Play Store & YouTube run without a key."},
+            {"id": "google_owner_oauth", "name": "Google owner profile, Play Games & Calendar (OAuth)", "configured": settings.google_owner_oauth_ready, "status": "available_not_connected" if settings.google_owner_oauth_ready else "requires_oauth_client_and_encryption_key", "scope": "OAuth connects only the signed-in ARGUS user's matching, email-verified Google account. OIDC profile is baseline; Play Games `players.get(me)`, primary Calendar, and Workspace Admin customer lookup each require separate optional scope grants and per-collection confirmation. Chat messages/entity type, Google+, and GAIA mapping are not included."},
+            {"id": "google_play_games_owner_api", "name": "Google Play Games Services (owner profile)", "configured": settings.google_owner_oauth_ready, "status": "owner_oauth_and_games_scope_required", "scope": "Uses documented Google Play Games Services players.get(me) only for the connected owner. Returns available profile, player ID, avatar/banner and experience fields; does not resolve arbitrary emails/GAIA/player IDs or return global play history. Legacy GHunt/operator tokens are not used."},
+            {"id": "google_workspace_admin_customer", "name": "Google Workspace customer metadata (Admin SDK)", "configured": settings.google_owner_oauth_ready, "status": "owner_oauth_admin_scope_and_admin_role_required", "scope": "Optional customers.get(my_customer) query with separate admin.directory.customer.readonly consent. Returns Workspace customer fields only, not Chat-specific entity types, users or messages."},
+            {"id": "google_play_games", "name": "Legacy GHunt / operator Play Games token", "configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token), "status": "configured_but_not_used" if (settings.ghunt_oauth_token or settings.google_play_oauth_token) else "not_configured", "scope": "Legacy token presence is informational only. The undocumented `v1whitelisted` and first-party endpoints are not called."},
             {"id": "ai", "name": "OpenAI-compatible / Anthropic / Ollama LLM", "configured": bool((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model), "status": "configured" if ((settings.openai_compatible_base_url and settings.openai_compatible_model) or (settings.anthropic_api_key and settings.anthropic_model) or settings.ollama_model) else "not_configured"},
         ],
         "plugins": [

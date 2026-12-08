@@ -10,10 +10,16 @@ from app.services.breach_intel import build_breach_remediation
 from app.services.probability import probability_assessment
 
 
+def _password_data_implicated(value) -> bool:
+    """Retain only whether provider metadata implicates passwords, never its raw label/value."""
+    normalized = re.sub(r"[^a-z]", "", str(value or "").lower())[:32]
+    return normalized in {"plaintext", "easytocrack"}
+
+
 class EmailBreachCollector(Collector):
     module_id = "email.breaches"
     name = "Email breach & infostealer exposure"
-    description = "Checks public breach exposure feeds (XposedOrNot, Hudson Rock Cavalier, and optional HIBP API) with full public details and remediation steps."
+    description = "Checks public breach exposure feeds (XposedOrNot, Hudson Rock Cavalier, and optional HIBP API) for breach metadata and remediation steps; credential contents are intentionally excluded."
     supported_types = ("email",)
     reliability = 0.89
 
@@ -39,7 +45,6 @@ class EmailBreachCollector(Collector):
                         name = row.get("Title") or row.get("Name")
                         if name and name.lower() not in seen_names:
                             seen_names.add(name.lower())
-                            desc = re.sub(r"<[^>]+>", "", str(row.get("Description") or ""))
                             breaches_found.append({
                                 "name": name,
                                 "date": row.get("BreachDate") or "",
@@ -50,7 +55,6 @@ class EmailBreachCollector(Collector):
                                 "is_sensitive": bool(row.get("IsSensitive", False)),
                                 "is_malware": bool(row.get("IsMalware", False)),
                                 "data_classes": row.get("DataClasses") or [],
-                                "details": desc[:2000],
                                 "logo_url": row.get("LogoPath") or "",
                                 "references": [f"https://haveibeenpwned.com/PwnedWebsites#{row.get('Name', '')}"],
                                 "provider": "Have I Been Pwned",
@@ -81,11 +85,10 @@ class EmailBreachCollector(Collector):
                             "domain": item.get("domain") or "",
                             "industry": item.get("industry") or "",
                             "xposed_records": item.get("xposed_records"),
-                            "password_risk": item.get("password_risk") or "",
+                            "password_data_implicated": _password_data_implicated(item.get("password_risk")),
                             "verified": item.get("verified"),
                             "searchable": item.get("searchable"),
                             "data_classes": data_classes,
-                            "details": str(item.get("details") or "")[:2000],
                             "logo_url": item.get("logo") or "",
                             "references": refs[:6],
                             "provider": "XposedOrNot",
@@ -113,7 +116,8 @@ class EmailBreachCollector(Collector):
                 hr = json.loads(body.decode("utf-8", errors="replace"))
                 stealers = hr.get("stealers") or []
                 for idx, stealer in enumerate(stealers[:20]):
-                    bname = f"Infostealer log ({stealer.get('malware_path') or stealer.get('computer_name') or f'#{idx + 1}'})"
+                    # Keep exposure metadata only; never retain credential fragments, host paths, or login inventories.
+                    bname = f"Infostealer exposure #{idx + 1}"
                     breaches_found.append({
                         "name": bname,
                         "date": stealer.get("date_compromised") or "",
@@ -123,14 +127,9 @@ class EmailBreachCollector(Collector):
                         "provider": "Hudson Rock Cavalier",
                         "stealer_family": stealer.get("stealer_family") or "",
                         "os": stealer.get("operating_system") or "",
-                        "computer_name": stealer.get("computer_name") or "",
-                        "malware_path": stealer.get("malware_path") or "",
-                        "ip": stealer.get("ip") or "",
-                        "antiviruses": stealer.get("antiviruses") or [],
-                        "top_logins": (stealer.get("top_logins") or [])[:15],
                         "total_corporate_services": hr.get("total_corporate_services"),
                         "total_user_services": hr.get("total_user_services"),
-                        "details": f"Infostealer telemetry reported by Hudson Rock Cavalier (OS: {stealer.get('operating_system') or 'unknown'}, host: {stealer.get('computer_name') or 'unknown'}).",
+                        "details": f"Infostealer telemetry reported by Hudson Rock Cavalier (OS: {stealer.get('operating_system') or 'unknown'}); host/device identifiers and credential inventories are intentionally withheld.",
                         "references": ["https://www.hudsonrock.com/"],
                     })
         except (SafeFetchError, json.JSONDecodeError):
@@ -315,13 +314,15 @@ class EmailPlatformsCollector(Collector):
                 if st == 200:
                     data = json.loads(body.decode("utf-8", errors="replace"))
                     ns_type = data.get("NameSpaceType")
-                    registered = ns_type in {"Managed", "Federated"}
                     return {
                         "platform": "Microsoft / Entra ID",
-                        "registered": registered,
+                        "registered": None,
+                        "signal": "email_domain_realm",
+                        "matched_by": "email_domain",
                         "url": "https://login.microsoftonline.com/",
                         "namespace_type": ns_type,
                         "federation_brand": data.get("FederationBrandName") or "",
+                        "account_note": "This endpoint identifies the email domain's sign-in realm; it does not verify that this mailbox has an account.",
                     }
                 return {"platform": "Microsoft / Entra ID", "registered": None, "http_status": st}
             except (SafeFetchError, json.JSONDecodeError) as exc:
@@ -386,24 +387,24 @@ class EmailPlatformsCollector(Collector):
         def check_google_provider() -> dict:
             dom = email_lower.split("@", 1)[1]
             if dom in {"gmail.com", "googlemail.com"}:
-                return {"platform": "Google", "registered": True, "url": "https://accounts.google.com/", "display_name": email_lower}
+                return {"platform": "Google", "registered": None, "signal": "mailbox_provider_domain", "matched_by": "email_domain", "url": "https://accounts.google.com/", "account_note": "Gmail domain detected; the address itself was not independently verified by a public Google account endpoint."}
             try:
                 st, _, body = safe_http_get(f"https://dns.google/resolve?name={quote(dom)}&type=MX", {"Accept": "application/json"})
                 if st == 200:
                     ans = json.loads(body.decode("utf-8", errors="replace")).get("Answer") or []
                     mx_vals = " ".join(str(a.get("data") or "").lower() for a in ans)
                     if "google.com" in mx_vals or "googlemail.com" in mx_vals:
-                        return {"platform": "Google Workspace", "registered": True, "url": "https://workspace.google.com/", "display_name": dom}
+                        return {"platform": "Google Workspace", "registered": None, "signal": "mail_provider_domain", "matched_by": "email_domain", "url": "https://workspace.google.com/", "display_name": dom, "account_note": "MX records identify the domain's mail provider; they do not verify that this mailbox has an account."}
                     if "protonmail.ch" in mx_vals or "proton.ch" in mx_vals:
-                        return {"platform": "Proton Mail (Domain MX)", "registered": True, "url": "https://proton.me/", "display_name": dom}
+                        return {"platform": "Proton Mail (Domain MX)", "registered": None, "signal": "mail_provider_domain", "matched_by": "email_domain", "url": "https://proton.me/", "display_name": dom, "account_note": "MX records identify the domain's mail provider; they do not verify that this mailbox has an account."}
                     if "fastmail.com" in mx_vals:
-                        return {"platform": "Fastmail (Domain MX)", "registered": True, "url": "https://www.fastmail.com/", "display_name": dom}
+                        return {"platform": "Fastmail (Domain MX)", "registered": None, "signal": "mail_provider_domain", "matched_by": "email_domain", "url": "https://www.fastmail.com/", "display_name": dom, "account_note": "MX records identify the domain's mail provider; they do not verify that this mailbox has an account."}
                     if "zoho." in mx_vals:
-                        return {"platform": "Zoho Mail (Domain MX)", "registered": True, "url": "https://www.zoho.com/mail/", "display_name": dom}
+                        return {"platform": "Zoho Mail (Domain MX)", "registered": None, "signal": "mail_provider_domain", "matched_by": "email_domain", "url": "https://www.zoho.com/mail/", "display_name": dom, "account_note": "MX records identify the domain's mail provider; they do not verify that this mailbox has an account."}
                     if "icloud.com" in mx_vals:
-                        return {"platform": "Apple iCloud Mail (Domain MX)", "registered": True, "url": "https://www.icloud.com/mail", "display_name": dom}
+                        return {"platform": "Apple iCloud Mail (Domain MX)", "registered": None, "signal": "mail_provider_domain", "matched_by": "email_domain", "url": "https://www.icloud.com/mail", "display_name": dom, "account_note": "MX records identify the domain's mail provider; they do not verify that this mailbox has an account."}
                     if "yandex." in mx_vals:
-                        return {"platform": "Yandex Mail (Domain MX)", "registered": True, "url": "https://mail.yandex.com/", "display_name": dom}
+                        return {"platform": "Yandex Mail (Domain MX)", "registered": None, "signal": "mail_provider_domain", "matched_by": "email_domain", "url": "https://mail.yandex.com/", "display_name": dom, "account_note": "MX records identify the domain's mail provider; they do not verify that this mailbox has an account."}
             except (SafeFetchError, json.JSONDecodeError):
                 pass
             return {"platform": "Google", "registered": None}

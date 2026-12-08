@@ -33,8 +33,7 @@ frontend/
    queue with budgets, deduplication, retries and rate limiting. No Redis required.
 3. **Collection (`collectors/*`)** — 38 passive collectors behind a common
    `Collector` interface (`module_id`, `supported_types`, `reliability`,
-   `rate_limit_rpm`, `collect(target) -> CollectionResult`). All outbound HTTP goes
-   through `collectors/safe_http.py` (SSRF-guarded, size/time capped, redirect-limited).
+   `rate_limit_rpm`, `collect(target) -> CollectionResult`). Most collector GET/TLS requests use `collectors/safe_http.py` (SSRF-guarded, size/time capped, redirect-limited); fixed-host POST exceptions remain tracked in `docs/TECHNICAL_DEBT.md`.
 4. **Normalization & persistence (`services/correlation.py`)** — converts collector
    output into entities, evidence and relationships with provenance, reliability and
    observation tiers.
@@ -65,7 +64,9 @@ target → targets.detect_target_type → planner selects collectors
 | Entity resolution | **Implemented** | `resolution.py`, tests |
 | Graph API + metrics | **Implemented** | `graph_engine.py`, `GraphPage.tsx` |
 | App Store / Play discovery | **Implemented and corrected in this change** | see §5 |
-| Google Play *private* library / Play Games history | **Credential-gated** | requires user OAuth (`GHUNT_OAUTH_TOKEN` / `GOOGLE_PLAY_OAUTH_TOKEN`); UI states this |
+| Google owner profile / primary Calendar | **Implemented, optional and consent-gated** | Owner-matched OIDC profile and explicit primary-calendar collection; encrypted server-side credentials; setup required |
+| Google Play Games owner profile | **Partial, documented API and consent-gated** | `players.get(me)` for connected owner returns profile fields; no arbitrary lookup or global history; setup and Games scope required |
+| Workspace customer metadata | **Partial, admin-gated** | Admin SDK `customers.get(my_customer)` only; no Chat-specific entities, user enumeration or messages |
 | AI analyst | **Implemented, provider-gated** | works only with a configured LLM; degrades otherwise |
 | Plugin SDK | **Implemented** (subprocess-isolated) | `plugins.py`; no OS-level sandbox |
 | Multi-node horizontal scale | **Not implemented** | documented in `DEVELOPMENT_STATUS.md` |
@@ -115,3 +116,14 @@ suite (66 passed). Live check: `lookup_public_app("instagram")` now returns only
 * Plugin execution is subprocess-isolated with a stripped environment and timeout.
 * Gaps: no MFA/SSO, no encrypted secret vault, no OS-level sandbox for plugins.
   See `docs/SECURITY.md` and `docs/TECHNICAL_DEBT.md`.
+
+
+## Follow-up verification — 2026-12-07
+
+The live registry still contains **38 collector instances** (`len(COLLECTORS)`), and the actual test suite now contains 69 passing tests. The earlier reported 66-test run is a previous audit snapshot. A baseline `compileall` exposed a Python 3.11-invalid nested f-string in `phone_osint.py`; it was fixed before the follow-up suite.
+
+The follow-up correctness pass also removed an unsafe Google-ID conflation: People API `resourceName` values are not treated as GAIA IDs, numeric GAIA-shaped input is not reused as a Maps/Blogger/Play Developer ID, and operator OAuth data is not attached to unrelated targets. The current numeric-only flow is intentionally unverified.
+
+The follow-up correctness pass tightened app attribution and confidence: app-store listing verification is separate from target ownership, ordinary Google Play text-search results are candidates only, app-matrix confidence no longer treats a catalogue entry or breach hit as active-account proof, and service aliases require exact normalized names. Phone output now labels numbering-plan region and original carrier metadata with explicit limitations. See `CHANGELOG.md` and the latest section in `DEVELOPMENT_STATUS.md`.
+
+Remaining verified debt includes direct fixed-host `requests.post` calls, uncached live app lookup fan-out, synchronous live enrichment, missing app-matrix evidence-ID joins, and a frontend bundle larger than the current 500 kB advisory threshold. Frontend dependencies install with 8 npm audit advisories; no forced upgrades were applied.

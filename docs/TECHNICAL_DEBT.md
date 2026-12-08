@@ -5,18 +5,9 @@ Items marked **fixed** were addressed in the app-store accuracy change.
 
 ## High impact
 
-1. **App-matrix probability is a heuristic, not evidence-weighted** — `services/analysis.py`
-   `build_app_matrix` assigns `0.94 / 0.92 / 0.88 / 0.72` from boolean flags
-   (registered/breached) and then calls `probability_assessment`. This is a coarse
-   prior, not a per-evidence calculation. It should aggregate the actual evidence
-   count, source reliability and contradictions already stored per row.
-   *Mitigation already present:* the row now also exposes `confidence`,
-   `confidence_basis` and `verification`, and the UI labels unverified/low-confidence rows.
+1. **Evidence-ID level app scoring remains incomplete** — `services/analysis.py` now weights app-matrix confidence from target-specific entity confidence and deduplicated `source_count`; catalog-only observations receive a low speculative score and breach-only rows are labeled as exposure rather than active accounts. Exact evidence-ID joins and contradiction-specific penalties are still future work.
 
-2. **Service-name aliasing can collide distinct apps** — `analysis._service_key`
-   falls back to `if k in low: return canonical`, so `"notion" in "notion calendar"`
-   maps *Notion Calendar* onto *Notion*. Substring aliasing should be token-boundary
-   aware (the same fix applied to app search in `apps_osint._boundary_prefix`).
+2. **Resolved: service alias collision** — `analysis._service_key` now canonicalizes exact aliases only; `Notion Calendar` stays distinct from `Notion`.
 
 3. **`lookup_public_app` is uncached and fan-out heavy** — each call performs an
    iTunes search, a Play search, and up to four live listing fetches.
@@ -66,7 +57,7 @@ Items marked **fixed** were addressed in the app-store accuracy change.
 13. **`docs/` drift** — `ARCHITECTURE.md` predates several 2.0 services; the new
     `ARCHITECTURE_AUDIT.md` should become the canonical current-state document.
 
-## Fixed in this change
+## Fixed in prior app-store accuracy pass
 
 * **Cross-store package misattribution** (`apps_osint.lookup_public_app`): Apple
   results received Play packages by list index. Replaced with corroborated matching.
@@ -78,3 +69,14 @@ Items marked **fixed** were addressed in the app-store accuracy change.
   reduced confidence and are excluded from findings below the 0.68 floor.
 * **Apps endpoints could 500** on catalog/network failure: now return 200 with
   `warnings` and empty lists.
+
+
+## Follow-up status (2026-12-07)
+
+- Completed: app-matrix alias collision and boolean-only probability scoring improvements.
+- Completed: distinction between store listing confidence and target association; exact publisher-domain matching is the only higher-confidence domain-to-app attribution implemented in this pass.
+- Completed: Google Play search results preserve explicit package/title pairs and remain low-confidence candidates, not ownership claims.
+- Completed: phone region/carrier language clarifies numbering-plan scope and portability limitations.
+- Current tests: 69 backend passed; 12 frontend passed; build succeeded with the existing chunk-size warning.
+
+- **Google owner-authorized data is a limited subset.** The owner-bound OIDC profile / optional primary Calendar workflow is implemented with PKCE and encrypted tokens. Workspace customer metadata is available through optional Admin SDK `customers.get(my_customer)` scope for a real Workspace admin, but Chat-specific entity type/activity still lacks a supported collector. Play Games is limited to the documented owner `players.get(me)` profile (no global played-games history or cross-developer achievements); People private fields, GAIA mapping, and profile fields not exposed by OIDC remain unavailable. Do not reuse operator tokens or numeric IDs across namespaces.

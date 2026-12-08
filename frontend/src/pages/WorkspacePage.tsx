@@ -1,7 +1,7 @@
 import { FormEvent, Fragment, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Activity, AlertTriangle, ArrowLeft, ArrowUp, ArrowUpRight, AtSign, BrainCircuit, Building2, Check,
+  Activity, AlertTriangle, ArrowLeft, ArrowUp, ArrowUpRight, AtSign, BrainCircuit, Building2, CalendarDays, Check,
   ChevronDown, ChevronRight, Clock, Coins, Compass, Cpu, Download, ExternalLink, Eye, EyeOff, FileText, GitFork, Globe2,
   Image as ImageIcon, KeyRound, Lightbulb, Mail, MapPin, MessageSquarePlus, Network, PauseCircle,
   Phone, Play, Plug, Plus, RefreshCw, RotateCcw, Search, SearchCheck, ShieldAlert, ShieldCheck, Smartphone, Sparkles,
@@ -325,6 +325,19 @@ export function WorkspacePage() {
   const riskSignals = corr.risk_signals || []
   const recommendedPivots = corr.recommended_pivots || []
   const appMatrix = corr.app_matrix || []
+  const latestModuleEvidence = (moduleId: string) => [...data.evidence]
+    .filter((record) => record.module_id === moduleId)
+    .sort((a, b) => new Date(b.collected_at).getTime() - new Date(a.collected_at).getTime())[0]
+  const emailPlatformReport = latestModuleEvidence('email.platforms')?.data as any
+  const emailDirectChecks: any[] = Array.isArray(emailPlatformReport?.platforms) ? emailPlatformReport.platforms : []
+  const usernamePlatformRuns = data.evidence
+    .filter((record) => record.module_id === 'username.platforms')
+    .map((record) => record.data as any)
+  const usernameProfileChecks = usernamePlatformRuns.flatMap((report) =>
+    Array.isArray(report?.profiles) ? report.profiles.map((profile: any) => ({ ...profile, searched_handle: report.username || '' })) : [],
+  )
+  const emailBreachReport = latestModuleEvidence('email.breaches')?.data as any
+  const emailBreachItems: any[] = Array.isArray(emailBreachReport?.breaches) ? emailBreachReport.breaches : []
 
   const possibleNames = data.entities.filter((e) => e.type === 'person')
   const discoveredUsernames = data.entities.filter((e) => e.type === 'username')
@@ -474,6 +487,10 @@ export function WorkspacePage() {
     )}
 
     {item.description && <div className="description-banner">{item.description}</div>}
+
+    {item.target_type === 'email' && (
+      <GoogleOwnerPanel investigationId={item.id} target={item.target} evidence={data.evidence} onCollected={() => queryClient.invalidateQueries({ queryKey: ['investigation', id] })}/>
+    )}
 
     <div className="targets-strip">
       {targets.map((t) => <Badge key={t.id}>{t.target_type}: {t.target} {t.is_primary ? '(primary)' : ''}</Badge>)}
@@ -758,6 +775,41 @@ export function WorkspacePage() {
             <Badge>{appMatrix.length} services</Badge>
           </div>
         </div>
+        {item.target_type === 'email' && <div className="ai-subgrid" style={{marginBottom: 16}}>
+          <section className="ai-subpanel">
+            <b>Direct email-source checks ({emailDirectChecks.length})</b>
+            <small>These are the endpoints ARGUS actually queried for this run. “No signal” and “inconclusive” are not proof an account does not exist.</small>
+            {emailDirectChecks.length > 0 ? <details>
+              <summary>Show every direct check · {emailDirectChecks.filter((check) => check.registered === true).length} public matches · {emailDirectChecks.filter((check) => check.registered === false).length} negative responses · {emailDirectChecks.filter((check) => check.registered == null).length} inconclusive/domain signals</summary>
+              <div className="run-list">{emailDirectChecks.map((check, index) => <div className="run-item" key={`${check.platform}-${index}`}>
+                <div className="run-main"><b>{check.platform}</b><small>{check.account_note || (check.registered === true ? 'Provider returned a public match for this email.' : check.registered === false ? 'This endpoint returned no match; this is not a universal account absence proof.' : 'Endpoint did not confirm account status.')}</small>{check.matched_by && check.matched_by !== 'email' && <small>Signal type: {check.matched_by}</small>}</div>
+                <Badge className={check.registered === true ? 'status-completed' : check.registered === false ? 'status-muted' : 'status-warning'}>{check.registered === true ? 'public match' : check.registered === false ? 'no match' : 'inconclusive'}</Badge>
+              </div>)}</div>
+            </details> : <div className="empty-inline">No direct email checks have completed yet.</div>}
+          </section>
+          <section className="ai-subpanel">
+            <b>Username-handle pivots ({usernameProfileChecks.length} profile checks)</b>
+            <small>The email local-part is only a suggested handle. A matching public profile does not prove it belongs to this email owner.</small>
+            {usernameProfileChecks.length > 0 ? <details>
+              <summary>Show handle scan results · {usernameProfileChecks.filter((check) => check.status === 'found').length} public profiles · {usernameProfileChecks.filter((check) => check.status === 'inconclusive').length} inconclusive</summary>
+              <div className="run-list">{usernameProfileChecks.map((check, index) => <div className="run-item" key={`${check.searched_handle}-${check.platform}-${index}`}>
+                <div className="run-main"><b>{check.platform}</b><small>Handle candidate: @{check.searched_handle || 'unknown'} · {check.display_name || check.status}</small>{check.status === 'found' && check.url && <a className="mini-link" href={check.url} target="_blank" rel="noreferrer">Open public profile <ExternalLink size={10}/></a>}</div>
+                <Badge className={check.status === 'found' ? 'status-completed' : check.status === 'not_found' ? 'status-muted' : 'status-warning'}>{check.status === 'found' ? 'profile found' : check.status === 'not_found' ? 'not found' : 'inconclusive'}</Badge>
+              </div>)}</div>
+            </details> : <div className="empty-inline">No username-handle scan has completed. Run the email platform and username modules to create a local-part candidate pivot.</div>}
+          </section>
+          <section className="ai-subpanel">
+            <b>Breach exposure reports ({emailBreachItems.length})</b>
+            <small>Providers report breach names, dates and data categories. ARGUS never retrieves or displays plaintext, partial, or hashed passwords.</small>
+            {emailBreachItems.length > 0 ? <details>
+              <summary>Show reported breaches and exposed data classes</summary>
+              <div className="run-list">{emailBreachItems.map((breach, index) => <div className="run-item" key={`${breach.name}-${index}`}>
+                <div className="run-main"><b>{breach.name}</b><small>{[breach.provider, breach.date, breach.domain].filter(Boolean).join(' · ') || 'Provider-reported exposure'}</small><small>{Array.isArray(breach.data_classes) && breach.data_classes.length ? `Reported classes: ${breach.data_classes.join(', ')}` : 'No detailed field list supplied by provider.'}</small>{breach.password_data_implicated && <small>Password data implicated: yes. Password contents were not accessed or retained.</small>}{Array.isArray(breach.remediation?.immediate_actions) && breach.remediation.immediate_actions.length > 0 && <small>Recommended: {breach.remediation.immediate_actions.join(' ')}</small>}</div>
+                {breach.remediation?.severity && <Badge className="status-warning">{String(breach.remediation.severity).toUpperCase()} risk</Badge>}
+              </div>)}</div>
+            </details> : <div className="empty-inline">No breach findings in the latest evidence, or the breach collector has not run.</div>}
+          </section>
+        </div>}
         {appMatrix.length > 0 && (
           <div className="entity-filter-pills">
             <button className={appFilter === 'all' ? 'active' : ''} onClick={() => setAppFilter('all')}>All ({appMatrix.length})</button>
@@ -860,15 +912,11 @@ export function WorkspacePage() {
                             <div className="breach-kv-grid">
                               {b.industry && <div><span>Industry</span><b>{b.industry}</b></div>}
                               {b.xposed_records != null && <div><span>Exposed records</span><b>{Number(b.xposed_records).toLocaleString()}</b></div>}
-                              {b.password_risk && <div><span>Password risk</span><b>{b.password_risk}</b></div>}
+                              {b.password_data_implicated && <div><span>Password data</span><b>Implicated (contents not accessed)</b></div>}
                               {b.verified !== undefined && b.verified !== null && <div><span>Verified breach</span><b>{String(b.verified)}</b></div>}
                               {b.stealer_family && <div><span>Infostealer family</span><b>{b.stealer_family}</b></div>}
-                              {b.os && <div><span>Host OS</span><b>{b.os}</b></div>}
-                              {b.computer_name && <div><span>Device / Host</span><b className="mono">{b.computer_name}</b></div>}
                               {b.data_classes && b.data_classes.length > 0 && <div><span>Data classes</span><b>{b.data_classes.join(', ')}</b></div>}
-                              {b.top_logins && b.top_logins.length > 0 && <div><span>Observed login paths</span><b>{b.top_logins.join(', ')}</b></div>}
                             </div>
-                            {b.details && <p className="breach-desc">{b.details}</p>}
                             {b.references && b.references.length > 0 && (
                               <p className="breach-ref-line"><small>Public references: {Array.isArray(b.references) ? b.references.join(', ') : String(b.references)}</small></p>
                             )}
@@ -1160,6 +1208,111 @@ export function WorkspacePage() {
       />
     )}
   </div>
+}
+
+function GoogleOwnerPanel({ investigationId, target, evidence, onCollected }: { investigationId: number; target: string; evidence: InvestigationDetail['evidence']; onCollected: () => void }) {
+  const [confirmOwner, setConfirmOwner] = useState(false)
+  const [includeCalendar, setIncludeCalendar] = useState(false)
+  const [includePlayGames, setIncludePlayGames] = useState(false)
+  const [requestCalendarScope, setRequestCalendarScope] = useState(false)
+  const [requestPlayGamesScope, setRequestPlayGamesScope] = useState(false)
+  const [requestWorkspaceAdminScope, setRequestWorkspaceAdminScope] = useState(false)
+  const [includeWorkspaceCustomer, setIncludeWorkspaceCustomer] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const queryClient = useQueryClient()
+  const { data, refetch } = useQuery({
+    queryKey: ['google-owner-oauth-status'],
+    queryFn: () => api<any>('/api/v1/google/oauth/status'),
+  })
+  const start = useMutation({
+    mutationFn: async () => api<{ authorization_url: string }>('/api/v1/google/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        request_calendar_scope: requestCalendarScope,
+        request_play_games_scope: requestPlayGamesScope,
+        request_workspace_admin_scope: requestWorkspaceAdminScope,
+      }),
+    }),
+    onSuccess: ({ authorization_url }) => {
+      const popup = window.open(authorization_url, 'argus-google-oauth', 'popup,width=560,height=720')
+      if (!popup) window.location.assign(authorization_url)
+      setMessage('Complete Google consent in the opened window, then refresh connection status here.')
+      setError('')
+    },
+    onError: (reason: Error) => setError(reason.message),
+  })
+  const collect = useMutation({
+    mutationFn: () => api<any>('/api/v1/google/oauth/collect', {
+      method: 'POST',
+      body: JSON.stringify({
+        investigation_id: investigationId,
+        confirm_owner_authorized: confirmOwner,
+        include_primary_calendar_events: includeCalendar,
+        include_play_games_profile: includePlayGames,
+        include_workspace_customer_data: includeWorkspaceCustomer,
+        max_events: 50,
+      }),
+    }),
+    onSuccess: async (result) => {
+      setMessage(`Owner-authorized Google evidence collected (${result.evidence_added} evidence records, ${result.entities_added} entities). ${result.warnings?.join(' ') || ''}`)
+      setError('')
+      onCollected()
+      await queryClient.invalidateQueries({ queryKey: ['investigation', investigationId] })
+    },
+    onError: (reason: Error) => { setError(reason.message); setMessage('') },
+  })
+  const disconnect = useMutation({
+    mutationFn: () => api('/api/v1/google/oauth/connection', { method: 'DELETE' }),
+    onSuccess: async () => {
+      setMessage('Google account disconnected and local tokens deleted.')
+      setError('')
+      await refetch()
+      await queryClient.invalidateQueries({ queryKey: ['google-owner-oauth-status'] })
+    },
+    onError: (reason: Error) => setError(reason.message),
+  })
+  const latestGoogleEvidence = [...evidence].reverse().find((record) => record.module_id === 'google.owner_oauth')
+  const hasCalendarScope = Boolean(data?.granted_scopes?.includes('https://www.googleapis.com/auth/calendar.readonly'))
+  const hasPlayGamesScope = Boolean(data?.granted_scopes?.includes('https://www.googleapis.com/auth/games'))
+  const hasWorkspaceAdminScope = Boolean(data?.granted_scopes?.includes('https://www.googleapis.com/auth/admin.directory.customer.readonly'))
+  const statuses = [
+    ['Email → GAIA ID', 'Not resolved: Google OIDC subject is not asserted to be GAIA.'],
+    ['Profile photo', 'Owner profile photo URL available; custom/default flag, cover photo and last edit time unavailable via this API.'],
+    ['Account user types', 'Not exposed by Google OIDC userinfo.'],
+    ['Workspace / Chat customer context', 'Optional Admin SDK `my_customer` lookup returns Workspace customer ID/domain/creation time only for a consenting Workspace admin. It does not expose Chat-specific entity type, users, or messages.'],
+    ['Google+', 'Unavailable: discontinued service.'],
+    ['Play Games', 'Owner-only: documented players.get(me) returns player ID, display name, avatar/banner, profile visibility and available experience fields with a separate games-scope grant. It does not return other accounts or global played-games history.'],
+    ['Maps reviews', 'No arbitrary profile lookup; requires a directly verified public contributor reference.'],
+    ['Calendar / events', 'Public email-to-ICS checks are separate and report feed metadata/event count. Optional owner OAuth reads only the primary calendar after explicit confirmation (max 100 events).'],
+    ['JSON export', 'Included in the investigation JSON report and portability export.'],
+  ]
+  return <Card>
+    <div className="card-heading"><div><h2><CalendarDays size={16}/> Google owner-authorized data</h2><p>Only the matching Google account owner can connect. No private third-party account lookups.</p></div><Badge className={data?.connected ? 'status-completed' : data?.configured ? 'status-muted' : 'status-warning'}>{!data?.configured ? 'OAuth not configured' : data.connected ? `Connected · ${data.account_email}` : 'Not connected'}</Badge></div>
+    {!data?.configured && <p className="muted">Configure GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, an allowlisted callback URI, and GOOGLE_OAUTH_TOKEN_ENCRYPTION_KEY on the backend.</p>}
+    <div className="stack-sm" style={{margin: '10px 0'}}>
+      <p className="muted">Optional Google permissions requested only when you select them before connecting or reconnecting:</p>
+      <label className="consent-line"><input type="checkbox" checked={requestPlayGamesScope} onChange={(event) => setRequestPlayGamesScope(event.target.checked)}/><span>Google Play Games profile scope — owner’s player ID, display name, avatar/banner, profile visibility and available experience information.</span></label>
+      <label className="consent-line"><input type="checkbox" checked={requestCalendarScope} onChange={(event) => setRequestCalendarScope(event.target.checked)}/><span>Google Calendar read-only scope — owner’s primary calendar events.</span></label>
+      <label className="consent-line"><input type="checkbox" checked={requestWorkspaceAdminScope} onChange={(event) => setRequestWorkspaceAdminScope(event.target.checked)}/><span>Workspace Admin SDK customer read-only scope — requires a Workspace administrator; returns customer ID/domain/creation time, not Chat messages or users.</span></label>
+    </div>
+    {data?.connected && data.account_email?.toLowerCase() !== target.toLowerCase() && <div className="error-message">Connected owner {data.account_email} does not match this investigation email ({target}). Collection is blocked.</div>}
+    <div className="row-actions">
+      <Button variant="secondary" onClick={() => start.mutate()} disabled={!data?.configured || start.isPending}><Plug size={14}/>{data?.connected ? 'Reconnect Google account' : 'Connect Google account'}</Button>
+      <Button variant="secondary" onClick={() => { refetch(); setMessage('Connection status refreshed.') }}>Refresh status</Button>
+      {data?.connected && <Button variant="danger" onClick={() => disconnect.mutate()} disabled={disconnect.isPending}><X size={14}/>Disconnect</Button>}
+    </div>
+    {data?.connected && data.account_email?.toLowerCase() === target.toLowerCase() && <div className="stack-sm" style={{marginTop: 12}}>
+      <label className="consent-line"><input type="checkbox" checked={confirmOwner} onChange={(event) => setConfirmOwner(event.target.checked)}/><span>I am authorized to collect data from this connected account owner, and this investigation was created with authorization confirmed.</span></label>
+      <label className="consent-line"><input type="checkbox" checked={includePlayGames} disabled={!hasPlayGamesScope} onChange={(event) => setIncludePlayGames(event.target.checked)}/><span>{hasPlayGamesScope ? 'Read the connected owner’s Play Games profile (player ID, display name, avatar/banner and available experience fields).' : 'Play Games profile scope not granted; select the Play Games permission above and reconnect first.'}</span></label>
+      <label className="consent-line"><input type="checkbox" checked={includeCalendar} disabled={!hasCalendarScope} onChange={(event) => setIncludeCalendar(event.target.checked)}/><span>{hasCalendarScope ? 'Also read up to 50 events from the connected owner’s primary Google Calendar (sensitive personal data).' : 'Calendar read scope not granted; select the Calendar permission above and reconnect first.'}</span></label>
+      <label className="consent-line"><input type="checkbox" checked={includeWorkspaceCustomer} disabled={!hasWorkspaceAdminScope} onChange={(event) => setIncludeWorkspaceCustomer(event.target.checked)}/><span>{hasWorkspaceAdminScope ? 'Read this Workspace customer record (administrator account required).' : 'Workspace Admin SDK scope not granted; select the admin permission above and reconnect first.'}</span></label>
+      <Button onClick={() => collect.mutate()} disabled={!confirmOwner || collect.isPending}><ShieldCheck size={14}/>{collect.isPending ? 'Collecting…' : 'Collect consented Google data'}</Button>
+    </div>}
+    {message && <p className="muted" role="status">{message}</p>}{error && <div className="error-message" role="alert">{error}</div>}
+    {latestGoogleEvidence && <details className="ai-subpanel" style={{marginTop: 14}}><summary><b>Latest Google owner collection result</b> · {latestGoogleEvidence.collected_at}</summary><pre className="ai-summary-body">{JSON.stringify(latestGoogleEvidence.data, null, 2)}</pre></details>}
+    <div className="ai-subpanel" style={{marginTop: 14}}><b>Requested field availability</b><div className="run-list">{statuses.map(([name, status]) => <div className="run-item" key={name}><div className="run-main"><b>{name}</b><small>{status}</small></div></div>)}</div></div>
+  </Card>
 }
 
 function Metric({label, value}: {label: string; value: string | number}) {

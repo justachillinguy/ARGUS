@@ -8,7 +8,7 @@ import http.client
 import ipaddress
 import socket
 import ssl
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urlencode, urlsplit, urljoin
 from app.core.config import settings
 
 
@@ -34,7 +34,16 @@ def resolve_public(hostname: str) -> list[str]:
     return addresses
 
 
-def _safe_http_get_once(url: str, headers: dict[str, str] | None = None, max_bytes: int | None = None) -> tuple[int, dict[str, str], bytes]:
+def _safe_http_request_once(
+    method: str,
+    url: str,
+    headers: dict[str, str] | None = None,
+    body: bytes = b"",
+    max_bytes: int | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    method = method.upper()
+    if method not in {"GET", "POST"}:
+        raise SafeFetchError("Only GET and POST are supported")
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         raise SafeFetchError("Only absolute HTTP(S) URLs are allowed")
@@ -57,6 +66,8 @@ def _safe_http_get_once(url: str, headers: dict[str, str] | None = None, max_byt
     }
     if headers:
         request_headers.update(headers)
+    if method == "POST":
+        request_headers["Content-Length"] = str(len(body))
     last_error = None
     for address in addresses:
         sock = None
@@ -65,19 +76,19 @@ def _safe_http_get_once(url: str, headers: dict[str, str] | None = None, max_byt
             if parts.scheme == "https":
                 context = ssl.create_default_context()
                 sock = context.wrap_socket(sock, server_hostname=host)
-            header_text = "GET " + path.replace("\r", "").replace("\n", "") + " HTTP/1.1\r\n"
+            header_text = f"{method} " + path.replace("\r", "").replace("\n", "") + " HTTP/1.1\r\n"
             for key, value in request_headers.items():
                 if "\r" in key or "\n" in key or "\r" in value or "\n" in value:
                     continue
                 header_text += f"{key}: {value}\r\n"
-            sock.sendall((header_text + "\r\n").encode("iso-8859-1"))
+            sock.sendall((header_text + "\r\n").encode("iso-8859-1") + body)
             response = http.client.HTTPResponse(sock)
             response.begin()
             limit = max_bytes if max_bytes is not None else settings.max_http_response_bytes
-            body = response.read(limit + 1)
-            if len(body) > limit:
+            response_body = response.read(limit + 1)
+            if len(response_body) > limit:
                 raise SafeFetchError("Response exceeded configured size limit")
-            return response.status, {key.lower(): value for key, value in response.getheaders()}, body
+            return response.status, {key.lower(): value for key, value in response.getheaders()}, response_body
         except SafeFetchError:
             raise
         except Exception as exc:
@@ -89,6 +100,30 @@ def _safe_http_get_once(url: str, headers: dict[str, str] | None = None, max_byt
                 except OSError:
                     pass
     raise SafeFetchError(f"Could not fetch public host: {last_error}")
+
+
+def _safe_http_get_once(url: str, headers: dict[str, str] | None = None, max_bytes: int | None = None) -> tuple[int, dict[str, str], bytes]:
+    return _safe_http_request_once("GET", url, headers=headers, max_bytes=max_bytes)
+
+
+def safe_http_post_form(
+    url: str,
+    form: dict[str, str],
+    headers: dict[str, str] | None = None,
+    max_bytes: int | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """POST URL-encoded data to a validated public HTTPS endpoint; redirects are never followed."""
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise SafeFetchError("Form POST requires HTTPS")
+    body = urlencode(form).encode("utf-8")
+    limit = settings.max_http_response_bytes if max_bytes is None else max_bytes
+    if len(body) > min(limit, 1_000_000):
+        raise SafeFetchError("Request body exceeded configured size limit")
+    request_headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+    if headers:
+        request_headers.update(headers)
+    return _safe_http_request_once("POST", url, headers=request_headers, body=body, max_bytes=max_bytes)
 
 
 def safe_http_get(url: str, headers: dict[str, str] | None = None, max_redirects: int = 0, max_bytes: int | None = None) -> tuple[int, dict[str, str], bytes]:

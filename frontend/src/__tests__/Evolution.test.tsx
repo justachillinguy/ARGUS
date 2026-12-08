@@ -55,10 +55,16 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(screen.getByText(/Generate competing hypotheses and missing evidence/i)).toBeInTheDocument()
   })
 
-  it('renders ModulesPage with Isolated Plugin SDK section', () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ modules: [], provider_integrations: [], plugins: [] }) }))
+  it('renders ModulesPage with explicit unavailable status for inactive Google OAuth', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({
+      modules: [],
+      provider_integrations: [{ id: 'google_play_games', name: 'Google owner-authorized People / Play Games', configured: true, status: 'configured_but_unavailable', scope: 'OAuth token presence is reported only. Private requests are disabled.' }],
+      plugins: [],
+    }) }))
     render(wrap(<ModulesPage />))
     expect(screen.getByText(/Isolated Plugin SDK/i)).toBeInTheDocument()
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument()
+    expect(screen.getByText(/OAuth token presence is reported only/i)).toBeInTheDocument()
   })
 
   it('renders FindingGuideModal with probability tier, how-to-find steps, and breach removal instructions', async () => {

@@ -31,7 +31,7 @@ done
 if [ ! -d "$ARGUS_HOME/backend/.venv" ]; then
   python -m venv "$ARGUS_HOME/backend/.venv"
 fi
-"$ARGUS_HOME/backend/.venv/bin/python" -m pip install --upgrade pip setuptools wheel
+# Install only ARGUS's pinned application dependencies; do not upgrade Termux packages or pip tooling.
 "$ARGUS_HOME/backend/.venv/bin/python" -m pip install -r "$ARGUS_HOME/backend/requirements.txt"
 
 (cd "$ARGUS_HOME/frontend" && npm install --no-audit --no-fund)

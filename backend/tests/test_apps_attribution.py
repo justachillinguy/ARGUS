@@ -194,6 +194,7 @@ def test_app_matrix_carries_confidence_and_verification():
             "play_url": "https://play.google.com/store/apps/details?id=com.zeta.notes.android",
             "confidence": 0.94,
             "confidence_basis": "Apple and Google Play records corroborate each other.",
+            "target_association_verified": True,
             "match_type": "cross_store_corroborated",
             "verified": True,
         },
@@ -203,3 +204,28 @@ def test_app_matrix_carries_confidence_and_verification():
     assert row["confidence"] == 0.94
     assert row["verification"] == "cross_store_corroborated"
     assert "corroborate" in row["confidence_basis"]
+
+
+def test_app_matrix_alias_and_probabilities_do_not_inflate_weak_evidence():
+    from app.services.analysis import _service_key, build_app_matrix
+
+    assert _service_key("Notion Calendar") == "Notion Calendar"
+    assert _service_key("Notion") == "Notion"
+
+    catalog_only = build_app_matrix([{
+        "type": "app", "value": "Notion", "label": "Notion",
+        "confidence": 0.96, "source_count": 1,
+        "data": {"service": "Notion", "play_package": "notion.id", "confidence": 0.96, "match_type": "catalog_only"},
+    }], [])[0]
+    assert catalog_only["confidence"] == 0.3
+    assert catalog_only["probability_level"] == "low"
+    assert "no target-specific" in catalog_only["confidence_basis"].lower()
+
+    breach_only = build_app_matrix([{
+        "type": "breach", "value": "Example Service", "label": "Example Service",
+        "confidence": 0.72, "source_count": 1,
+        "data": {"provider": "Public feed", "data_classes": ["email"]},
+    }], [])[0]
+    assert breach_only["confidence"] <= 0.72
+    assert "Active Account Unconfirmed" in breach_only["account_status_label"]
+    assert "does not confirm" in breach_only["confidence_basis"]

@@ -7,3 +7,4 @@ dnspython>=2.7,<3.0
 python-multipart>=0.0.12,<1.0
 Pillow>=10.0,<14.0
 phonenumbers>=8.13,<10.0
+cryptography>=43.0,<47.0

@@ -59,7 +59,11 @@ export function ModulesPage() {
     </div>
 
     <div className="section-title provider-title"><div><h2>Provider integrations</h2><p>Optional external APIs. Credentials belong in the backend environment, never in the browser.</p></div></div>
-    <div className="provider-grid">{data?.provider_integrations?.map((provider: any) => <Card className="provider-card" key={provider.id}><div className="provider-icon"><KeyRound size={17}/></div><div className="provider-main"><b>{provider.name}</b><p>{provider.scope}</p><small>{provider.status.replace(/_/g, ' ')}</small></div><Badge className={provider.configured ? 'status-completed' : 'status-warning'}>{provider.configured ? 'Configured' : 'Optional'}</Badge></Card>)}</div>
+    <div className="provider-grid">{data?.provider_integrations?.map((provider: any) => {
+      const unavailable = /unavailable|not_implemented/i.test(String(provider.status || ''))
+      const badge = unavailable ? 'Unavailable' : provider.configured ? 'Configured' : 'Optional'
+      return <Card className="provider-card" key={provider.id}><div className="provider-icon"><KeyRound size={17}/></div><div className="provider-main"><b>{provider.name}</b><p>{provider.scope}</p><small>{String(provider.status || '').replace(/_/g, ' ')}</small></div><Badge className={unavailable ? 'status-warning' : provider.configured ? 'status-completed' : 'status-warning'}>{badge}</Badge></Card>
+    })}</div>
 
     <div className="section-title provider-title"><div><h2>Isolated Plugin SDK ({plugins.length})</h2><p>Plugins declare strict permissions and run inside isolated subprocess workers — never imported into the API process.</p></div></div>
     <Card className="evidence-card">
