@@ -1,53 +1,97 @@
-/* ARGUS charcoal / crimson / silver component tokens. Semantic states retain
-   distinct success and caution colors rather than relying on color alone. */
+/* ARGUS: obsidian surfaces, restrained crimson signal, cool silver text. */
 :root {
   color-scheme: dark;
-  --argus-black: #090909;
-  --argus-charcoal: #141416;
-  --argus-raised: #1c1c1f;
-  --argus-line: #343438;
-  --argus-silver: #e4e4e7;
-  --argus-muted-silver: #a2a2a8;
-  --argus-crimson: #e34b5b;
-  --argus-crimson-soft: #f08b95;
+  --bg: #080608;
+  --panel: #100b10;
+  --panel-2: #171018;
+  --line: #30212b;
+  --muted: #a095a1;
+  --text: #f1edf1;
+  --blue: #e24b62;
+  --violet: #a878c8;
+  --green: #65c9a3;
+  --amber: #dfb875;
+  --red: #fa667b;
+  accent-color: #d5425b;
 }
 
-body, .app-shell { background-color: var(--argus-black); color: var(--argus-silver); }
-.app-shell { background-image: radial-gradient(ellipse at 78% 0%, #4e15191c, transparent 36%); }
-.sidebar { background: #101011; border-color: #29292c; }
-.topbar { background-color: #101012ed; border-color: #29292c; }
-.brand-mark { background: linear-gradient(145deg, #271417, #171719); border-color: #60353a; box-shadow: 0 5px 25px #a91f311a; }
-.brand-mark img { display: block; width: 29px; height: 29px; }
-.workspace-symbol, .stat-icon, .health-icon, .quick-icon, .empty-icon, .result-icon, .report-icon, .scope-icon {
-  color: var(--argus-crimson-soft);
-  border-color: #60353a;
-  background: #251719;
+html { background: var(--bg); }
+body { background: var(--bg); color: var(--text); }
+.app-shell {
+  background:
+    radial-gradient(ellipse at 82% -10%, rgb(119 20 47 / 13%), transparent 32%),
+    radial-gradient(ellipse at 2% 55%, rgb(76 19 42 / 8%), transparent 30%),
+    var(--bg);
 }
-.nav-link { color: #c0c0c5; }
-.nav-link svg { color: #919198; }
-.nav-link:hover { background: #211619; color: #f1e9ea; }
-.nav-link.active { background: linear-gradient(90deg, #3a171b, #251517); box-shadow: inset 2px 0 var(--argus-crimson); color: #fff0f1; }
-.nav-link.active svg { color: var(--argus-crimson-soft); }
-.btn-primary { background: linear-gradient(135deg, #b9263b, var(--argus-crimson)); box-shadow: 0 5px 16px #a61e3033; }
-.btn-primary:hover { filter: brightness(1.09); }
-.btn-secondary { background: #242426; border-color: #444448; color: #e2e2e5; }
-.btn-secondary:hover { background: #2d2d30; }
-.btn-danger { background: #401b23; border-color: #753642; color: #ffc0c8; }
-.text-link, .mini-link, .pivot-btn, .table-title:hover, .auth-switch button { color: #f18a95; }
-.card { background: linear-gradient(155deg, #171719, #111113); border-color: #2e2e32; }
-.global-search, .input, input, select, textarea { border-color: #3a3a3f; }
-:focus-visible { outline: 3px solid #f17885; outline-offset: 3px; box-shadow: 0 0 0 2px #090909; }
-.status-running, .status-pending { background: #262629; border-color: #515157; color: #e1e1e4; }
-.status-running .badge-dot, .status-pending .badge-dot { background: #c4c4c9; box-shadow: none; }
-.status-failed { background: #3a2028; border-color: #693146; color: #ffc0c8; }
-.status-neutral { color: #b9b9bf; }
-
-@media (max-width: 760px) {
-  .page-content { padding-bottom: max(30px, env(safe-area-inset-bottom)); }
-  .nav-link { min-height: 44px; }
-  .icon-btn, .btn, .workspace-tabs button { min-height: 42px; }
+.sidebar { background: #0b080b; border-color: #281821; }
+.brand-mark {
+  border-color: rgb(220 65 90 / 45%);
+  color: #f07487;
+  background: linear-gradient(145deg, #40101f, #170b13 72%);
+  box-shadow: 0 5px 25px rgb(213 50 78 / 15%);
 }
+.brand b, .auth-brand b {
+  background: linear-gradient(105deg, #f6f0f2 0%, #ed9aaa 34%, #df4b67 64%, #a87ac4 88%, #ede7ef 100%);
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: argus-wordmark-signal 18s ease-in-out infinite alternate;
+}
+@keyframes argus-wordmark-signal {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+.workspace-switch { background: #130c12; border-color: #34212d; }
+.workspace-symbol { background: #391423; color: #ef8799; }
+.nav-link { color: #b1a6b1; }
+.nav-link:hover { background: #1b1018; color: #fff4f6; }
+.nav-link.active {
+  background: linear-gradient(95deg, #38131f, #211019 75%);
+  color: #fff0f2;
+  box-shadow: inset 2px 0 #e14a63;
+}
+.nav-link.active svg { color: #ef7589; }
+.system-status { border-color: #2a1c25; }
+.main-area { background: transparent; }
+.topbar { background: rgb(12 8 12 / 92%); border-color: #291b24; }
+.page-heading h1 {
+  background: linear-gradient(100deg, #f5f1f3 0%, #e8dce4 66%, #d87c91 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+.eyebrow { color: #b76b7c; }
+.card {
+  background: linear-gradient(150deg, #151018, #0f0b10 78%);
+  border-color: #30212b;
+  box-shadow: 0 9px 28px rgb(0 0 0 / 22%);
+}
+.btn-primary {
+  background: linear-gradient(115deg, #b52845, #e04d64 56%, #a84168);
+  color: #fff8fa;
+  box-shadow: 0 5px 18px rgb(169 37 67 / 24%);
+}
+.btn-primary:hover { filter: brightness(1.1); }
+.btn-secondary { background: #21131c; border-color: #4a2938; color: #e3d5dd; }
+.btn-secondary:hover { background: #2b1722; }
+.btn-ghost { border-color: #442632; color: #d3c3cc; }
+.nav-label { color: #8f7885; }
+.text-link { color: #ed8294; }
+.text-link:hover { color: #ffd0d7; }
+.stat-icon, .health-icon, .quick-icon {
+  background: #28141f;
+  color: #ea7b8e;
+}
+.badge { border-color: #3c2a36; background: #1c131b; color: #d4c7d0; }
+.status-running { background: #24172a; border-color: #5b3a69; color: #d2a6e6; }
+.status-pending { background: #271d2c; border-color: #4b3956; color: #c6b0d6; }
+.status-completed { background: #14271f; border-color: #315b48; color: #8bd4b0; }
+.status-warning { background: #2e2418; border-color: #5a472c; color: #dfbd81; }
+.status-failed { background: #351821; border-color: #6f2c40; color: #ff9aab; }
+.status-muted { background: #211a21; border-color: #3a2d39; color: #b2a5b1; }
+.footer { border-color: #291b24; color: #817581; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  .brand b, .auth-brand b { animation: none; }
 }

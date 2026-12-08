@@ -1,8 +1,8 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users, Radar } from 'lucide-react'
+import { Activity, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users, Radar } from 'lucide-react'
 import { useAuth } from '../store/auth'
-import { setToken } from '../lib/api'
+import { api, setToken } from '../lib/api'
 
 const nav = [
   { label: 'Overview', path: '/', icon: LayoutDashboard },
@@ -48,7 +48,17 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }, [mobileOpen])
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
-  const logout = () => { setToken(null); clear(); navigate('/login') }
+  const logout = async () => {
+    try {
+      await api('/api/v1/auth/logout', { method: 'POST' })
+    } catch {
+      // Always clear local state; if offline, server-side expiry still applies.
+    } finally {
+      setToken(null)
+      clear()
+      navigate('/login')
+    }
+  }
   const sidebar = <>
     <div className="brand"><div className="brand-mark"><img src="/argus-mark.svg" alt="" aria-hidden="true" /></div><div><b>ARGUS</b><span>INTELLIGENCE PLATFORM</span></div></div>
     <div className="workspace-switch"><div className="workspace-symbol">A</div><div className="workspace-meta"><b>Personal workspace</b><span>Local instance</span></div><ChevronDown size={14} /></div>
@@ -63,7 +73,7 @@ export function Layout({ children }: { children: ReactNode }) {
     {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
     <aside id="primary-navigation" className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>{sidebar}</aside>
     <main className="main-area" id="main-content" tabIndex={-1}>
-      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications" aria-label="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
+      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><div className="top-avatar">{initials}</div></div></header>
       <div className="page-content">{children}</div>
       <footer className="footer"><span>ARGUS · local instance</span><span>Evidence-first intelligence · Local instance</span><span>Local documentation included</span></footer>
     </main>

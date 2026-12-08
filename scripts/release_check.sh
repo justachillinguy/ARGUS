@@ -27,6 +27,7 @@ printf '\n== Backend: compile and complete test suite ==\n'
 printf '\n== Backend: focused security, portability, graph, search and lifecycle regression suites ==\n'
 (cd backend && "$PYTHON_BIN" -m pytest -q \
   tests/test_security.py \
+  tests/test_auth_lifecycle.py \
   tests/test_safe_http.py \
   tests/test_production_configuration.py \
   tests/test_targets.py \

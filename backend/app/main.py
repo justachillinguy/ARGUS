@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.collectors.apps_catalog import important_app_categories, search_important_apps
@@ -33,13 +34,13 @@ from app.services.probability import probability_assessment
 from app.core.config import settings
 from app.core.database import SessionLocal, engine, get_db
 from app.core.migrations import migrate_schema
-from app.core.security import create_access_token, decode_access_token, get_current_user, get_current_user_sse, hash_password, verify_password
+from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.models import (
     AITaskPrompt, AnalystAnnotation, AuditLog, ChangeEvent, CollectionMember, Contradiction, Entity,
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
     InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
-    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate, SearchFabricRun,
+    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate, SearchFabricRun, UploadedMedia,
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
@@ -296,9 +297,15 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail="Enter a valid email address")
     if len(payload.password) < 12 or not any(c.isdigit() for c in payload.password) or not any(c.isalpha() for c in payload.password):
         raise HTTPException(status_code=422, detail="Password must be at least 12 characters and include letters and numbers")
-    user = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name.strip(), role="admin")
+    user = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name.strip(), role="admin", is_initial_admin=True)
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # A partial unique index arbitrates concurrent first registrations, even
+        # when requests use distinct email addresses.
+        db.rollback()
+        raise HTTPException(status_code=403, detail="Initial registration is closed. Ask an administrator to provision users.") from exc
     db.refresh(user)
     audit(db, user, "auth.register", "user", user.id)
     return {"access_token": create_access_token(user.id), "token_type": "bearer", "user": {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role}}
@@ -340,6 +347,16 @@ def change_password(payload: PasswordChangeRequest, db: Session = Depends(get_db
 def me(user: User = Depends(get_current_user)):
     return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role,
             "must_change_password": user.must_change_password}
+
+
+@app.post("/api/v1/auth/logout")
+def logout(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    # Token versions are account-wide: logout invalidates every bearer session
+    # for this user rather than pretending to revoke only the current browser.
+    user.auth_token_version += 1
+    db.commit()
+    audit(db, user, "auth.logout_all_sessions", "user", user.id)
+    return {"ok": True, "scope": "all_sessions"}
 
 
 @app.get("/api/v1/google/oauth/status")
@@ -1137,7 +1154,7 @@ SAFE_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|gif|tif|tiff
 
 
 @app.post("/api/v1/investigations/upload-image", status_code=201)
-async def upload_investigation_image(file: UploadFile = File(...), user: User = Depends(get_current_user)):
+async def upload_investigation_image(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     raw = await file.read(settings.max_image_upload_bytes + 1)
     if not raw:
         raise HTTPException(status_code=400, detail="Empty file uploaded")
@@ -1161,25 +1178,35 @@ async def upload_investigation_image(file: UploadFile = File(...), user: User = 
     filename = f"{uuid.uuid4().hex}.{ext}"
     destination = UPLOADS_DIR / filename
     fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as stored:
-        stored.write(raw)
+    try:
+        with os.fdopen(fd, "wb") as stored:
+            stored.write(raw)
+        db.add(UploadedMedia(filename=filename, owner_id=user.id))
+        db.commit()
+    except Exception:
+        db.rollback()
+        destination.unlink(missing_ok=True)
+        raise
     return {"target": f"upload://{filename}", "filename": filename, "original_name": file.filename or filename, "format": fmt, "width": width, "height": height, "size_bytes": len(raw)}
 
 
 @app.get("/api/v1/media/{filename}")
-def serve_uploaded_media(filename: str, token: str | None = Query(None), db: Session = Depends(get_db)):
-    if not token:
-        raise HTTPException(status_code=401, detail="Authentication token required")
-    payload = decode_access_token(token)
-    user = db.query(User).filter(User.id == int(payload["sub"]), User.is_active.is_(True)).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="User is not available")
+def serve_uploaded_media(filename: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     if not SAFE_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=404, detail="Media not found")
+    owned_upload = db.query(UploadedMedia.id).filter_by(filename=filename, owner_id=user.id).first()
+    if not owned_upload:
+        # Preserve access to legacy uploads already referenced by this user's
+        # investigations; unowned/orphaned files fail closed.
+        owned_reference = (db.query(Entity.id).join(Investigation, Entity.investigation_id == Investigation.id)
+                           .filter(Investigation.owner_id == user.id, Entity.value == f"upload://{filename}")
+                           .first())
+        if not owned_reference:
+            raise HTTPException(status_code=404, detail="Media not found")
     target_path = (UPLOADS_DIR / filename).resolve()
     if target_path.parent != UPLOADS_DIR.resolve() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="Media not found")
-    return FileResponse(target_path)
+    return FileResponse(target_path, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/v1/investigations/{investigation_id}")
@@ -1432,7 +1459,7 @@ def cancel_investigation(investigation_id: int, db: Session = Depends(get_db), u
 async def stream_investigation_events(
     investigation_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user_sse),
+    user: User = Depends(get_current_user),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     after_id: int = Query(default=0, ge=0),
 ):

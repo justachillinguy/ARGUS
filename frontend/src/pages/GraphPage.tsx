@@ -12,7 +12,8 @@ import {
   Maximize2, Network, Phone, Plug, RotateCcw, Route, Search, SearchCheck, ShieldAlert, Smartphone, Sparkles,
   Target, Unlock, User, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import { api, Investigation, mediaUrl } from '../lib/api'
+import { api, Investigation } from '../lib/api'
+import { AuthenticatedImage } from '../components/AuthenticatedImage'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -58,7 +59,7 @@ function EntityGraphNode({ data, selected }: NodeProps) {
   const accent = nodeAccent[entityType] || '#4c73a8'
   const meta = d.meta || {}
   const rawImg = entityType === 'image'
-    ? (String(d.value || '').startsWith('upload://') ? mediaUrl(String(d.value)) : String(d.value || ''))
+    ? String(d.value || '')
     : (typeof meta.avatar_url === 'string' && meta.avatar_url.startsWith('http')
       ? meta.avatar_url
       : (typeof meta.icon_url === 'string' && meta.icon_url.startsWith('http') ? meta.icon_url : ''))
@@ -91,7 +92,7 @@ function EntityGraphNode({ data, selected }: NodeProps) {
         </span>
       </div>
       <div className="cgn-body">
-        {rawImg && <img className="cgn-thumb" src={rawImg} alt={d.label} referrerPolicy="no-referrer"/>}
+        {rawImg && <AuthenticatedImage className="cgn-thumb" source={rawImg} alt={d.label} referrerPolicy="no-referrer"/>}
         <div className="cgn-text">
           <b>{d.label}</b>
           <small className="mono">{d.value}</small>
@@ -401,7 +402,7 @@ function GraphCanvasInner() {
   const selData = selectedNode?.data as any
   const selMeta = selData?.meta || {}
   const selImg = selData?.entityType === 'image'
-    ? (String(selData.value || '').startsWith('upload://') ? mediaUrl(String(selData.value)) : String(selData.value || ''))
+    ? String(selData.value || '')
     : (typeof selMeta.avatar_url === 'string' && selMeta.avatar_url.startsWith('http') ? selMeta.avatar_url : '')
   const entityOptions = (graph?.nodes || []).filter((n: any) => /^\d+$/.test(String(n.id)))
 
@@ -614,7 +615,7 @@ function GraphCanvasInner() {
                   <Badge>{Math.round(Number(selData.confidence || 0) * 100)}%</Badge>
                 </div>
               </div>
-              {selImg && <img className="inspector-img" src={selImg} alt={selData.label} referrerPolicy="no-referrer"/>}
+              {selImg && <AuthenticatedImage className="inspector-img" source={selImg} alt={selData.label} referrerPolicy="no-referrer"/>}
               <b className="inspector-title">{selData.label}</b>
               <code className="inspector-val">{selData.value}</code>
               <div className="row-actions">
