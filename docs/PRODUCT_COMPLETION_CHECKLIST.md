@@ -1,7 +1,7 @@
 # ARGUS product-completion checklist
 
 **Baseline date:** 2026-12-07 UTC
-**Checkout:** `arena/1a648af4-argus` at `37a49c5e3f4c388a14e3884b8c34bca93325346e` (same commit as `origin/main` at audit time)
+**Checkout:** `arena/1a648af4-argus` fast-forwarded to `115d32d0ab0e2abaa63f22339a3b63c675ec916f` (latest `origin/main` at audit time)
 **Purpose:** Track end-to-end product completion against the current product brief. A route, button, component, collector registration, or old status note is not proof that a user workflow is complete. Check an item only when the user-visible path persists validated data, handles errors honestly, respects authorization/scope, and has meaningful automated coverage. This checklist is separate from (and does not override) the release gates in [FIRST_RELEASE_AUDIT.md](FIRST_RELEASE_AUDIT.md).
 
 ## Stage 0 — Truth audit and baseline

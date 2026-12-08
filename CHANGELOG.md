@@ -15,6 +15,8 @@ All notable changes to ARGUS. Dates are ISO-8601.
 * Added Vercel-native static frontend configuration and a persistent-backend deployment guide; no Vercel project or deployment is claimed.
 * Added single-investigation portable export alongside bulk export, SHA-256 bundle integrity checks, import body/record/attachment bounds, validated image attachment round trips, and upload-reference/record-ID remapping. This is not a full database backup.
 * Removed the active GitHub Actions workflow and its unused workflow template per project policy; local/manual checks are provided by `scripts/check.sh`.
+* Added the source-backed ARGUS 6 final audit and staged production-completion gates. Fixed inconsistent target-type persistence when a domain-form URL is promoted to a URL, and made creation of the investigation/primary target/seed entity atomic.
+* Vercel static frontend builds now run locked `npm ci`, Vitest, TypeScript and Vite build; added `scripts/release_check.sh` for required manual backend/full-stack release validation. This is config/script validation only; no Vercel project or deployment was accessed.
 
 ## [Earlier unreleased work] — 2026-12-07
 

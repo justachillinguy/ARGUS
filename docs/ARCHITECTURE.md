@@ -20,12 +20,12 @@ FastAPI application (backend/app/main.py)
          v                         v
 SQLite / PostgreSQL       38 registered Collector instances
   users, investigations,        registry.py -> Collector.collect(target)
-  targets, tasks, entities,      safe_http.py for guarded GET/TLS paths
-  evidence, relationships,       fixed POST call sites are a tracked gap
-  module runs, cache, history
+  targets, tasks, entities,      safe_http.py guards GET/TLS and allowlisted POST
+  evidence, relationships,       investigation_events, cache, history
+  module runs
          |
          +-- synchronous task runner launched via FastAPI BackgroundTasks
-         +-- process-local SSE event broker
+         +-- persisted event log + process-local SSE live fan-out
          +-- correlation / analysis / graph / reporting services
          +-- configured LLM requests (optional; secrets remain backend-side)
 ```
@@ -37,9 +37,9 @@ SQLite / PostgreSQL       38 registered Collector instances
 | UI | React 18, TypeScript, Vite, React Router, TanStack Query, Zustand, React Flow | Component tests exist; no configured browser E2E or visual regression harness. |
 | HTTP API | FastAPI and Pydantic request schemas, routes mostly in `backend/app/main.py` | Static inspection found 105 route decorator declarations including aliases/repeats and SPA fallback; not 105 unique operations. |
 | Auth | Signed bearer JWT; first account is administrator; later accounts provisioned by admin | No MFA, SSO, password reset, auth rate-limit service or organization tenancy. |
-| Database | SQLAlchemy 2; SQLite default; PostgreSQL configuration supported | In-process runner and in-memory event bus limit multi-worker reliability. Schema maintenance is split between custom idempotent migration code and Alembic. |
+| Database | SQLAlchemy 2; SQLite default; PostgreSQL configuration supported | In-process runner and process-local live SSE fan-out limit multi-worker reliability. Schema maintenance is split between custom idempotent migration code and Alembic. |
 | Collection | Static registry of 38 collector objects using `Collector.collect(target)` | This is not dynamic provider discovery. Runtime endpoint health is not currently probed. |
-| Safe HTTP | `collectors/safe_http.py` guards common GET/redirect/network paths | Some fixed-host `requests.post` call sites bypass the shared egress policy. Do not generalize this to arbitrary URL execution. |
+| Safe HTTP | `collectors/safe_http.py` pins DNS for public GET/TLS and exact-allowlisted POST destinations; request/response limits and redirects are constrained | Direct `requests.post` calls were removed from `backend/app`; keep all future network adapters on this policy and test provider-specific bounds. No arbitrary URL execution. |
 | Plugins | Manifest validation plus subprocess execution | Subprocess isolation is not an OS/container sandbox; only trusted administrator-installed plugin paths should be used. |
 | AI | Configurable Anthropic, OpenAI-compatible or Ollama request; evidence-bounded analyst; AI task-prompt/approval workflow | Not a fully autonomous multi-agent system. Model output is an analysis/hypothesis, not primary evidence. |
 | Google OAuth | PKCE, matching verified owner account, encrypted tokens, scope-specific and consented API calls | Only documented owner-bound fields/endpoints; no arbitrary account lookup or unsupported private data. |
@@ -82,7 +82,7 @@ target input
   -> API/UI/report reads
 ```
 
-The SQL queue records tasks, retries and module runs and startup attempts to recover interrupted work. Execution is nevertheless launched by FastAPI `BackgroundTasks`, uses blocking collectors, and is sequential in the current runner. The inert concurrency setting was removed. It is not safe to infer durable, parallel or multi-process execution from the database tables alone. Active TCP port checks are disabled by default and require explicit server-side opt-in.
+The SQL queue records tasks, retries, leases and module runs; atomic conditional claims, heartbeats, lease fencing and expired-lease recovery are implemented. Execution is nevertheless launched by FastAPI `BackgroundTasks`, uses blocking collectors, and is sequential in the current runner. It is not a standalone durable worker or parallel/multi-process execution system. Active TCP port checks are disabled by default and require explicit server-side opt-in.
 
 Provider cache is TTL-based and keyed from module and target. Cache output is currently re-persisted through the evidence pipeline; cache provenance/freshness needs to carry the original collection time. User-specific/authorized/private data must not be placed in this shared public-result cache.
 

@@ -49,6 +49,17 @@ def test_first_run_auth_and_investigation_flow():
             assert created.status_code == 201
             investigation_id = created.json()["id"]
             assert created.json()["target"] == "example.com"
+            url_created = client.post("/api/v1/investigations", headers=headers, json={
+                "title": "Promoted URL target", "description": "Path URL normalization", "target_type": "domain", "target": "https://example.com/about"
+            })
+            assert url_created.status_code == 201
+            assert url_created.json()["target_type"] == "url"
+            with TestingSession() as db:
+                url_investigation_id = url_created.json()["id"]
+                assert db.query(Investigation).filter_by(id=url_investigation_id).one().target_type == "url"
+                from app.models import Entity, InvestigationTarget
+                assert db.query(Entity).filter_by(investigation_id=url_investigation_id).one().entity_type == "url"
+                assert db.query(InvestigationTarget).filter_by(investigation_id=url_investigation_id).one().target_type == "url"
             detail = client.get(f"/api/v1/investigations/{investigation_id}", headers=headers)
             assert detail.status_code == 200 and len(detail.json()["entities"]) == 1
             with TestingSession() as db:
@@ -62,7 +73,7 @@ def test_first_run_auth_and_investigation_flow():
                 assert next(lines).startswith("data: ")
             assert client.get(f"/api/v1/investigations/{investigation_id}/events?after_id=-1", headers=headers).status_code == 422
             assert client.get("/api/v1/investigations/99999", headers=headers).status_code == 404
-            assert client.get("/api/v1/dashboard", headers=headers).json()["active_investigations"] == 1
+            assert client.get("/api/v1/dashboard", headers=headers).json()["active_investigations"] == 2
             pdf = client.get(f"/api/v1/investigations/{investigation_id}/report.pdf", headers=headers).content
             assert pdf.startswith(b"%PDF-1.4")
             assert b"/F1 3 0 R" in pdf and b"3 0 obj" in pdf and b"xref" in pdf

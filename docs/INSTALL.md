@@ -5,7 +5,7 @@ ARGUS is a local-first application. Native desktop development and Termux use SQ
 ## Supported toolchain used by the repository
 
 - Python **3.11** for the committed hash-locked Python environments.
-- Node.js `^20.19.0 || >=22.12.0` and npm for the frontend.
+- Node.js `^22.12.0` and npm for the frontend.
 - Docker Engine with the Compose plugin only for the optional Compose path.
 
 Use a current supported OS build and install runtimes from trusted distributors. Native install steps below are development/local-use procedures, not an audited installer or production hardening profile.

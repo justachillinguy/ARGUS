@@ -4,9 +4,9 @@ ARGUS supports Vercel as a **static frontend host** using Vercel's native Git in
 
 ## Configure a Vercel project
 
-1. Import this Git repository through Vercel's Git integration and select the repository's existing branch. Do not add a GitHub Actions workflow.
+1. Import this Git repository through Vercel's native Git integration. In the Vercel project Git settings, set `main` as the production branch and enable Preview deployments for pull requests/feature branches. Keep deployment promotion manual; do not add a GitHub Actions workflow. These project settings require operator access and are not verifiable from this repository.
 2. Set **Root Directory** to `frontend` and leave “include files outside the root directory” disabled. The frontend build is self-contained.
-3. Use the Vite framework preset, Node.js `22.x` (or a version meeting the `frontend/package.json` engine range), build command `npm run build`, and output directory `dist`. `frontend/vercel.json` records the build/output and SPA route fallback.
+3. Use the Vite framework preset, Node.js `22.x` (enforced by `frontend/package.json` `engines.node: ^22.12.0`), install command `npm ci`, build command `npm test && npm run build`, and output directory `dist`. `frontend/vercel.json` records the locked install, test-gated build/output and SPA route fallback. Vercel therefore fails the frontend deployment if Vitest, TypeScript, or the Vite build fails.
 4. Set `VITE_API_BASE` in Vercel's project environment variables to the HTTPS origin of the separately operated ARGUS API, with no trailing slash. Use the API hostname you actually configured; no production address is supplied by this repository. Set it for Preview and Production separately as needed. This value is public browser configuration, **not a secret**.
 5. Deploy a Preview first. Verify login, one read-only workflow, an investigation export/import, image media loading, and browser console/network errors against the preview API. Production promotion remains a maintainer decision and is not performed by this guide.
 

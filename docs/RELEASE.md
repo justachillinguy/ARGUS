@@ -18,24 +18,19 @@ ARGUS is a local-first FastAPI/React application with SQLAlchemy persistence, pa
 
 ## Reproducible checks
 
-Run from a clean checkout, using Python 3.11 and Node.js `^20.19.0 || >=22.12.0`:
+Run from a clean checkout, using Python 3.11 and Node.js `^22.12.0`. Install the backend development lock and `pip-audit` into the selected virtual environment, then run:
 
 ```sh
 cd backend
 python -m pip install --require-hashes -r requirements-dev.lock
-python -m compileall -q app tests
-pytest -q
 python -m pip install pip-audit
-pip-audit -r requirements.lock
-
-cd ../frontend
-npm ci
-npm audit
-npm test
-npm run build
+cd ..
+./scripts/release_check.sh
 ```
 
-**No GitHub Actions workflows are active or planned for this repository.** Use `./scripts/check.sh` for local/manual validation; it runs backend compile/tests, optional Python SCA when `pip-audit` is installed, and frontend install/audit/tests/build. This script does not run on GitHub and does not validate deployment, Docker runtime, accessibility, or recovery. Dependency updates require regenerating Python locks with pip-tools using `--generate-hashes --allow-unsafe` for Python 3.11; review the complete generated diff. Frontend uses committed `package-lock.json` and `npm ci`.
+`scripts/release_check.sh` requires pytest and pip-audit (it fails rather than silently skipping the Python scan), runs backend compilation and the full suite, reruns focused security/portability/graph/search/lifecycle integration tests, audits the production Python lock, performs `npm ci` and npm audit, runs Vitest, and runs the TypeScript-plus-Vite build. The full suite includes the import/export round-trip and attachment tests; the focused set makes these release-sensitive suites visible in the output. This remains local/manual verification; it does not run on GitHub or prove Docker, live provider, Vercel deployment, browser accessibility, or backup/restore behavior.
+
+**No GitHub Actions workflows are active or planned for this repository.** `scripts/check.sh` remains the lighter developer check and skips Python SCA when `pip-audit` is absent. Vercel's static frontend build uses `npm ci` and `npm test && npm run build`; it does not execute backend checks. A maintainer must run the backend release check before merging a release candidate. Dependency updates require regenerating Python locks with pip-tools using `--generate-hashes --allow-unsafe` for Python 3.11; review the complete generated diff. Frontend uses committed `package-lock.json` and `npm ci`.
 
 ## Production configuration
 
