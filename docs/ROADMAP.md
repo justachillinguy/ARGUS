@@ -101,6 +101,9 @@ This is a staged plan for improving the existing application without replacing w
 - Audit, module inventory, architecture and current limitations are documented in `AUDIT.md`, `FEATURE_INVENTORY.md` and `ARCHITECTURE.md`.
 - Collector metadata no longer asserts runtime health without a probe; module listings include recent per-user run summaries.
 - Cached evidence retains source observation time and regression tests prevent cached replay from refreshing freshness.
-- Latest verification after those fixes: backend **90 passed, 1 warning**, frontend **13 passed**, production build/typecheck succeeded; `git diff --check` and backend `compileall` passed.
+- Prior verification before this branch's additions: backend **90 passed, 1 warning**, frontend **13 passed**, production build/typecheck succeeded; see `DEVELOPMENT_STATUS.md` for this branch's latest checks.
 - Existing collectors, task planner, evidence pipeline, graph, AI-assisted analyst, reports and consent-gated Google workflows remain the functional base.
-- Dynamic provider discovery, settings persistence, fully autonomous multi-agent execution, distributed workers, active provider health checks, global platform-complete adapters and a polished PDF engine are **not** complete.
+- This follow-up adds bounded seed-to-variant generation and contextual indexed-reference query compilation, both authenticated and tested. Candidate availability checks and search-provider execution are not part of these features.
+- Dynamic provider discovery, persisted settings, fully autonomous multi-agent execution, distributed workers, active provider health checks, global platform-complete adapters, Thread Trace reconstruction and a polished PDF engine are **not** complete.
+- The reference `divinelabio/argus` CLI and its MIT license were reviewed; no source code was reused. Some passive reconnaissance concepts overlap existing ARGUS collectors, while DoH/DNSSEC/archive history/technology fingerprinting remain planned gaps.
+- Latest verification for this branch is recorded in `DEVELOPMENT_STATUS.md`.

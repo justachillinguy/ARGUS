@@ -28,6 +28,16 @@ def test_first_run_auth_and_investigation_flow():
             assert response.status_code == 200
             token = response.json()["access_token"]
             headers = {"Authorization": f"Bearer {token}"}
+            variants = client.post("/api/v1/usernames/variants", headers=headers, json={"username": "randomname", "limit": 100})
+            assert variants.status_code == 200
+            candidate_values = {item["candidate"] for item in variants.json()["candidates"]}
+            assert {"random_name", "random.name", "randomname123"} <= candidate_values
+            assert variants.json()["lookup_performed"] is False
+            assert client.post("/api/v1/usernames/variants", json={"username": "randomname"}).status_code == 401
+            dork_result = client.post("/api/v1/dorks/contextual", headers=headers, json={"username": "randomname", "platform": "reddit", "phrase": "public phrase"})
+            assert dork_result.status_code == 200
+            assert all(item["executed"] is False for item in dork_result.json()["queries"])
+            assert any("site:reddit.com" in item["query"] for item in dork_result.json()["queries"])
             assert client.post("/api/v1/auth/register", json={
                 "email": "second@example.com", "password": "CorrectHorse2026", "display_name": "Second User"
             }).status_code == 403

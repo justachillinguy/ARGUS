@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import './username-workbench.css'
+import './contextual-dorks.css'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { api, getToken, setToken, User } from './lib/api'
 import { useAuth } from './store/auth'
@@ -12,6 +14,7 @@ import { ModulesPage } from './pages/ModulesPage'
 import { AnalystPage } from './pages/AnalystPage'
 import { IntelligencePage } from './pages/IntelligencePage'
 import { DorksPage } from './pages/DorksPage'
+import { UsernameWorkbenchPage } from './pages/UsernameWorkbenchPage'
 import { AuditPage, EntitiesPage, ReportsPage, SearchPage, SettingsPage, UsersPage } from './pages/UtilityPages'
 
 function Protected({ children }: { children: JSX.Element }) {
@@ -38,6 +41,7 @@ export default function App() {
     <Route path="/entities" element={<Protected><Layout><EntitiesPage/></Layout></Protected>}/>
     <Route path="/search" element={<Protected><Layout><SearchPage/></Layout></Protected>}/>
     <Route path="/dorks" element={<Protected><Layout><DorksPage/></Layout></Protected>}/>
+    <Route path="/usernames" element={<Protected><Layout><UsernameWorkbenchPage/></Layout></Protected>}/>
     <Route path="/intelligence" element={<Protected><Layout><IntelligencePage/></Layout></Protected>}/>
     <Route path="/ai" element={<Protected><Layout><AnalystPage/></Layout></Protected>}/>
     <Route path="/reports" element={<Protected><Layout><ReportsPage/></Layout></Protected>}/>

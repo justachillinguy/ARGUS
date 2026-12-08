@@ -49,14 +49,14 @@ Module IDs below were read from the live static registry, not inferred from mark
 
 | Check | Result |
 |---|---|
-| Backend baseline suite before audit fixes | `backend/.venv/bin/pytest -q --disable-warnings`: **88 passed, 1 warning** |
+| Backend baseline suite before audit fixes | `backend/.venv/bin/pytest -q --disable-warnings`: **88 passed, 1 warning** (historical baseline) |
 | Frontend dependency installation | `npm ci --no-audit --no-fund`: successful; one upstream package deprecation notice |
-| Frontend tests | `npm test -- --run`: **13 passed** across 2 files |
+| Frontend tests | Historical audit: 13 across 2 files; current worktree: **14 passed** across 3 files |
 | Frontend typecheck/production build | `npm run build`: successful; Vite emits the existing >500 kB chunk-size advisory |
 | Live third-party checks | Not run; provider uptime, quotas, current markup and real account findings are therefore unverified |
 | Browser workflow | Component tests and build run; no end-to-end browser automation or cross-device visual QA is configured in this repository |
 
-The first audit test invocation could not run because the fresh workspace had no Python test dependencies; an ignored `backend/.venv` was created from `requirements-dev.txt`, after which the baseline suite passed. During the audit follow-up, collector metadata was corrected to separate registration/configuration from unprobed health, and cache reads now preserve source observation time. Regression tests were added; current verification is **89 backend tests passed, 13 frontend tests passed**, with a successful typecheck/build. Frontend dependencies were installed from the lockfile. No dependency upgrade or live provider scan was performed.
+The initial implementation audit's first test invocation could not run because that workspace had no Python test dependencies. In the subsequent audit follow-up, collector metadata and cache freshness were corrected; that historical checkpoint passed 90 backend tests and 13 frontend tests. On the current branch, the new username and contextual-query work adds tests: **97 backend tests passed (1 warning)** and **14 frontend tests passed across 3 files**; typecheck/production build succeeded. The current build still has the known >500 kB chunk advisory. `npm ci` reported 8 dependency advisories (4 moderate, 2 high, 2 critical); no force-upgrade was attempted. No live provider/search lookups were run.
 
 ## Findings: strengths worth preserving
 
@@ -116,6 +116,17 @@ There are no search-provider API-key settings for Google/Bing/Brave. `CORS_ORIGI
 4. Keep source discovery as recommendation-only until an approved adapter has passed domain, schema, timeout, terms/privacy and security checks.
 5. Remove the unused internal `app_name` setting if it remains unused; inert concurrency and Maps API-key options have been removed.
 6. Add E2E tests for first-run auth → create investigation → queue task → progress → evidence/report and mobile workspace navigation.
+
+## Supplemental repository review and current branch implementation
+
+The reference repository `divinelabio/argus` was inspected (including its `argus/modules` catalog and MIT `LICENSE`, copyright Jasonxtn, 2025). It is a separate CLI-oriented module runner with a large catalog spanning passive and active reconnaissance. No reference source code was copied into this change, so no reference license notice was needed in the ARGUS codebase. Riskier reference modules (for example brute-force directory discovery, zone-transfer attempts, or active scanners) were not imported. ARGUS's existing public DNS/RDAP/CT/TLS/web-footprint collectors remain in place; DNSSEC, DoH, archive history and a broad technology fingerprint set remain gaps rather than claimed integrations.
+
+This branch adds two bounded, stateless capabilities:
+
+- `services/username_variants.py` plus `POST /api/v1/usernames/variants` and `/usernames` UI: candidates derive only from the provided seed and analyst-entered aliases; outputs include a limited syntax registry, reasoning, numeric similarity heuristic, export, and manual profile links. No platform requests are made, candidates are not persisted, and neither account existence nor identity is inferred.
+- `services/contextual_dorks.py` plus `POST /api/v1/dorks/contextual` in the existing Dorks workspace: compiles escaped exact-phrase, username, URL, platform and optional date suggestions into Google/Bing/Brave links. It does not execute those queries or ingest results.
+
+No database model or migration changed. This is a focused increment, not completion of the full product mission. Thread Trace reconstruction, live variant availability lookups, a provider/search broker, new reference-derived infrastructure collectors, multi-agent execution, broad UI redesign and browser E2E remain unimplemented. Latest tests for this branch are recorded in `DEVELOPMENT_STATUS.md` after final verification.
 
 ## Audit limitations
 
