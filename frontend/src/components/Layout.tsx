@@ -1,4 +1,4 @@
-import { ReactNode, useMemo, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users } from 'lucide-react'
 import { useAuth } from '../store/auth'
@@ -34,6 +34,16 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [pathname])
   const [mobileOpen, setMobileOpen] = useState(false)
   const [search, setSearch] = useState('')
+  useEffect(() => {
+    if (!mobileOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileOpen(false) }
+    document.addEventListener('keydown', closeOnEscape)
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape)
+      document.body.style.overflow = ''
+    }
+  }, [mobileOpen])
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
   const logout = () => { setToken(null); clear(); navigate('/login') }
   const sidebar = <>
@@ -47,9 +57,9 @@ export function Layout({ children }: { children: ReactNode }) {
   </>
   return <div className="app-shell">
     {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
-    <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>{sidebar}</aside>
+    <aside id="primary-navigation" className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>{sidebar}</aside>
     <main className="main-area">
-      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
+      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
       <div className="page-content">{children}</div>
       <footer className="footer"><span>ARGUS v0.1.0</span><span>Evidence-first intelligence · Local instance</span><span>Local documentation included</span></footer>
     </main>

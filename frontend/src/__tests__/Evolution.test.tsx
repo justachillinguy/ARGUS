@@ -12,6 +12,7 @@ import { DorksPage } from '../pages/DorksPage'
 import { GraphPage } from '../pages/GraphPage'
 import { PalantirImageGeoPanel } from '../components/PalantirImageGeoPanel'
 import { InvestigationsPage } from '../pages/InvestigationsPage'
+import { Layout } from '../components/Layout'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
@@ -31,6 +32,21 @@ function wrap(ui: React.ReactNode) {
 }
 
 describe('ARGUS 2.0 Frontend Components', () => {
+  it('supports accessible mobile navigation open, Escape close, and scroll restoration', () => {
+    render(wrap(<Layout><div>Mobile layout content</div></Layout>))
+    const menu = screen.getByRole('button', { name: /Open navigation menu/i })
+    const sidebar = document.getElementById('primary-navigation')!
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(menu)
+    expect(menu).toHaveAttribute('aria-expanded', 'true')
+    expect(sidebar).toHaveClass('mobile-open')
+    expect(document.body.style.overflow).toBe('hidden')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    expect(sidebar).not.toHaveClass('mobile-open')
+    expect(document.body.style.overflow).toBe('')
+  })
+
   it('renders SearchPage with NL Query mode switch and example prompts', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
     render(wrap(<SearchPage />))
