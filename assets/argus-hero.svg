@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" fill="none" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">ARGUS — Evidence-First OSINT Intelligence Platform</title>
+  <desc id="hero-desc">ARGUS eye emblem with red-to-gold holographic gradient wordmark and tagline: See the connections. Follow the evidence.</desc>
+  <defs>
+    <radialGradient id="hero-bg-glow" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#2A1118"/>
+      <stop offset="48%" stop-color="#110D13"/>
+      <stop offset="100%" stop-color="#07080C"/>
+    </radialGradient>
+    <radialGradient id="hero-iris-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF592E" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#FF3046" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#07080C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hero-holo-line" x1="120" y1="0" x2="1080" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FF3046" stop-opacity="0.7"/>
+      <stop offset="50%" stop-color="#FFD15C" stop-opacity="0.95"/>
+      <stop offset="78%" stop-color="#FF592E" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#FF3046" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hero-wordmark" x1="360" y1="170" x2="840" y2="235" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F2F1"/>
+      <stop offset="28%" stop-color="#FFF0B4"/>
+      <stop offset="60%" stop-color="#FFD15C"/>
+      <stop offset="84%" stop-color="#FFAA32"/>
+      <stop offset="100%" stop-color="#FF592E"/>
+    </linearGradient>
+    <linearGradient id="hero-holo-stroke" x1="3" y1="32" x2="61" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="25%" stop-color="#FF592E"/>
+      <stop offset="50%" stop-color="#FFD15C"/>
+      <stop offset="75%" stop-color="#FF592E"/>
+      <stop offset="100%" stop-color="#FF3046"/>
+    </linearGradient>
+    <linearGradient id="hero-wing-left" x1="6" y1="32" x2="29" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="52%" stop-color="#FF592E"/>
+      <stop offset="100%" stop-color="#FFAA32" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="hero-wing-right" x1="58" y1="32" x2="35" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="52%" stop-color="#FF592E"/>
+      <stop offset="100%" stop-color="#FFAA32" stop-opacity="0.1"/>
+    </linearGradient>
+    <radialGradient id="hero-iris-grad" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#FFF0B4"/>
+      <stop offset="38%" stop-color="#FFD15C"/>
+      <stop offset="76%" stop-color="#FFAA32"/>
+      <stop offset="100%" stop-color="#FF592E"/>
+    </radialGradient>
+    <radialGradient id="hero-sclera-bg" cx="50%" cy="50%" r="56%">
+      <stop offset="0%" stop-color="#221016"/>
+      <stop offset="68%" stop-color="#110A0E"/>
+      <stop offset="100%" stop-color="#07080C"/>
+    </radialGradient>
+    <linearGradient id="hero-lid-glint" x1="12" y1="32" x2="52" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046" stop-opacity="0"/>
+      <stop offset="25%" stop-color="#FFAA32" stop-opacity="0.65"/>
+      <stop offset="50%" stop-color="#FFF0B4" stop-opacity="0.95"/>
+      <stop offset="75%" stop-color="#FFAA32" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#FF3046" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="hero-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="16" cy="16" r="0.9" fill="#292630" opacity="0.9"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="340" rx="16" fill="url(#hero-bg-glow)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="15" stroke="#292630" stroke-width="1.5"/>
+  <rect width="1200" height="340" rx="16" fill="url(#hero-grid)" opacity="0.65"/>
+
+  <!-- Subtle intelligence constellation arcs -->
+  <ellipse cx="600" cy="112" rx="340" ry="76" stroke="#292630" stroke-width="1" stroke-dasharray="4 6" opacity="0.7"/>
+  <ellipse cx="600" cy="112" rx="220" ry="48" stroke="#FF592E" stroke-opacity="0.22" stroke-width="1"/>
+  <circle cx="600" cy="108" r="165" fill="url(#hero-iris-aura)"/>
+
+  <!-- Left & right telemetry lines -->
+  <line x1="160" y1="108" x2="505" y2="108" stroke="url(#hero-holo-line)" stroke-width="1.2" opacity="0.65"/>
+  <line x1="695" y1="108" x2="1040" y2="108" stroke="url(#hero-holo-line)" stroke-width="1.2" opacity="0.65"/>
+  <circle cx="295" cy="108" r="3" fill="#FF3046" opacity="0.8"/>
+  <circle cx="420" cy="108" r="3" fill="#FFAA32" opacity="0.85"/>
+  <circle cx="780" cy="108" r="3" fill="#FFAA32" opacity="0.85"/>
+  <circle cx="905" cy="108" r="3" fill="#FF3046" opacity="0.8"/>
+
+  <!-- Authoritative ARGUS eye emblem (scaled 2.2x centered at 600, 108) -->
+  <g transform="translate(529.6, 37.6) scale(2.2)">
+    <path d="M3.5 32C14 16 22.8 13 32 13C41.2 13 50 16 60.5 32C50 48 41.2 51 32 51C22.8 51 14 48 3.5 32Z"
+          fill="url(#hero-sclera-bg)" stroke="url(#hero-holo-stroke)" stroke-width="2.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+    <path d="M8 32C15 21.5 21.2 18 27.5 17.2C22.8 21.5 20.4 26.4 20.4 32C20.4 37.6 22.8 42.5 27.5 46.8C21.2 46 15 42.5 8 32Z"
+          fill="url(#hero-wing-left)" opacity="0.94"/>
+    <path d="M56 32C49 21.5 42.8 18 36.5 17.2C41.2 21.5 43.6 26.4 43.6 32C43.6 37.6 41.2 42.5 36.5 46.8C42.8 46 49 42.5 56 32Z"
+          fill="url(#hero-wing-right)" opacity="0.94"/>
+    <path d="M11 25.5C18 18.2 24.8 16.3 32 16.3C39.2 16.3 46 18.2 53 25.5"
+          stroke="url(#hero-lid-glint)" stroke-width="1.15" stroke-linecap="round"/>
+    <path d="M11 38.5C18 45.8 24.8 47.7 32 47.7C39.2 47.7 46 45.8 53 38.5"
+          stroke="url(#hero-lid-glint)" stroke-width="1.15" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="11.4" fill="url(#hero-iris-grad)" stroke="#FFF0B4" stroke-width="1.35"/>
+    <circle cx="32" cy="32" r="8.6" stroke="#FF592E" stroke-opacity="0.45" stroke-width="0.9"/>
+    <circle cx="32" cy="32" r="5.1" fill="#07080C" stroke="#FFD15C" stroke-opacity="0.7" stroke-width="0.95"/>
+    <circle cx="34.2" cy="29.7" r="1.45" fill="#FFF0B4"/>
+  </g>
+
+  <!-- ARGUS Holographic Wordmark -->
+  <text x="612" y="232" text-anchor="middle" fill="url(#hero-wordmark)" font-family="'Space Grotesk','Manrope','Segoe UI',system-ui,sans-serif" font-size="60" font-weight="700" letter-spacing="22">ARGUS</text>
+
+  <!-- Holographic divider & tagline -->
+  <line x1="220" y1="258" x2="980" y2="258" stroke="url(#hero-holo-line)" stroke-width="1.2"/>
+  <text x="600" y="290" text-anchor="middle" fill="#F5F2F1" font-family="'Space Grotesk','Manrope','Segoe UI',system-ui,sans-serif" font-size="16" font-weight="600" letter-spacing="5.5">SEE THE CONNECTIONS. FOLLOW THE EVIDENCE.</text>
+  <text x="600" y="316" text-anchor="middle" fill="#A6A3AA" font-family="ui-monospace,'JetBrains Mono','DM Mono',monospace" font-size="11.5" letter-spacing="2.2">LOCAL-FIRST EVIDENCE-LED OSINT INTELLIGENCE WORKSPACE</text>
+</svg>

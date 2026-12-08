@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.collectors.base import CollectionResult
 from app.collectors.registry import COLLECTORS, collectors_for
 from app.core.database import SessionLocal
+from app.core.logging import get_logger
 from app.models import Entity, Investigation, InvestigationTask, ModuleRun, ProviderCache
 from app.services.analysis import refresh_investigation_summary
 from app.services.contradictions import detect_contradictions
@@ -26,6 +27,7 @@ from app.services.task_queue import LeaseHeartbeat, TaskLeaseLost, claim_next_ta
 
 _HOST_LAST_CALL: dict[str, float] = {}
 _RATE_LOCK = threading.Lock()
+_log = get_logger("runner")
 
 
 def _now() -> datetime:
@@ -162,6 +164,7 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
         investigation.status = "running"
         investigation.paused_at = None
         db.commit()
+        _log.info("investigation started", extra={"structured": {"investigation_id": investigation_id, "mode": investigation.mode, "max_hops": limits["max_hops"]}})
         event_bus.publish(investigation_id, "investigation.started", {"mode": investigation.mode, "max_hops": limits["max_hops"]}, db=db)
 
         failed = 0
@@ -303,6 +306,7 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
                         run.finished_at = _now()
                     db.commit()
                     failed += 1
+                    _log.warning("collector task failed", extra={"structured": {"investigation_id": investigation_id, "module_id": collector.module_id, "error": err_text[:200]}})
                     event_bus.publish(investigation_id, "task.failed", {"task_id": task.id if task else None, "module_id": collector.module_id, "error": err_text}, db=db)
 
         db.refresh(investigation)

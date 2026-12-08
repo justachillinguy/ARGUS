@@ -22,8 +22,8 @@ MODULE_PRIORITY = {
     "domain.rdap": 95,
     "domain.tls": 92,
     "domain.ct": 88,
-    "domain.web_metadata": 85,
-    "domain.email_dns": 82,
+    "web.metadata": 85,
+    "email.dns": 94,
     "network.rdap": 95,
     "ip.geolocation": 94,
     "ip.internetdb": 92,
@@ -31,7 +31,6 @@ MODULE_PRIORITY = {
     "threat.vuln_intel": 72,
     "ip.ports": 75,
     "network.asn": 92,
-    "email.dns": 94,
     "email.breaches": 95,
     "breach.universal": 92,
     "email.platforms": 90,
@@ -53,11 +52,10 @@ MODULE_PRIORITY = {
     "org.public_profile": 88,
     "web.social": 82,
     "web.footprint": 78,
-    "web.discovery": 70,
+    "web.mentions": 74,
     "name.identity": 92,
-    "name.social_search": 86,
+    "social.search": 86,
     "apps.store": 76,
-    "domain.ip_catalog": 74,
 }
 
 # Map discovered entity types -> follow-up collectors and target types

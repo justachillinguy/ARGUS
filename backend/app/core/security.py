@@ -77,3 +77,18 @@ def get_current_user(
     if user.must_change_password and request.url.path not in {"/api/v1/auth/change-password", "/api/v1/auth/me"}:
         raise HTTPException(status_code=403, detail="Password change required before using ARGUS")
     return user
+def resolve_bearer_user(db: Session, *, authorization: str | None = None, request_path: str = "") -> User:
+    raw = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        raw = authorization.split(" ", 1)[1].strip()
+    if not raw:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    payload = decode_access_token(raw)
+    user = db.query(User).filter(User.id == int(payload["sub"]), User.is_active.is_(True)).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="User is not available")
+    if int(payload.get("ver", 0)) != user.auth_token_version:
+        raise HTTPException(status_code=401, detail="Session was rotated; sign in again")
+    if user.must_change_password and request_path not in {"/api/v1/auth/change-password", "/api/v1/auth/me"}:
+        raise HTTPException(status_code=403, detail="Password change required before using ARGUS")
+    return user

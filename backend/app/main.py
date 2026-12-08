@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import time
 from typing import Any
 import uuid
 
@@ -22,19 +23,20 @@ from sqlalchemy.orm import Session
 
 from app.collectors.apps_catalog import important_app_categories, search_important_apps
 from app.collectors.apps_osint import (
-    annotate_catalog_row, fetch_live_play_app, lookup_public_app, play_catalog_stats,
+    annotate_catalog_row, fetch_live_play_app, lookup_local_app, lookup_public_app, play_catalog_stats,
     search_all_play_store, search_play_catalog,
 )
 from app.collectors.base import CollectionResult, entity as make_entity, evidence as make_evidence
-from app.collectors.registry import public_module_catalog
+from app.collectors.registry import COLLECTORS, public_module_catalog
 from app.collectors.safe_http import SafeFetchError
 from app.services.breach_intel import build_breach_remediation
 from app.services.ip_classification import classify_public_ip
 from app.services.probability import probability_assessment
 from app.core.config import settings
 from app.core.database import SessionLocal, engine, get_db
+from app.core.logging import configure_logging, get_logger
 from app.core.migrations import migrate_schema
-from app.core.security import create_access_token, get_current_user, hash_password, verify_password
+from app.core.security import create_access_token, get_current_user, hash_password, resolve_bearer_user, verify_password
 from app.models import (
     AITaskPrompt, AnalystAnnotation, AuditLog, ChangeEvent, CollectionMember, Contradiction, Entity,
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
@@ -93,8 +95,12 @@ from app.services.google_owner import (
 )
 
 
+_log = get_logger("api")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    configure_logging()
     migrate_schema(engine)
     with SessionLocal() as db:
         if settings.argus_bootstrap_default_admin and db.query(User).count() == 0:
@@ -105,12 +111,15 @@ async def lifespan(_app: FastAPI):
             db.refresh(bootstrap)
             audit(db, bootstrap, "auth.default_bootstrap", "user", bootstrap.id,
                   {"username": "argus", "password_change_required": True})
-        recover_interrupted_tasks(db)
+        recovered = recover_interrupted_tasks(db)
+        if recovered:
+            _log.info("recovered interrupted tasks on startup", extra={"structured": {"recovered": recovered}})
+    _log.info("ARGUS API ready", extra={"structured": {"environment": settings.environment}})
     yield
 
 
 app = FastAPI(
-    title="ARGUS OSINT API",
+    title=settings.app_name,
     version="0.2.0",
     description="Adaptive, evidence-bound OSINT intelligence platform",
     docs_url="/docs" if settings.environment != "production" else None,
@@ -130,7 +139,14 @@ if "*" not in settings.trusted_host_list:
 
 @app.middleware("http")
 async def security_headers(request, call_next):
+    started = time.perf_counter()
     response = await call_next(request)
+    duration_ms = round((time.perf_counter() - started) * 1000, 2)
+    if request.url.path.startswith("/api") and request.url.path != "/api/health":
+        _log.info(
+            "api request",
+            extra={"structured": {"method": request.method, "path": request.url.path, "status": response.status_code, "duration_ms": duration_ms}},
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -277,7 +293,7 @@ def serialize_investigation(record: Investigation, entities_count: int = 0, evid
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "argus-api", "version": app.version}
+    return {"status": "ok", "service": "argus-api", "name": settings.app_name, "version": app.version}
 
 
 @app.get("/api/v1/auth/status")
@@ -570,32 +586,146 @@ def google_oauth_collect(
 @app.get("/api/v1/dashboard")
 def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     investigations = db.query(Investigation).filter(Investigation.owner_id == user.id, Investigation.is_hidden.is_(False))
-    investigation_ids = [item.id for item in investigations.all()]
+    inv_rows = investigations.all()
+    inv_by_id = {item.id: item for item in inv_rows}
+    investigation_ids = list(inv_by_id.keys())
+    ai_configured = bool(
+        (settings.openai_compatible_base_url and settings.openai_compatible_model)
+        or (settings.anthropic_api_key and settings.anthropic_model)
+        or settings.ollama_model
+    )
+    source_summary = {
+        "registered_collectors": len(COLLECTORS),
+        "ai_configured": ai_configured,
+        "google_oauth_ready": settings.google_owner_oauth_ready,
+        "hibp_configured": bool(settings.hibp_api_key),
+        "nvd_configured": bool(settings.nvd_api_key),
+        "abusech_configured": bool(settings.abusech_auth_key),
+        "searxng_configured": bool(settings.searxng_url),
+    }
     if not investigation_ids:
         return {
             "active_investigations": 0, "completed_investigations": 0, "entities": 0, "evidence": 0,
+            "relationships_count": 0,
             "high_confidence_relationships": 0, "unresolved_contradictions": 0, "change_events": 0,
             "active_hypotheses": 0, "pending_resolutions": 0, "recent_activity": [],
             "module_runs": {"completed": 0, "failed": 0, "running": 0},
+            "task_queue": {"queued": 0, "running": 0, "failed": 0},
+            "agent_activity": {"total_prompts": 0, "pending_prompts": 0, "executed_prompts": 0, "approved_prompts": 0, "recent_prompts": []},
+            "recent_findings": [],
+            "pending_resolution_items": [],
+            "recent_failed_runs": [],
+            "recent_graph_changes": [],
+            "source_summary": source_summary,
         }
     active = investigations.filter(Investigation.status.in_(["pending", "running", "paused"])).count()
     completed = investigations.filter(Investigation.status == "completed").count()
     entities_count = db.query(Entity).filter(Entity.investigation_id.in_(investigation_ids)).count()
     evidence_count = db.query(Evidence).filter(Evidence.investigation_id.in_(investigation_ids)).count()
+    relationships_count = db.query(Relationship).filter(Relationship.investigation_id.in_(investigation_ids)).count()
     high_conf_rels = db.query(Relationship).filter(Relationship.investigation_id.in_(investigation_ids), Relationship.confidence >= 0.8).count()
     unresolved_contras = db.query(Contradiction).filter(Contradiction.investigation_id.in_(investigation_ids), Contradiction.status == "unresolved").count()
-    change_events = db.query(ChangeEvent).filter(ChangeEvent.investigation_id.in_(investigation_ids)).count()
+    change_events_q = db.query(ChangeEvent).filter(ChangeEvent.investigation_id.in_(investigation_ids))
+    change_events = change_events_q.count()
     active_hyps = db.query(Hypothesis).filter(Hypothesis.investigation_id.in_(investigation_ids), Hypothesis.status == "active").count()
-    pending_res = db.query(EntityResolution).filter(EntityResolution.investigation_id.in_(investigation_ids), EntityResolution.decision_state == "proposed").count()
+    pending_res_q = db.query(EntityResolution).filter(EntityResolution.investigation_id.in_(investigation_ids), EntityResolution.decision_state == "proposed")
+    pending_res = pending_res_q.count()
     runs = db.query(ModuleRun).filter(ModuleRun.investigation_id.in_(investigation_ids))
     run_stats = {status_name: runs.filter(ModuleRun.status == status_name).count() for status_name in ["completed", "failed", "running"]}
+    tasks_q = db.query(InvestigationTask).filter(InvestigationTask.investigation_id.in_(investigation_ids))
+    task_queue = {
+        "queued": tasks_q.filter(InvestigationTask.status == "queued").count(),
+        "running": tasks_q.filter(InvestigationTask.status == "running").count(),
+        "failed": tasks_q.filter(InvestigationTask.status.in_(["failed", "dead_letter"])).count(),
+    }
+    prompts_q = db.query(AITaskPrompt).filter(AITaskPrompt.investigation_id.in_(investigation_ids))
+    recent_prompts = [
+        {
+            "id": p.id,
+            "investigation_id": p.investigation_id,
+            "investigation_title": inv_by_id[p.investigation_id].title if p.investigation_id in inv_by_id else f"#{p.investigation_id}",
+            "title": p.title,
+            "status": p.status,
+            "execution_mode": p.execution_mode,
+            "executed_by": p.executed_by,
+            "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+        }
+        for p in prompts_q.order_by(AITaskPrompt.updated_at.desc()).limit(6).all()
+    ]
+    agent_activity = {
+        "total_prompts": prompts_q.count(),
+        "pending_prompts": prompts_q.filter(AITaskPrompt.status == "pending").count(),
+        "executed_prompts": prompts_q.filter(AITaskPrompt.status == "executed").count(),
+        "approved_prompts": prompts_q.filter(AITaskPrompt.status == "approved").count(),
+        "recent_prompts": recent_prompts,
+    }
+    recent_findings = [
+        {
+            "id": ent.id,
+            "investigation_id": ent.investigation_id,
+            "investigation_title": inv_by_id[ent.investigation_id].title if ent.investigation_id in inv_by_id else f"#{ent.investigation_id}",
+            "type": ent.entity_type,
+            "value": ent.value,
+            "label": ent.label or ent.value,
+            "confidence": ent.confidence,
+            "source_count": ent.source_count or 1,
+            "last_seen": ent.last_seen.isoformat() if ent.last_seen else None,
+        }
+        for ent in (
+            db.query(Entity)
+            .filter(Entity.investigation_id.in_(investigation_ids), Entity.is_primary_target.is_(False), Entity.confidence >= 0.75)
+            .order_by(Entity.confidence.desc(), Entity.last_seen.desc())
+            .limit(8)
+            .all()
+        )
+    ]
+    pending_res_rows = pending_res_q.order_by(EntityResolution.confidence.desc()).limit(6).all()
+    res_entity_ids = {r.source_entity_id for r in pending_res_rows} | {r.target_entity_id for r in pending_res_rows}
+    res_entities = {e.id: e for e in db.query(Entity).filter(Entity.id.in_(list(res_entity_ids))).all()} if res_entity_ids else {}
+    pending_resolution_items = [
+        {
+            "id": r.id,
+            "investigation_id": r.investigation_id,
+            "investigation_title": inv_by_id[r.investigation_id].title if r.investigation_id in inv_by_id else f"#{r.investigation_id}",
+            "classification": r.classification,
+            "confidence": r.confidence,
+            "source_value": res_entities[r.source_entity_id].value if r.source_entity_id in res_entities else "?",
+            "target_value": res_entities[r.target_entity_id].value if r.target_entity_id in res_entities else "?",
+        }
+        for r in pending_res_rows
+    ]
+    recent_failed_runs = [
+        {
+            "id": r.id,
+            "investigation_id": r.investigation_id,
+            "investigation_title": inv_by_id[r.investigation_id].title if r.investigation_id in inv_by_id else f"#{r.investigation_id}",
+            "module_id": r.module_id,
+            "target_value": r.target_value,
+            "error_message": r.error_message,
+            "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+        }
+        for r in runs.filter(ModuleRun.status == "failed").order_by(ModuleRun.id.desc()).limit(8).all()
+    ]
+    recent_graph_changes = [
+        {
+            "id": ch.id,
+            "investigation_id": ch.investigation_id,
+            "investigation_title": inv_by_id[ch.investigation_id].title if ch.investigation_id in inv_by_id else f"#{ch.investigation_id}",
+            "change_type": ch.change_type,
+            "severity": ch.severity,
+            "summary": ch.summary,
+            "detected_at": ch.detected_at.isoformat() if ch.detected_at else None,
+        }
+        for ch in change_events_q.order_by(ChangeEvent.detected_at.desc()).limit(8).all()
+    ]
     recent = investigations.order_by(Investigation.updated_at.desc()).limit(6).all()
-    activity = [{"id": r.id, "title": r.title, "target": r.target, "status": r.status, "mode": r.mode, "updated_at": r.updated_at.isoformat() if r.updated_at else None} for r in recent]
+    activity = [{"id": r.id, "title": r.title, "target": r.target, "target_type": r.target_type, "status": r.status, "mode": r.mode, "updated_at": r.updated_at.isoformat() if r.updated_at else None} for r in recent]
     return {
         "active_investigations": active,
         "completed_investigations": completed,
         "entities": entities_count,
         "evidence": evidence_count,
+        "relationships_count": relationships_count,
         "high_confidence_relationships": high_conf_rels,
         "unresolved_contradictions": unresolved_contras,
         "change_events": change_events,
@@ -603,6 +733,13 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
         "pending_resolutions": pending_res,
         "recent_activity": activity,
         "module_runs": run_stats,
+        "task_queue": task_queue,
+        "agent_activity": agent_activity,
+        "recent_findings": recent_findings,
+        "pending_resolution_items": pending_resolution_items,
+        "recent_failed_runs": recent_failed_runs,
+        "recent_graph_changes": recent_graph_changes,
+        "source_summary": source_summary,
     }
 
 
@@ -1120,7 +1257,7 @@ def create_investigation(payload: InvestigationCreate, db: Session = Depends(get
         entity_count += 1
 
     db.commit()
-    audit(db, user, "investigation.create", "investigation", record.id, {"target_type": payload.target_type, "mode": payload.mode, "targets_count": entity_count})
+    audit(db, user, "investigation.create", "investigation", record.id, {"target_type": resolved_target_type, "mode": payload.mode, "targets_count": entity_count})
     return serialize_investigation(record, entity_count, 0, 0)
 
 
@@ -1354,7 +1491,7 @@ def delete_investigation(investigation_id: int, db: Session = Depends(get_db), u
     for model in (
         ExtractedAttribute, IntelligenceRecord, AITaskPrompt, AnalystAnnotation, ChangeEvent,
         InvestigationSnapshot, Contradiction, Hypothesis, CollectionMember, MonitoringSchedule,
-        InvestigationSummary, InvestigationTask, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
+        InvestigationSummary, InvestigationTask, InvestigationEvent, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
     ):
         db.query(model).filter_by(investigation_id=record.id).delete(synchronize_session=False)
     db.delete(record)
@@ -1455,15 +1592,37 @@ def cancel_investigation(investigation_id: int, db: Session = Depends(get_db), u
     return {"status": "cancelled"}
 
 
+@contextmanager
+def _ephemeral_db():
+    """Open a short-lived DB session (honoring get_db test overrides) without pinning pool slots across SSE lifetimes."""
+    override = app.dependency_overrides.get(get_db)
+    if override is not None:
+        gen = override()
+        db = next(gen)
+        try:
+            yield db
+        finally:
+            try:
+                next(gen)
+            except StopIteration:
+                pass
+        return
+    with SessionLocal() as db:
+        yield db
+
+
 @app.get("/api/v1/investigations/{investigation_id}/events")
 async def stream_investigation_events(
     investigation_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    request: Request,
+    authorization: str | None = Header(default=None),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     after_id: int = Query(default=0, ge=0),
 ):
-    owned_investigation(db, user, investigation_id)
+    # Validate bearer auth & ownership with a short-lived session so the SSE stream never pins a DB connection.
+    with _ephemeral_db() as db:
+        user = resolve_bearer_user(db, authorization=authorization, request_path=request.url.path)
+        owned_investigation(db, user, investigation_id)
     try:
         header_cursor = int(last_event_id or 0)
         if header_cursor < 0:
@@ -1478,7 +1637,8 @@ async def stream_investigation_events(
         nonlocal cursor
         try:
             while True:
-                replay = recent_persisted_events(db, investigation_id, after_id=cursor, limit=200)
+                with _ephemeral_db() as replay_db:
+                    replay = recent_persisted_events(replay_db, investigation_id, after_id=cursor, limit=200)
                 if replay:
                     for past in replay:
                         cursor = max(cursor, int(past.get("id") or 0))
@@ -1497,22 +1657,6 @@ async def stream_investigation_events(
             event_bus.unsubscribe(investigation_id, queue)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-
-@app.delete("/api/v1/investigations/{investigation_id}", status_code=204)
-def delete_investigation(investigation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    record = owned_investigation(db, user, investigation_id)
-    title = record.title
-    for model in (
-        AnalystAnnotation, ChangeEvent, CollectionMember, Contradiction, EntityResolution,
-        Hypothesis, InvestigationSnapshot, InvestigationTarget, InvestigationTask, InvestigationEvent,
-        ModuleRun, MonitoringSchedule, InvestigationSummary, Evidence, Relationship, Entity,
-    ):
-        db.query(model).filter_by(investigation_id=record.id).delete(synchronize_session=False)
-    db.delete(record)
-    db.commit()
-    audit(db, user, "investigation.delete", "investigation", investigation_id, {"title": title})
-    return Response(status_code=204)
 
 
 @app.get("/api/v1/investigations/{investigation_id}/graph")
@@ -1904,9 +2048,17 @@ def import_play_apps(
 
     res = CollectionResult()
     imported: list[dict] = []
+    live_lookup_count = 0
     for raw_name in unique_apps:
-        matches = lookup_public_app(raw_name, limit=1)
-        info = matches[0] if matches else {"name": raw_name, "source": "Google Play Library Import"}
+        local_hit = lookup_local_app(raw_name)
+        if local_hit:
+            info = local_hit
+        elif live_lookup_count < 10:
+            live_lookup_count += 1
+            matches = lookup_public_app(raw_name, limit=1)
+            info = matches[0] if matches else {"name": raw_name, "source": "Google Play Library Import"}
+        else:
+            info = {"name": raw_name, "source": "Google Play Library Import"}
         app_name = info.get("name") or raw_name
         if "." in raw_name and " " not in raw_name and not info.get("play_url"):
             info["play_package"] = raw_name
@@ -2377,6 +2529,7 @@ def report_pdf(investigation_id: int, redact: bool = Query(False), entity_type: 
 @app.get("/api/v1/entities")
 def global_entities(
     limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     entity_type: str | None = Query(None),
     min_confidence: float = Query(0.0, ge=0.0, le=1.0),
     db: Session = Depends(get_db),
@@ -2384,13 +2537,19 @@ def global_entities(
 ):
     owned_ids = [item.id for item in db.query(Investigation.id).filter_by(owner_id=user.id).all()]
     if not owned_ids:
-        return {"items": [], "total": 0}
+        return {"items": [], "total": 0, "limit": limit, "offset": offset}
     query = db.query(Entity).filter(Entity.investigation_id.in_(owned_ids), Entity.confidence >= min_confidence)
     if entity_type:
         query = query.filter(Entity.entity_type == entity_type)
     query = query.order_by(Entity.last_seen.desc())
     total = query.count()
-    return {"items": [{**serialize_entity(item), "investigation_id": item.investigation_id} for item in query.limit(limit).all()], "total": total}
+    items = query.offset(offset).limit(limit).all()
+    return {
+        "items": [{**serialize_entity(item), "investigation_id": item.investigation_id} for item in items],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @app.get("/api/v1/users")
@@ -2431,6 +2590,21 @@ frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if (frontend_dist / "assets").exists():
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
+    _STATIC_ROOT_FILES = {
+        "argus-mark.svg": "image/svg+xml",
+        "argus-logo.svg": "image/svg+xml",
+        "favicon.ico": "image/x-icon",
+        "favicon-16x16.png": "image/png",
+        "favicon-32x32.png": "image/png",
+        "apple-touch-icon.png": "image/png",
+        "icon-64.png": "image/png",
+        "icon-128.png": "image/png",
+        "icon-192.png": "image/png",
+        "icon-256.png": "image/png",
+        "icon-512.png": "image/png",
+        "manifest.webmanifest": "application/manifest+json",
+    }
+
     @app.get("/", include_in_schema=False)
     def frontend_index():
         return FileResponse(frontend_dist / "index.html")
@@ -2439,4 +2613,8 @@ if (frontend_dist / "assets").exists():
     def frontend_fallback(full_path: str):
         if full_path.startswith("api/") or full_path.startswith("docs") or full_path.startswith("openapi.json"):
             raise HTTPException(status_code=404, detail="Not found")
+        if full_path in _STATIC_ROOT_FILES:
+            candidate = frontend_dist / full_path
+            if candidate.is_file():
+                return FileResponse(candidate, media_type=_STATIC_ROOT_FILES[full_path])
         return FileResponse(frontend_dist / "index.html")
