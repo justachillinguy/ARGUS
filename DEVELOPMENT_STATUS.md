@@ -4,6 +4,15 @@ Last updated: 2026-12-07
 
 > **Current first-release readiness work:** branch `arena/1a648af4-argus` is under active audit. This document includes older, dated delivery notes from prior branch snapshots; those branch names, test counts, and dependency states are historical unless repeated below. The source of truth for release gates is [`docs/FIRST_RELEASE_AUDIT.md`](docs/FIRST_RELEASE_AUDIT.md).
 
+## ARGUS 6.0 final audit and implementation slice — 2026-12-07
+
+- Re-fetched/pruned repository refs and fast-forwarded the active `arena/1a648af4-argus` branch to latest `origin/main` (`115d32d`, merge of PR #12); no GitHub Actions workflow is present or used.
+- Added `docs/ARGUS_6_FINAL_AUDIT.md` with source/test-backed current capabilities, broken/partial/provider-dependent behavior, security/operations/performance/deployment blockers, and testing gaps.
+- Fixed target type persistence for primary targets promoted from domain input to URL; the investigation, `InvestigationTarget` and seed entity now use one resolved type in one transaction. Added API regression assertions.
+- Vercel frontend config now uses `npm ci` and gates deployment on `npm test && npm run build` (which includes `tsc -b`). Added `scripts/release_check.sh`, a strict local/manual check that requires Python SCA and repeats focused security, portability, graph, search and task-lifecycle suites. It verifies the Vercel config and does not invoke GitHub Actions.
+- Verification: `./scripts/release_check.sh` passed — backend **141 passed**, focused backend suites **45 passed**, frontend **15 passed**, TypeScript/Vite build passed, npm audit **0 vulnerabilities**, pip-audit **no known vulnerabilities**. One existing Starlette/httpx TestClient deprecation warning. Shell syntax and Vercel JSON/config checks passed.
+- Not run: Docker/Compose, PostgreSQL migrations/runtime, SearXNG health/API, actual Vercel Preview/Production, live providers, browser E2E, viewport/accessibility matrix, and backup/restore. No Vercel project/backend URL or production deployment is claimed. Release remains **NO-GO**.
+
 ## Current first-release follow-up — 2026-12-07
 
 - Removed active GitHub Actions workflow definitions and the unused workflow template. No GitHub Actions are used; `scripts/check.sh` is the local/manual verification path.

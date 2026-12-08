@@ -1,7 +1,7 @@
 # ARGUS first-release readiness audit
 
 **Current audit date:** 2026-12-07 UTC
-**Current checkout:** `arena/1a648af4-argus` at `37a49c5e3f4c388a14e3884b8c34bca93325346e` (same as `origin/main` at audit time); this product-completion pass adds bounded SSE queue-overflow handling and an explicit completion checklist. No deployment or release action was taken.
+**Current checkout:** active branch `arena/1a648af4-argus`, audited base `115d32d0ab0e2abaa63f22339a3b63c675ec916f` (latest `origin/main` at audit time); current working changes are under review. This slice adds target-type consistency, a strict local release-check script, and a Vercel frontend test gate. No deployment or release action was taken.
 **Decision: NO-GO for a public `v1.0.0` release, production promotion, or legal license assertion.** This is a code/documentation readiness review, not a legal opinion, penetration test, WCAG certification, provider-availability survey, or successful deployment report.
 
 ## Executive status
@@ -12,9 +12,9 @@ There are **no active GitHub Actions workflows**. The user's deployment preferen
 
 ## Current implementation and verification snapshot
 
-Final branch-local verification was run after the portability, frontend, Vercel, SSE queue-saturation, and documentation changes. Historical test results in other audit/status documents describe earlier commits and are not proof for this checkout.
+Final branch-local verification was run after the target-type, Vercel gate, release-check script, and documentation changes. Historical test results in other audit/status documents describe earlier commits and are not proof for this checkout.
 
-- `PATH=backend/.venv/bin:$PATH ./scripts/check.sh`: backend `compileall` passed; full Python 3.11 suite **141 passed, 1 Starlette/httpx deprecation warning**. Frontend clean `npm ci` passed; `npm audit --audit-level=moderate` found **0 vulnerabilities**; frontend **15 passed across 3 files**; TypeScript and Vite production build passed.
+- `./scripts/release_check.sh`: backend `compileall` passed; full Python 3.11 suite **141 passed**; focused security, safe-HTTP, config, target, portability, graph, search and lifecycle suites **45 passed**; one Starlette/httpx deprecation warning. Frontend clean `npm ci` passed; `npm audit --audit-level=moderate` found **0 vulnerabilities**; frontend **15 passed across 3 files**; TypeScript and Vite production build passed.
 - `pip-audit -r backend/requirements.lock`: **No known vulnerabilities found** (pip-audit 2.10.1 run on 2026-12-07). Scanner coverage and advisories can change; re-run at release time.
 - Latest Vite build: main JS chunk **232.14 kB minified / 75.58 kB gzip**; graph page **217.53 kB / 70.96 kB gzip**. This is build output, not measured browser performance.
 - `frontend/vercel.json` parsed as valid JSON. No Vercel project, preview, backend, Docker/Compose, PostgreSQL, browser E2E, accessibility, backup/restore, or live provider validation was performed.

@@ -1084,13 +1084,15 @@ def create_investigation(payload: InvestigationCreate, db: Session = Depends(get
         scope_json=json.dumps({"notes": payload.scope_notes, "authorization_confirmed": payload.authorization_confirmed}),
     )
     db.add(record)
-    db.commit()
-    db.refresh(record)
+    db.flush()
 
-    db.add(InvestigationTarget(investigation_id=record.id, target_type=payload.target_type, target=target, normalized_target=target.lower(), is_primary=True))
-    db.add(Entity(investigation_id=record.id, entity_type=payload.target_type, value=target, normalized_value=target.lower(), label=target, data_json="{}", confidence=1.0, is_primary_target=True))
+    # Persist the resolved type consistently: a domain input containing a path may
+    # be safely promoted to a URL by resolve_target_input(). Keep the investigation,
+    # primary target and seed entity in one transaction to avoid orphan workspaces.
+    db.add(InvestigationTarget(investigation_id=record.id, target_type=resolved_target_type, target=target, normalized_target=target.lower(), is_primary=True))
+    db.add(Entity(investigation_id=record.id, entity_type=resolved_target_type, value=target, normalized_value=target.lower(), label=target, data_json="{}", confidence=1.0, is_primary_target=True))
 
-    seen_targets = {(payload.target_type, target.lower())}
+    seen_targets = {(resolved_target_type, target.lower())}
     entity_count = 1
     for stype, starget in normalized_secondaries:
         if (stype, starget.lower()) in seen_targets:

@@ -10,7 +10,7 @@
 
 ### Windows, macOS, or Linux — native development
 
-Install Python 3.11, Node.js `^20.19.0 || >=22.12.0`, and npm. In one terminal:
+Install Python 3.11, Node.js `^22.12.0`, and npm. In one terminal:
 
 ```bash
 cd backend
@@ -73,13 +73,9 @@ Investigation material can be sensitive. Local database files and upload media a
 
 ## Validation — no GitHub Actions
 
-This repository intentionally has **no active GitHub Actions workflows**. For local/manual verification, install the required backend/frontend dependencies and run:
+This repository intentionally has **no active GitHub Actions workflows**. For local/manual developer checks, run `./scripts/check.sh`. Before release-candidate review, install pytest and `pip-audit` in the backend virtual environment and run `./scripts/release_check.sh`; it fails if the required Python scanner is missing and adds focused security, portability, graph, search and lifecycle test suites. Vercel native Git integration runs the frontend `npm test && npm run build` gate only; it does not execute backend tests or deploy the API.
 
-```bash
-./scripts/check.sh
-```
-
-The script runs Python compile/tests, an optional `pip-audit` check when installed, `npm ci`, `npm audit`, frontend tests, and a production build. It does not validate Docker runtime, a live provider, deployment, backup/restore, browser E2E, screen readers, or WCAG conformance. See [contributing](CONTRIBUTING.md).
+These scripts do not validate Docker runtime, a live provider, a Vercel deployment, backup/restore, browser E2E, screen readers, or WCAG conformance. See [contributing](CONTRIBUTING.md).
 
 ## Project documentation
 
@@ -89,6 +85,7 @@ The script runs Python compile/tests, an optional `pip-audit` check when install
 - [Feature inventory](docs/FEATURE_INVENTORY.md)
 - [Product-completion checklist and acceptance criteria](docs/PRODUCT_COMPLETION_CHECKLIST.md)
 - [Repository audit](docs/AUDIT.md)
+- [ARGUS 6.0 final production-readiness audit](docs/ARGUS_6_FINAL_AUDIT.md)
 - [First-release audit / NO-GO gates](docs/FIRST_RELEASE_AUDIT.md)
 - [Security, privacy, and operational safeguards](docs/SECURITY.md)
 - [Termux install and operations](docs/TERMUX.md)

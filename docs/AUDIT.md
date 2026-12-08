@@ -96,7 +96,7 @@ The initial implementation audit's first test invocation could not run because t
 - AI mode includes analyst calls and approval-oriented task prompts. It is not the bounded, autonomous multi-agent execution system described in the request. A future agent loop needs explicit time/call/cost/concurrency budgets and human gates.
 - Dashboard metrics are database-backed, but provider health, current job queue depth, latency/failure trends and live search activity are not established as real system health data.
 - CSV/JSON/HTML/Markdown/PDF routes exist; PDF is a small custom text PDF renderer and is not a styled, paginated professional report engine. Validate report redaction and formula-injection protection on every export.
-- Frontend has two Vitest files and no configured browser E2E/visual regression suite. Workspace, settings, provider failure states and the full run lifecycle need workflow coverage.
+- Frontend has three Vitest files (15 test cases) and no configured browser E2E/visual regression suite. Workspace, settings, provider failure states and the full run lifecycle need workflow coverage.
 
 ## Existing environment configuration
 
