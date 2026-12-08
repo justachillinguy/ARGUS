@@ -1,137 +1,100 @@
-# ARGUS OSINT
+# ARGUS — Evidence-led OSINT workspace
 
-**ARGUS** is a local-first, evidence-led OSINT investigation workspace. This repository provides a runnable baseline with a React/TypeScript interface, FastAPI service, SQLAlchemy persistence, passive collection modules, entity correlation, graph data, audit trail, an evidence-bounded analyst and exportable reports.
+![ARGUS mark](frontend/public/argus-mark.svg)
 
-> **Scope note:** This is the first working foundation of the much larger master specification, not a claim that every enterprise feature is complete. Implemented functionality and outstanding work are tracked in `DEVELOPMENT_STATUS.md`.
+**ARGUS** is a local-first investigation workspace built with React/TypeScript, FastAPI, and SQLAlchemy. It organizes authorized public-source collection into investigations, entities, relationships, provenance-bearing evidence, analysis, graph exploration, and reports. SQLite supports a single-device setup; PostgreSQL is an optional Docker deployment.
 
-## Quick start — Termux
+> **Release status: NO-GO.** This is a working pre-release baseline, not a production-certified security product. Copyright ownership is not confirmed, the MIT license file still contains a deliberate rights-holder placeholder, and several security, legal, accessibility, browser, backup/restore, and deployment checks remain open. See the [first-release audit](docs/FIRST_RELEASE_AUDIT.md) and [release runbook](docs/RELEASE.md). No final release tag or public release is authorized.
 
-Download the ZIP as `ARGUS_OSINT.zip` into Android's Downloads folder, then paste this one-liner in Termux:
+## Start locally
 
-```bash
-pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
-```
+### Windows, macOS, or Linux — native development
 
-Open **http://127.0.0.1:8000** in your browser and create the first administrator account.
-
-After installation, use `argus` to start ARGUS. Other commands are `argus status`, `argus stop`, `argus restart` and `argus logs`.
-
-Detailed Android instructions: [`docs/TERMUX.md`](docs/TERMUX.md).
-
-## Desktop development
-
-Requirements: Python 3.11, Node.js `^20.19.0 || >=22.12.0`, npm. This repository is still in pre-release preparation; see [`docs/FIRST_RELEASE_AUDIT.md`](docs/FIRST_RELEASE_AUDIT.md) and [`docs/RELEASE.md`](docs/RELEASE.md) before any production deployment. Root `LICENSE` is an MIT template with a copyright-holder placeholder that must be resolved before public distribution; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Install Python 3.11, Node.js `^20.19.0 || >=22.12.0`, and npm. In one terminal:
 
 ```bash
-# Backend
 cd backend
 python -m venv .venv
-# Linux/macOS: source .venv/bin/activate
+# macOS/Linux: source .venv/bin/activate
 # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install --require-hashes -r requirements-dev.lock
-cp .env.example .env
+python -m pip install --require-hashes -r requirements-dev.lock
+cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
 
-# In another terminal
+In a second terminal:
+
+```bash
 cd frontend
 npm ci
 npm run dev
 ```
 
-Open the Vite URL (normally http://localhost:5173). The Vite development server proxies `/api` to FastAPI on port 8000. Create the initial admin account in the web interface.
+Open the Vite URL shown in the terminal (normally `http://localhost:5173`). The Vite development server proxies `/api` to the local FastAPI service. Create the first administrator account in the UI. See the [complete install guide](docs/INSTALL.md) for Windows shell details, bundled production build, configuration, Docker, upgrades, and troubleshooting.
 
-## Docker Compose
+### Android / Termux
 
-Docker is optional and is not required for Termux. For a local PostgreSQL deployment:
+ARGUS supports the existing local SQLite workflow in Termux. Install Termux packages, extract the repository archive, run `bash install.sh` from the extracted repository root, then use `argus` and open `http://127.0.0.1:8000`. Detailed, current steps and data paths are in [`docs/TERMUX.md`](docs/TERMUX.md). Termux is not a public Internet deployment.
+
+### Docker Compose
+
+The repository includes a PostgreSQL-backed Compose option. Set unique secrets and trusted host configuration in a private root `.env` before startup:
 
 ```bash
 cp .env.example .env
-# Replace all REPLACE_ME values; set TRUSTED_HOSTS to your proxy's public hostnames,
-# set CORS_ORIGINS to explicit HTTPS origins (or empty for same-origin), and configure TLS.
+# Edit .env: replace all REPLACE_ME values and set the actual host/CORS settings.
 docker compose config
 docker compose up --build -d
 ```
 
-Compose requires a unique `SECRET_KEY`, strong `POSTGRES_PASSWORD`, and explicit `TRUSTED_HOSTS`; production startup rejects placeholder secrets, wildcard hosts/CORS, default admin bootstrap, insecure CORS and long token lifetimes. The Compose deployment binds the application to `127.0.0.1:8000`; configure TLS at a trusted reverse proxy before any remote access. Docker/PostgreSQL production behavior and backup/restore remain unverified in this environment. The current task runner remains in-process; do not horizontally scale this baseline. See [`docs/RELEASE.md`](docs/RELEASE.md) for honest limits and the planned operator procedure.
+The API port binds to loopback by default. Add a trusted TLS reverse proxy before remote access. Docker/Compose, PostgreSQL, production migration behavior, and paired backup/restore have not been runtime-verified in this environment. The task runner is in-process and sequential; do not scale this configuration horizontally. See the [deployment runbook](docs/RELEASE.md).
 
-## What's implemented
+### Vercel frontend hosting
 
-- First-run admin registration, login and signed bearer sessions.
-- Owner-scoped investigation CRUD and admin-only user provisioning/audit log endpoints.
-- Domain, public IP and authorized email-domain investigation targets.
-- Passive DNS, RDAP domain/IP, certificate transparency, TLS certificate inspection, public homepage metadata/security headers, reverse DNS, and email MX/SPF/DMARC checks.
-- **Google Play Games, Live All-Play-Store Search, Gaming & 100+ Important Apps Registry:** Curated 100+ important platforms (Google Play Games, Steam, Discord, Roblox, Minecraft, Chess.com, Lichess, Spotify, Duolingo, GitHub, GitLab, HuggingFace, etc.) + 25,000+ verified Google Play package catalog + live Google Play Store search & package scraper (`GET /api/v1/apps/play-live` & `apps.store`) + 107 public username-profile checks + 14 direct email-source checks + optional HIBP v3 metadata lookup + deep GitHub collector (`github.deep`). Email-localpart handle results remain identity leads, and breach results never disclose password material. See [email OSINT capabilities, result semantics and password protections](docs/EMAIL_OSINT.md).
-- **Google public ecosystem & numeric identifier safeguards (`google.gaia`, `gaia` target type):** A GAIA-shaped number remains unverified input; it is never cross-mapped to Maps, Blogger, Play Developer, Play Games, YouTube channel IDs, or an OIDC subject. Optional owner-bound Google OAuth (`/api/v1/google/oauth/*`) retrieves the connected ARGUS user's verified OIDC profile; separately granted scopes enable the documented Play Games `players.get(me)` profile and, with explicit per-request consent, up to 100 events from that owner's primary Calendar. OAuth tokens are encrypted server-side. A separately scoped Workspace administrator can retrieve their Workspace customer ID/domain metadata (not Chat entity/activity data). Cover photos, profile edit time, account type, global played-games history, private Chat data, and Google+ data are not represented as available. See [Google owner OAuth configuration and field availability](docs/GOOGLE_OWNER_OAUTH.md). Existing investigation JSON/report and portability exports include persisted evidence.
-- **GHDB Dorks & Google OSINT Search Workbench (`/dorks`, `/api/v1/dorks*`, `dorks.osint_search`):** Exploit-DB GHDB category library + target-aware compiler + custom operator builder (`site:`, `inurl:`, `intitle:`, `intext:`, `filetype:`, exclusions) + lawful passive search index queries & direct search links without bypassing CAPTCHAs.
-- **Deep Social Post & Engagement Extractor (`social.deep_extract`) & Touch-Friendly Interactive Graph (`/graph`):** Extracts publicly available profiles, posts, captions, likes/reactions, comments, shares, reposts, hashtags, `@mentions`, and bio links across TikTok, Instagram, Bluesky, Reddit, Mastodon, YouTube, Dev.to, GitHub, Medium, Substack, Threads, Twitch, HuggingFace, and RSS feeds with transparent auth/anti-bot boundary reporting, paired with persistent node-drag positioning, pinch/wheel zoom, layout reset, and quick canvas controls.
-- **Palantir Multi-INT OSINT Fusion & Evidence-Based Image2Location (`/api/v1/investigations/{id}/palantir-fusion`, `/image2location`):** Synthesizes GeoINT/IMINT (EXIF GPS, DJI/IPTC XMP tags, OffsetTime meridian bands, astronomical shadow/sun chronolocation, OpenStreetMap Nominatim, Wikipedia GeoSearch), SocMINT, and CybINT into ranked evidence-cited hypotheses, geo-temporal anomaly alerts, and Street View / SunCalc / Overpass verification pivots.
-- **ARGUS AI Mode (Manual / Hybrid / Full AI Agent Prompts):**
-  - `manual`: Pure human analyst workflow.
-  - `hybrid`: Combines human approval with optional OpenAI-compatible, Anthropic, or Ollama LLM endpoints and task prompts.
-  - `ai_only` (**Full AI Mode**): Compiles tailored, task-specific prompts for external/local AI agents via `argus ai ...` CLI or `argus mcp` (Model Context Protocol stdio server) without invoking LLM HTTP endpoints directly.
-- **Universal Intelligence Extraction, Decoding & Correlation Engine (`/intelligence` & `/api/v1/intelligence/*`):**
-  - Ingests JSON, nested JSON, HTML, XML, Markdown, CSV, and plain text into immutable `Evidence` + `IntelligenceRecord` + `ExtractedAttribute` tables (preserving original field names/values, semantic role distinctions, `collection_timestamp` vs `source_timestamp`, and SHA-256 raw hashes).
-  - Multi-candidate encoding & obfuscation analysis (Base64, Base32, hex, URL encoding, HTML entities, Unicode escapes, ROT13/Caesar shifts, reversed strings, leetspeak, gzip/zlib inside Base64/hex, nested layers, entropy & frequency statistics).
-  - Advanced URL & defanged reference extraction (`hxxps://`, `[.]`, redirect params, platform identifiers) with strict private-network SSRF protections.
-  - Field-level historical diffs, contradiction flagging, cross-platform correlation, and exports.
-- Background module execution with per-module status/error records and cancellation between modules.
-- Entity normalization/deduplication and explanatory relationships.
-- Evidence-first app results: public store listings are distinct from claims that a target owns or publishes an app. Exact publisher website-domain links are distinguished from search candidates; weak candidates do not inflate app-matrix account confidence.
-- Phone-number analysis reports broad numbering-plan region/original carrier metadata with explicit portability and location limitations; it does not geolocate a subscriber.
-- Evidence ledger with source URL, timestamps, verification class, confidence and SHA-256 fingerprint.
-- Graph endpoint and interactive React Flow canvas.
-- Dashboard, investigations, entity explorer, search center, AI analyst, module registry, reports, settings, users and audit log pages.
-- JSON, CSV, HTML and dependency-free PDF exports.
-- OpenAI-compatible, Anthropic Messages API and Ollama-compatible LLM configurations; local evidence summary if no provider is configured.
-- Termux CLI (`argus`) and optional Docker/PostgreSQL deployment.
+Vercel's **native Git integration** is supported for the static frontend only. Set the Vercel project root directory to `frontend`, configure `VITE_API_BASE` to the actual HTTPS origin of a separately hosted API, and keep the API/database/media on persistent infrastructure. Do not deploy FastAPI or SQLite/uploads on Vercel's ephemeral serverless filesystem. No production URL or successful deployment is claimed here. See [Vercel setup and boundaries](docs/VERCEL.md).
 
-## Important safety and privacy boundaries
+## What is in the working baseline
 
-ARGUS is intended for authorized security reviews, asset inventory and proportionate research using public sources. Initial IP targets must be public, globally routable single addresses. The collector network client pins connections to public IPs, rejects non-global destinations, allows only HTTP/HTTPS standard ports, caps response size and does not follow redirects by default. The RDAP collector explicitly allows up to three HTTPS-preserving redirects, validating every hop before connecting. No intrusion, port scanning, exploitation, credential attacks, account access, doxxing, private-content extraction or technical-control bypass is implemented.
+- First-user administrator registration, signed bearer sessions, owner-scoped investigations, and admin account/audit utilities.
+- Passive public-source collectors for supported domains, URLs, public IPs, email domains/addresses with authorization, usernames, organization identifiers, certificates, and other documented targets. Coverage and freshness vary by source; a configured provider is not proof of availability.
+- Investigation planning and SQL task records, evidence capture, entity/relationship correlation, graph exploration, contradictions/hypotheses, timelines, and JSON/CSV/HTML/Markdown/PDF reporting.
+- Owner-consented Google OAuth capabilities with separate scope/consent requirements; Google numeric identifiers are not guessed across namespaces.
+- Search Fabric and Provider Scout workflows with explicit provider/query consent; optional SearXNG is a separate AGPL-3.0 service, not ARGUS code.
+- JSON investigation portability export/import with integrity metadata, ID remapping, and available uploaded-image attachments. This is investigation interchange, **not** a full account/database backup.
+- Frontend route splitting, responsive shell, keyboard skip link, visible focus/reduced-motion rules, and a black/crimson/silver visual direction. Full device/browser and accessibility audits remain outstanding.
 
-Use a domain, IP, email address or company asset only where you have a legitimate purpose and authorization. Email investigations require an explicit ownership/authorization confirmation in the UI. See [`docs/SECURITY.md`](docs/SECURITY.md).
+See the [feature inventory](docs/FEATURE_INVENTORY.md) for exact implemented, partial, gated, and not-built boundaries. Do not interpret public search results, candidate matches, or analyst/model hypotheses as verified target ownership.
 
-## Important files
+## Safety and privacy
 
-```text
-argus/
-├── backend/              FastAPI, SQLAlchemy, collectors and tests
-├── frontend/             React, TypeScript, Vite, Tailwind and React Flow
-├── docs/                 Architecture, security, Termux and plugin SDK
-├── scripts/              Developer and maintenance helpers
-├── nginx/                Optional reverse-proxy example
-├── install.sh            Termux installer
-├── argus_cli.py          Local service controller
-├── Dockerfile            Multi-stage production image
-└── docker-compose.yml    PostgreSQL + ARGUS service
-```
+Use ARGUS only for a legitimate, authorized purpose. Do not use it for intrusion, credential attacks, account access, stalking, doxxing, or bypassing authentication, CAPTCHAs, paywalls, or other controls. Network collection is designed for bounded public lookups, but some fixed-host POST integrations remain outside the common guarded GET client; see [security notes](docs/SECURITY.md) and [technical debt](docs/TECHNICAL_DEBT.md).
 
-## Documentation
+Investigation material can be sensitive. Local database files and upload media are not application-encrypted at rest. Protect devices, API hosts, database volumes, `.env` files, and paired backups. External search/AI providers may receive user-selected queries under their own privacy terms.
 
-- [Architecture, schema and API](docs/ARCHITECTURE.md)
-- [Current-state architecture audit](docs/ARCHITECTURE_AUDIT.md)
-- [Feature inventory (implemented vs. interface-only)](docs/FEATURE_INVENTORY.md)
-- [Technical debt register](docs/TECHNICAL_DEBT.md)
-- [Implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md)
-- [Changelog](CHANGELOG.md)
-- [Security and privacy](docs/SECURITY.md)
-- [Termux installation and operations](docs/TERMUX.md)
-- [Plugin SDK manifest and permissions](docs/PLUGIN_SDK.md)
-- [Development status](DEVELOPMENT_STATUS.md)
+## Validation — no GitHub Actions
 
-## License
-
-Internal/private project scaffold. Add an appropriate license before distributing or offering a hosted commercial service.
-
-## Tests
+This repository intentionally has **no active GitHub Actions workflows**. For local/manual verification, install the required backend/frontend dependencies and run:
 
 ```bash
-cd backend
-pip install -r requirements-dev.txt
-pytest -q
-
-cd ../frontend
-npm install
-npm test
-npm run build
+./scripts/check.sh
 ```
+
+The script runs Python compile/tests, an optional `pip-audit` check when installed, `npm ci`, `npm audit`, frontend tests, and a production build. It does not validate Docker runtime, a live provider, deployment, backup/restore, browser E2E, screen readers, or WCAG conformance. See [contributing](CONTRIBUTING.md).
+
+## Project documentation
+
+- [Installation matrix and troubleshooting](docs/INSTALL.md)
+- [Vercel frontend deployment](docs/VERCEL.md)
+- [Current-state architecture](docs/ARCHITECTURE.md)
+- [Feature inventory](docs/FEATURE_INVENTORY.md)
+- [Repository audit](docs/AUDIT.md)
+- [First-release audit / NO-GO gates](docs/FIRST_RELEASE_AUDIT.md)
+- [Security, privacy, and operational safeguards](docs/SECURITY.md)
+- [Termux install and operations](docs/TERMUX.md)
+- [Release runbook — preparation only](docs/RELEASE.md)
+- [Third-party license/notice inventory](THIRD_PARTY_NOTICES.md)
+- [Changelog](CHANGELOG.md)
+
+## License and rights
+
+The root [`LICENSE`](LICENSE) contains MIT license text with an **unconfirmed copyright-holder placeholder**. Do not treat it as a completed grant or distribute ARGUS under MIT until the actual rights holder(s) confirm ownership and authorization. Third-party components retain their own licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). No legal review or complete source/container notice audit is claimed.

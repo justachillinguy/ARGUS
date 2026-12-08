@@ -2,15 +2,29 @@
 
 ## Before running
 
-1. Download `ARGUS_OSINT.zip` to the Android Downloads folder.
-2. Open Termux (use a current Termux build from a trusted source).
-3. Paste this as one command:
+1. Download the repository ZIP (named `ARGUS_OSINT.zip` below) to Android's Downloads folder.
+2. Open Termux (use a current Termux build from a trusted source) and install required packages:
 
 ```bash
-pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
+pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip
+termux-setup-storage
+mkdir -p ~/argus-source
+unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~/argus-source
 ```
 
-The installer copies the project to `~/.argus`, builds the React frontend, installs the Python dependencies in a virtual environment and adds the `argus` command to Termux's executable path. The final `argus` runs the service.
+3. Change into the extracted repository root — the directory containing `install.sh` (the ZIP may add a repository-name subdirectory), then run:
+
+```bash
+cd ~/argus-source/<extracted-repository-directory>
+bash install.sh
+argus
+```
+
+Replace the placeholder directory with the actual folder shown by `ls ~/argus-source`; do not type the angle brackets.
+
+Run the installer from the extracted repository root. It copies the project to `~/.argus`, builds the React frontend, installs Python dependencies in a virtual environment, and adds the `argus` command to Termux's executable path. It leaves local data and `.env` in place when updating an existing installation.
+
+On a new empty database the installer enables a **local-only captive bootstrap account**: sign in as `argus@localhost` with initial password `argus`, then immediately set a new password when prompted. Do not expose this setup to other devices or the public Internet. The bootstrap is disabled for production Docker configuration.
 
 Open this address in Android Chrome or another browser:
 
@@ -18,7 +32,7 @@ Open this address in Android Chrome or another browser:
 http://127.0.0.1:8000
 ```
 
-Create the first administrator account. Registration closes after the first account is created.
+The first sign-in requires a password change. Registration is then closed because the administrator account already exists.
 
 ## Commands
 

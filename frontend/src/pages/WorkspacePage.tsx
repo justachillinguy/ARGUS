@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  api, BreachDetailItem, downloadReport, Entity, ImportantAppItem, InvestigationDetail, investigationEventsUrl,
+  api, BreachDetailItem, downloadInvestigationBundle, downloadReport, Entity, ImportantAppItem, InvestigationDetail, investigationEventsUrl,
   InvestigationMode, mediaUrl, PlayCatalogItem,
 } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
@@ -151,6 +151,8 @@ export function WorkspacePage() {
   const [hypDesc, setHypDesc] = useState('')
   const [monitorMins, setMonitorMins] = useState(360)
   const [redactExport, setRedactExport] = useState(false)
+  const [exportingBundle, setExportingBundle] = useState(false)
+  const [bundleExportError, setBundleExportError] = useState('')
   const [guideEntityId, setGuideEntityId] = useState<number | null>(null)
   const [expandedAppRow, setExpandedAppRow] = useState<number | null>(null)
   const [catalogQuery, setCatalogQuery] = useState('')
@@ -415,6 +417,15 @@ export function WorkspacePage() {
           <option value="manual">Manual</option>
         </select>
         <Link className="btn btn-secondary" to={`/investigations/${id}/graph`}><GitFork size={15}/> Graph 2.0</Link>
+        <Button variant="secondary" disabled={exportingBundle} onClick={async () => {
+          setExportingBundle(true)
+          setBundleExportError('')
+          try { await downloadInvestigationBundle(id) }
+          catch (err) { setBundleExportError(err instanceof Error ? err.message : 'Portable export failed') }
+          finally { setExportingBundle(false) }
+        }}>
+          <Download size={15}/> {exportingBundle ? 'Exporting...' : 'Portable export'}
+        </Button>
         <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
         {running && <>
           <Button variant="secondary" onClick={() => pauseRun.mutate()} disabled={pauseRun.isPending}><PauseCircle size={15}/> Pause</Button>
@@ -446,6 +457,7 @@ export function WorkspacePage() {
         </Button>
       </div>
     </div>
+    {bundleExportError && <div className="error-message" role="alert">{bundleExportError}</div>}
 
     {item.ai_mode === 'ai_only' && (
       <div className="ai-setup-card">

@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, Command, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users, Radar } from 'lucide-react'
+import { Activity, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, Menu, Search, Settings, Shield, Terminal, Users, Radar } from 'lucide-react'
 import { useAuth } from '../store/auth'
 import { setToken } from '../lib/api'
 
@@ -50,7 +50,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
   const logout = () => { setToken(null); clear(); navigate('/login') }
   const sidebar = <>
-    <div className="brand"><div className="brand-mark"><Command size={19} /></div><div><b>ARGUS</b><span>INTELLIGENCE PLATFORM</span></div></div>
+    <div className="brand"><div className="brand-mark"><img src="/argus-mark.svg" alt="" aria-hidden="true" /></div><div><b>ARGUS</b><span>INTELLIGENCE PLATFORM</span></div></div>
     <div className="workspace-switch"><div className="workspace-symbol">A</div><div className="workspace-meta"><b>Personal workspace</b><span>Local instance</span></div><ChevronDown size={14} /></div>
     <div className="nav-label">WORKSPACE</div>
     <nav aria-label="Workspace navigation">{nav.map(({ label, path, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} /><span>{label}</span></NavLink>)}</nav>

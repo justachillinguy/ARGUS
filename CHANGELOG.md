@@ -2,16 +2,19 @@
 
 All notable changes to ARGUS. Dates are ISO-8601.
 
-## [Unreleased] — 2026-12-08
+## [Unreleased] — 2026-12-07
 
 ### Security and release preparation
 
 * Production settings now reject short/known placeholder signing secrets, wildcard trusted hosts/CORS, default bootstrap, non-HTTPS CORS origins, and access-token lifetimes outside 5–120 minutes; production installs TrustedHostMiddleware.
 * Image uploads now enforce a 40-megapixel limit, use exclusive mode-0600 files, and media path resolution verifies the expected upload directory.
-* Added hashed Python 3.11 production/development locks, updated cryptography to the currently scanned clean 50.x lock (recheck advisories at release time), and upgraded Vite/Vitest/React Router. Activated GitHub Actions CI for backend/frontend tests, dependency audits and a no-push Docker build; release publishing remains manual and gated.
+* Added hashed Python 3.11 production/development locks, updated cryptography to the currently scanned clean 50.x lock (recheck advisories at release time), and upgraded Vite/Vitest/React Router. No GitHub Actions workflows are active or supported by project policy; use the documented local validation script.
 * Docker build now uses npm ci and a non-root runtime with a liveness healthcheck; production Compose requires trusted hosts. Reverse-proxy request size now permits the configured image upload plus multipart overhead.
 * Added MIT license template with ownership placeholder, dependency inventory, contribution guidance, and an explicitly non-authorizing release runbook. No tag or release was created; ownership, legal review, Docker/restore/runtime validation and several security findings remain open.
-* Frontend routes are lazy-loaded and the shell has updated black/crimson/silver tokens, keyboard skip link and named navigation landmarks. Full accessibility/browser/visual verification remains outstanding.
+* Frontend routes are lazy-loaded and the shell has updated black/crimson/silver tokens, keyboard skip link and named navigation landmarks. Added an ARGUS SVG mark/favicon. Full accessibility/browser/visual verification remains outstanding.
+* Added Vercel-native static frontend configuration and a persistent-backend deployment guide; no Vercel project or deployment is claimed.
+* Added single-investigation portable export alongside bulk export, SHA-256 bundle integrity checks, import body/record/attachment bounds, validated image attachment round trips, and upload-reference/record-ID remapping. This is not a full database backup.
+* Removed the active GitHub Actions workflow and its unused workflow template per project policy; local/manual checks are provided by `scripts/check.sh`.
 
 ## [Earlier unreleased work] — 2026-12-07
 

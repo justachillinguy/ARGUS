@@ -35,7 +35,7 @@ npm test
 npm run build
 ```
 
-The active GitHub Actions workflow is `.github/workflows/ci.yml`. It runs on pushes, pull requests, and manual dispatch; it tests and audits backend/frontend dependencies and builds the Docker image without pushing it. It does not create tags, publish GitHub releases, deploy, or claim that the outstanding operational/legal gates have passed. The original template remains at `ci/github-actions-ci.yml.template`. GitHub has not reported a run for this branch. Because the workflow file is not yet on the default branch, expect the first run when this change is merged; verify that Actions are enabled and inspect that run before relying on the workflow. Dependency updates require regenerating the lock files using pip-tools (currently 7.7.0) with `--generate-hashes --allow-unsafe`; both are tied to Python 3.11. Review the generated diff. Frontend locks are committed `package-lock.json` and installed with npm ci.
+**No GitHub Actions workflows are active or planned for this repository.** Use `./scripts/check.sh` for local/manual validation; it runs backend compile/tests, optional Python SCA when `pip-audit` is installed, and frontend install/audit/tests/build. This script does not run on GitHub and does not validate deployment, Docker runtime, accessibility, or recovery. Dependency updates require regenerating Python locks with pip-tools using `--generate-hashes --allow-unsafe` for Python 3.11; review the complete generated diff. Frontend uses committed `package-lock.json` and `npm ci`.
 
 ## Production configuration
 
@@ -67,4 +67,4 @@ Before schema-affecting upgrades, take and verify a full backup. The app perform
 
 ## Release artifacts (when separately authorized)
 
-Only after all gates are closed and explicit approval is recorded, maintainers may create a signed version tag and GitHub Release using the actual approved commit, finalized MIT holder line, release notes, current notices, source archive and checksums. Verify the archive excludes secrets, local data and build artifacts; attach software bill of materials and build provenance where supported. These actions are deliberately manual and are not performed by the CI workflow.
+Only after all gates are closed and explicit approval is recorded, maintainers may create a signed version tag and GitHub Release using the actual approved commit, finalized MIT holder line, release notes, current notices, source archive and checksums. Verify the archive excludes secrets, local data and build artifacts; attach software bill of materials and build provenance where supported. These actions are deliberately manual and are not performed by `scripts/check.sh` or Vercel's frontend build integration.

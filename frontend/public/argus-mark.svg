@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">ARGUS</title>
+  <path d="M32 4 58 18v28L32 60 6 46V18L32 4Z" fill="#0b0d10" stroke="#d6d9df" stroke-width="2"/>
+  <path d="m32 13 18 10v18L32 51 14 41V23l18-10Z" fill="none" stroke="#a90f2d" stroke-width="3"/>
+  <path d="M17 32s5.5-9 15-9 15 9 15 9-5.5 9-15 9-15-9-15-9Z" fill="none" stroke="#e7e9ed" stroke-width="2.4"/>
+  <circle cx="32" cy="32" r="5.2" fill="#a90f2d" stroke="#e7e9ed" stroke-width="1.6"/>
+  <circle cx="32" cy="32" r="1.5" fill="#fff"/>
+</svg>

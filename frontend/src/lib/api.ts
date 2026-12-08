@@ -212,6 +212,30 @@ export async function uploadInvestigationImage(file: File): Promise<UploadedImag
   return api<UploadedImage>('/api/v1/investigations/upload-image', { method: 'POST', body: form })
 }
 
+export async function downloadInvestigationBundle(id?: number): Promise<void> {
+  const headers = new Headers()
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const path = id === undefined ? '/api/v1/investigations/export' : `/api/v1/investigations/${id}/export`
+  const response = await fetch(`${API_BASE}${path}`, { headers, cache: 'no-store' })
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') || ''
+    const body = contentType.includes('application/json') ? await response.json() : null
+    throw new Error(body?.detail || `Export failed (${response.status})`)
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = id === undefined
+    ? `argus-investigations-${new Date().toISOString().slice(0, 10)}.json`
+    : `argus-investigation-${id}.json`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export async function downloadReport(id: number, format: 'pdf' | 'csv' | 'html' | 'json' | 'md', redact = false) {
   const headers = new Headers()
   const token = getToken()

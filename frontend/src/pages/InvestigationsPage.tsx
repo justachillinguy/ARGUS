@@ -2,7 +2,7 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, AIInteractionMode, getToken, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
+import { api, AIInteractionMode, downloadInvestigationBundle, Investigation, InvestigationMode, mediaUrl, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -110,6 +110,7 @@ export function InvestigationsPage() {
 
   const importBundle = useMutation({
     mutationFn: async (file: File) => {
+      if (file.size > 50 * 1024 * 1024) throw new Error('Import is larger than the 50 MiB limit')
       const raw = await file.text()
       const parsed = JSON.parse(raw)
       return api<{ imported_count: number; investigations: { id: number; title: string }[] }>(
@@ -133,19 +134,8 @@ export function InvestigationsPage() {
     setExportingAll(true)
     setPortabilityError('')
     try {
-      const token = getToken()
-      const res = await fetch('/api/v1/investigations/export', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-      if (!res.ok) throw new Error(`Export failed (${res.status})`)
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `argus-investigations-${new Date().toISOString().slice(0, 10)}.json`
-      a.click()
-      URL.revokeObjectURL(url)
-      setPortabilityMsg('Exported all investigations into JSON bundle.')
+      await downloadInvestigationBundle()
+      setPortabilityMsg('Exported all investigations with integrity metadata and available image attachments.')
     } catch (err: any) {
       setPortabilityError(err.message || 'Export failed')
     } finally {
