@@ -56,3 +56,16 @@ All notable changes to ARGUS. Dates are ISO-8601.
 
 * Backend: `pytest -q` → **66 passed**.
 * Frontend: `npm test` → **12 passed**; `npm run build` → success.
+
+
+## 2026-12-07 — Evidence and attribution safeguards
+
+- Fixed the phone collector syntax error and labeled phone-derived geography as a broad numbering-plan region, not subscriber location. Carrier output is explicitly original/possibly stale metadata.
+- Google Play ecosystem search now records app titles only when paired with the same package link and labels results as candidates. Search matches are no longer represented as publisher ownership.
+- Store lookup separates verified listing facts from target-to-app attribution; exact publisher website-domain corroboration is required for the higher-confidence `has_official_app` relationship.
+- App-matrix confidence is based on target-specific evidence and source counts. Catalog membership and breach exposure alone do not indicate an active account; alias canonicalization no longer uses substring matches.
+- Removed GAIA-to-Maps/Blogger/Play Developer numeric-ID assumptions and stopped querying operator Google OAuth tokens against unrelated investigation targets. The numeric-only GAIA path labels input unverified and reports each of the 10 requested fields honestly.
+- Added optional Google owner OAuth with PKCE, single-use hashed state, Fernet-encrypted tokens, verified-email/ARGUS-owner binding, OIDC profile photo collection, documented Play Games `players.get(me)` profile fields, and explicitly confirmed primary Calendar events. Play Games, Calendar, and Workspace Admin customer scopes are separately opt-in at connection time; the Admin SDK collector returns only `my_customer` metadata for an actual administrator. Tokens can be revoked/deleted; unconfigured credentials return clear setup status. No private third-party lookup.
+- Exposed the integration and per-field availability in the email-investigation workspace, documented OAuth/API setup, and added callback, scope, encryption, token revocation, calendar bounds and safe-network tests.
+- Unsupported/unavailable: GAIA mapping, Google+ former private fields, custom/default or cover photo, last profile edit, account user types, global Play Games history, Chat-specific entity/activity data, and Workspace customer metadata without separate Admin SDK consent/admin status. The owner-consented Play Games profile uses documented `players.get(me)` only. Existing investigation JSON/portability exports include the collected evidence.
+- Verification: Backend 85 passed. Frontend 12 passed; TypeScript/Vite production build succeeded (existing large-chunk warning remains).

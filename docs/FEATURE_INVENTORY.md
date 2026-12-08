@@ -28,15 +28,18 @@ but with documented limits; **Gated** = requires external credentials/OAuth;
 | Social deep post/engagement extractor | Partial | `social_extractors.py`; anti-bot flags surfaced |
 | GitHub deep profile/keys/commits/orgs | Implemented | `github_osint.py` |
 | Google ecosystem (AssetLinks, Drive, Calendar, YouTube) | Implemented | `google_osint.py` |
-| Google GAIA ID correlation | Partial | public surfaces only |
-| Google Play Games / private Play library | Gated | requires user OAuth |
+| Google numeric identifier workflow | Partial / owner-consented subset | Bare GAIA-shaped input is unverified and not cross-mapped. Owner OAuth supports matching-owner OIDC profile and explicitly consented primary Calendar events; additional requested Google fields remain unavailable or separately admin-gated. Investigation JSON/report and portability exports include collected evidence. See `docs/GOOGLE_OWNER_OAUTH.md`. |
+| Google Play Games owner profile | Partial / owner-consented | Documented Play Games Services `players.get(me)` returns connected owner's profile, ID, avatar/banner and available experience fields; no arbitrary lookup or global played-games history. |
+| Workspace customer metadata | Partial / Workspace-admin gated | Optional Admin SDK `customers.get(my_customer)` returns customer ID/domain/creation time; it does not return Workspace account type or Chat entity type, users, memberships or messages. |
 | Google Play public store + 25k verified catalog | Implemented (corrected) | `apps_osint.py`, `apps_catalog.py` |
 | Apple App Store (iTunes Search API) | Implemented | `apps_osint.py` |
 | Breach intelligence (universal) | Implemented / Partial | `breach_osint.py`, `breach_intel.py` |
 | Threat intel (CISA KEV, NVD, abuse.ch) | Implemented / Partial | NVD/abuse.ch keys optional |
 | Crypto address intel | Implemented | `crypto_osint.py` |
-| Phone / name / image / URL intel | Implemented / Partial | `phone_osint.py`, `name_osint.py`, `image_osint.py`, `web_osint.py` |
+| Phone / name / image / URL intel | Implemented / Partial | `phone_osint.py` labels numbering-plan region and original carrier metadata; it does not infer a subscriber location |
 | GHDB dorks + custom dork builder | Implemented | `services/dorks.py`, `dorks_osint.py` |
+
+**Registry count:** 38 registered collector instances (`registry.COLLECTORS`); this is not a count of third-party providers or platform checks.
 
 ## Intelligence & analysis
 
@@ -46,7 +49,7 @@ but with documented limits; **Gated** = requires external credentials/OAuth;
 | Contradiction detection | Implemented | `contradictions.py`, tests |
 | Entity resolution with reversible decisions | Implemented | `resolution.py` |
 | App matrix (registered/breached/store links) | Implemented | `analysis.build_app_matrix` |
-| App matrix confidence + verification labels | Implemented (new) | `confidence`, `confidence_basis`, `verification` |
+| App matrix evidence-weighted confidence + verification labels | Implemented (2026-12-07) | Uses target-specific observations/source counts; catalog-only and breach-only cases are explicitly limited |
 | Competing hypotheses | Implemented | `analysis.py`, tests |
 | Graph metrics (centrality, BFS, components) | Implemented | `graph_engine.py` |
 | Temporal snapshots / change events | Implemented | `temporal.py` |
@@ -67,6 +70,8 @@ but with documented limits; **Gated** = requires external credentials/OAuth;
 | Modules / connector status | Implemented | `ModulesPage.tsx` |
 | Palantir fusion + Image2Location panel | Partial | evidence-cited, heuristic confidence |
 | Export/import bundles | Implemented | `portability.py`, UI actions |
+
+- App-store result attribution separates verified listing facts from target-specific association; ordinary search results remain candidates, while publisher-domain attribution requires an exact store website-domain match.
 
 ## Explicitly not built
 

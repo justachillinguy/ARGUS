@@ -422,13 +422,10 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
 
 
 def _service_key(name: str) -> str:
-    low = name.strip().lower()
-    if low in KNOWN_SERVICE_ALIASES:
-        return KNOWN_SERVICE_ALIASES[low]
-    for k, canonical in KNOWN_SERVICE_ALIASES.items():
-        if k in low:
-            return canonical
-    return name.strip().split("(", 1)[0].strip()
+    # Canonicalize exact known aliases only. Substring matching incorrectly merges
+    # distinct products such as "Notion Calendar" into "Notion".
+    service = name.strip().split("(", 1)[0].strip()
+    return KNOWN_SERVICE_ALIASES.get(service.lower(), service)
 
 
 GAME_SERVICE_KEYS: frozenset[str] = frozenset(GAME_SERVICE_KEYS_EXPANDED) | frozenset({
@@ -485,8 +482,9 @@ def build_app_matrix(
                 "confidence": None,
                 "confidence_basis": "",
                 "verification": "catalog" if cat_meta else "unknown",
-                "probability_level": "moderate",
-                "probability_label": "Moderate (50%)",
+                "probability_level": "low",
+                "probability_label": "Low / Speculative (30%)",
+                "_observations": [],
             }
         return rows[key]
 
@@ -495,11 +493,38 @@ def build_app_matrix(
         if v and v not in lst:
             lst.append(v)
 
+    def _record_observation(row: dict, ent: dict, kind: str) -> None:
+        data = ent.get("data") or {}
+        try:
+            confidence = float(ent.get("confidence", data.get("confidence", 0.5)))
+        except (TypeError, ValueError):
+            confidence = 0.5
+        confidence = max(0.0, min(1.0, confidence))
+        try:
+            source_count = max(1, int(ent.get("source_count") or 1))
+        except (TypeError, ValueError):
+            source_count = 1
+        row["_observations"].append({
+            "kind": kind,
+            "confidence": confidence,
+            "source_count": source_count,
+            "verification": str(data.get("match_type") or data.get("verification") or "observed"),
+            "basis": str(data.get("confidence_basis") or "").strip(),
+        })
+
     for ent in entities:
         d = ent.get("data") or {}
         if ent["type"] == "app":
             svc = str(d.get("service") or ent["value"])
             row = ensure_row(svc)
+            app_match = str(d.get("matched_by") or "")
+            target_specific_app = bool(
+                d.get("target_association_verified")
+                or d.get("registered") is True
+                or app_match in {"google_play_games_oauth", "play_import", "owner_authorized_library"}
+            )
+            if target_specific_app:
+                _record_observation(row, ent, "app_listing")
             row["icon_url"] = row["icon_url"] or str(d.get("icon_url") or "")
             row["developer"] = row["developer"] or str(d.get("developer") or "")
             row["category"] = row["category"] or str(d.get("category") or "")
@@ -538,6 +563,7 @@ def build_app_matrix(
         elif ent["type"] == "social_profile":
             plat = str(d.get("platform") or ent["label"] or ent["value"])
             row = ensure_row(plat)
+            _record_observation(row, ent, "account_profile")
             row["registered"] = True
             if ent["value"].startswith("http") and ent["value"] not in row["profile_urls"]:
                 row["profile_urls"].append(ent["value"])
@@ -553,6 +579,7 @@ def build_app_matrix(
             _add_unique(row["matched_by"], m_by)
         elif ent["type"] == "breach":
             row = ensure_row(ent["value"])
+            _record_observation(row, ent, "breach_exposure")
             row["breached"] = True
             _add_unique(row["matched_by"], "breach")
             if primary_target_type == "email" and primary_target:
@@ -565,15 +592,11 @@ def build_app_matrix(
                 "domain": str(d.get("domain") or ""),
                 "industry": str(d.get("industry") or ""),
                 "xposed_records": d.get("xposed_records") or d.get("pwn_count"),
-                "password_risk": str(d.get("password_risk") or ""),
+                "password_data_implicated": bool(d.get("password_data_implicated") or str(d.get("password_risk") or "").lower() in {"plaintext", "easytocrack"}),
                 "verified": d.get("verified"),
-                "details": str(d.get("details") or ""),
                 "data_classes": d.get("data_classes") or [],
                 "references": d.get("references") or [],
                 "stealer_family": str(d.get("stealer_family") or ""),
-                "os": str(d.get("os") or ""),
-                "computer_name": str(d.get("computer_name") or ""),
-                "top_logins": d.get("top_logins") or [],
                 "remediation": remediation,
             }
             if not any(x["name"] == b_entry["name"] and x["provider"] == b_entry["provider"] for x in row["breaches"]):
@@ -583,15 +606,56 @@ def build_app_matrix(
                     row["data_classes"].append(dc)
 
     for row in rows.values():
-        if row["confidence"] is None:
-            if row["play_package"] and _service_key(row["service"]).lower() in IMPORTANT_BY_KEY:
-                row["confidence"] = 0.9
-                row["confidence_basis"] = "Service resolved from the curated ARGUS app registry; no direct app-store observation was recorded."
-                row["verification"] = "curated_catalog"
-            else:
-                row["confidence"] = 0.5
-                row["confidence_basis"] = "Service name observed without a corroborated store listing."
-                row["verification"] = "unverified"
+        observations = row.pop("_observations", [])
+        account_observations = [o for o in observations if o["kind"] in {"account_profile", "app_listing"}]
+        breach_observations = [o for o in observations if o["kind"] == "breach_exposure"]
+
+        # Catalog membership is not evidence that this target owns an account.
+        if account_observations:
+            values = [o["confidence"] for o in account_observations]
+            mean_confidence = sum(values) / len(values)
+            independent_sources = max(o["source_count"] for o in account_observations)
+            # A small corroboration uplift is capped; source_count is already
+            # deduplicated by the evidence/entity pipeline and never overrides low-quality matches.
+            corroboration = min(0.06, max(0, independent_sources - 1) * 0.02)
+            row["confidence"] = round(min(0.95, mean_confidence + corroboration), 3)
+            stated_basis = next((o["basis"] for o in account_observations if o["basis"]), "")
+            row["confidence_basis"] = (
+                f"Evidence-weighted from {len(account_observations)} account/listing observation(s); "
+                f"{independent_sources} independent collector source(s) reported by entity provenance. "
+                "Catalog presence and breach exposure are not treated as proof of an active account."
+                + (f" Source basis: {stated_basis}" if stated_basis else "")
+            )
+            row["verification"] = "corroborated_observation" if independent_sources > 1 else account_observations[0]["verification"]
+            prob = probability_assessment(
+                row["confidence"],
+                source_count=independent_sources,
+                verification_status="directly_observed" if any(o["kind"] == "account_profile" for o in account_observations) else "inferred",
+                extra_factors=["Account presence is separate from app publisher ownership."],
+            )
+        elif breach_observations:
+            confidence = sum(o["confidence"] for o in breach_observations) / len(breach_observations)
+            row["confidence"] = round(min(0.8, confidence), 3)
+            row["confidence_basis"] = (
+                "Third-party breach-exposure evidence only; this does not confirm a currently active account."
+            )
+            row["verification"] = "breach_exposure_only"
+            prob = probability_assessment(
+                row["confidence"],
+                source_count=max(o["source_count"] for o in breach_observations),
+                verification_status="third_party_reported",
+                extra_factors=["Breach exposure does not prove present account status."],
+            )
+        else:
+            row["confidence"] = 0.3
+            row["confidence_basis"] = "A catalog/service reference exists, but no target-specific account observation was recorded."
+            row["verification"] = "catalog_only" if row["play_package"] else "unverified"
+            prob = probability_assessment(
+                0.3,
+                verification_status="inferred",
+                extra_factors=["No target-specific account evidence."],
+            )
+
         has_email = bool(row["emails"] and ("email" in row["matched_by"] or "email_linked_account" in row["matched_by"]))
         has_user = bool(row["usernames"] and "username" in row["matched_by"])
         if has_email and has_user:
@@ -603,16 +667,15 @@ def build_app_matrix(
         elif row["play_games_oauth_required"]:
             row["account_status_label"] = "Play Games (OAuth / Takeout · Handle Checks)"
         elif row["breached"]:
-            row["account_status_label"] = "Breach Exposure Record"
+            row["account_status_label"] = "Breach Exposure Record · Active Account Unconfirmed"
         elif "play_import" in row["matched_by"]:
             row["account_status_label"] = "Play Store Library App"
         else:
             row["account_status_label"] = "Public App Listing"
 
-        score = 0.94 if (has_email and has_user) else (0.92 if (row["registered"] and row["breached"]) else (0.88 if row["breached"] or row["registered"] else 0.72))
-        prob = probability_assessment(score, source_count=max(1, len(row["breaches"]) + len(row["profile_urls"]) + len(row["emails"])))
         row["probability_level"] = prob["probability_level"]
         row["probability_label"] = prob["probability_label"]
+        row["probability_factors"] = prob["probability_factors"]
 
     result = list(rows.values())
     result.sort(key=lambda r: (not (r["breached"] and r["registered"]), not r["registered"], not r["breached"], not r["is_game"], r["service"].lower()))

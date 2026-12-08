@@ -57,6 +57,16 @@ FastAPI API  ---------------------- OpenAPI (/docs in development)
 
 The `entities` table has a uniqueness constraint on `(investigation_id, entity_type, normalized_value)`. Relationships are de-duplicated by investigation, endpoints and type. Raw response bodies are not retained; normalized observations and SHA-256 evidence fingerprints are persisted to reduce unnecessary data retention.
 
+## Evidence confidence and subject attribution
+
+A public app-store listing is a claim about the listing and its publisher, not by itself a claim that an investigated person or organization owns that app. `AppStoreCollector` therefore keeps listing confidence separate from target-match confidence: an exact publisher website-domain match can establish a source-backed publisher relationship; ordinary search results remain low-confidence candidates (`returned_by_public_store_search`). The app matrix ignores catalog-only matches and does not treat breach exposure as proof of a currently active account. Alias canonicalization is exact-match based to avoid collapsing distinct products with overlapping names.
+
+Google numeric identifiers are namespace-specific. ARGUS does not derive a GAIA ID from an OpenID Connect `sub`, a People API `resourceName`, or assume a GAIA number is also a Maps, Blogger, Play Developer, Play Games, or channel ID. Optional Google OAuth is bound to the active ARGUS user and requires matching verified Google/ARGUS email, an authorized email investigation and explicit consent; it retrieves OIDC profile, optionally the connected owner's documented Play Games `players.get(me)` profile, and optionally the owner's primary Calendar only. See `docs/GOOGLE_OWNER_OAUTH.md` for implementation and unavailable fields.
+
+Phone-derived region and carrier fields are numbering-plan metadata. They do not establish subscriber identity, residence, current carrier, or current location. These limits are carried with the normalized observation and relationship explanation.
+
+The current registry contains **38 collector instances**. This count refers to registered collectors, not source providers, platforms, or supported target combinations.
+
 ## API contract
 
 All application endpoints are under `/api/v1`. Except health and first-run auth status, routes require a bearer token. Responses are JSON unless an export route is requested.

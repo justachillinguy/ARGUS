@@ -8,12 +8,16 @@ ARGUS is for authorized security reviews, asset inventory, incident response and
 
 - Initial IP targets must be globally routable individual IPv4/IPv6 addresses. CIDR ranges are not accepted in this baseline.
 - Domain inputs must be valid fully-qualified public DNS hostnames; URL paths, ports, credentials and local suffixes are rejected.
-- The custom HTTP client refuses loopback, private, link-local, reserved, multicast and other non-global destinations, pins connections to a resolved public IP, restricts ports to 80/443, caps the response body and never follows redirects.
+- The central safe GET/TLS client refuses loopback, private, link-local, reserved, multicast and other non-global destinations, pins connections to a resolved public IP, restricts ports to 80/443, caps response bodies, and validates any explicitly allowed redirect hop. A small set of fixed-host JSON-RPC/provider/LLM `requests.post` calls still bypasses this central client; these are tracked as technical debt and are not a general user-supplied URL fetch path.
 - TLS inspection uses the same public-IP resolution and pinning policy.
 - No port scanning, vulnerability exploitation, password attacks, authentication bypass, private-content extraction or CAPTCHA/paywall bypass is implemented.
 - Robots.txt and sitemaps are not crawled in this baseline. The homepage metadata collector requests the public homepage once and records headers/title metadata only.
 
 ## Evidence and AI trust boundaries
+
+- Public store search results establish that a listing was returned, not that the investigated target owns it. Higher-confidence publisher associations require direct source evidence such as an exact publisher website-domain match.
+- Phone numbering-plan region and original carrier metadata are not a person’s current location or necessarily their current carrier.
+- Google numeric identifiers occupy different namespaces. A GAIA-shaped number and OIDC `sub` are not cross-mapped to Maps/Blogger/Play Developer/Play Games/channel IDs. Optional owner OAuth is bound to the signed-in ARGUS user, requires verified-email equality and investigation authorization, encrypts tokens at rest, and only collects owner profile, separately scoped/confirmed Play Games `players.get(me)`, plus separately confirmed primary Calendar data. Workspace customer ID lookup is separately scoped and admin-gated; Chat-specific entity/activity data, Google+, and other unsupported/private fields remain unavailable. See `docs/GOOGLE_OWNER_OAUTH.md`.
 
 Collected documents and provider responses can contain malicious instructions. They are stored as untrusted data and never executed. The AI analyst prompt explicitly treats evidence as untrusted and requires evidence citations for claims. A model response is not a substitute for analyst verification.
 
@@ -40,4 +44,4 @@ Collected documents and provider responses can contain malicious instructions. T
 
 ## Known limitations
 
-This delivery is a working local-first baseline, not a certified production security platform. There is no MFA, per-user API-key management, per-tenant organizations, external plugin sandbox, Celery/Redis queue, distributed locking, formal database migration chain or complete GDPR request workflow. See `DEVELOPMENT_STATUS.md`.
+This delivery is a working local-first baseline, not a certified production security platform. There is no MFA, per-user API-key management, per-tenant organizations, external plugin sandbox, Celery/Redis queue, distributed locking, formal database migration chain or complete GDPR request workflow. See `DEVELOPMENT_STATUS.md` and the current technical-debt register in `docs/TECHNICAL_DEBT.md`.

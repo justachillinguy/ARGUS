@@ -1,4 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from urllib.parse import urlsplit
 
 
 class Settings(BaseSettings):
@@ -20,6 +21,10 @@ class Settings(BaseSettings):
     google_play_oauth_token: str = ""
     ghunt_oauth_token: str = ""
     google_maps_api_key: str = ""
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    google_oauth_redirect_uri: str = "http://localhost:8000/api/v1/google/oauth/callback"
+    google_oauth_token_encryption_key: str = ""
     openai_compatible_base_url: str = ""
     openai_compatible_api_key: str = ""
     openai_compatible_model: str = ""
@@ -34,6 +39,22 @@ class Settings(BaseSettings):
     @property
     def cors_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def google_owner_oauth_ready(self) -> bool:
+        redirect = urlsplit(self.google_oauth_redirect_uri)
+        secure_redirect = redirect.scheme == "https" and bool(redirect.hostname)
+        local_development_redirect = (
+            self.environment != "production"
+            and redirect.scheme == "http"
+            and redirect.hostname in {"localhost", "127.0.0.1", "::1"}
+        )
+        return bool(
+            self.google_oauth_client_id
+            and self.google_oauth_client_secret
+            and (secure_redirect or local_development_redirect)
+            and self.google_oauth_token_encryption_key
+        )
 
 
 settings = Settings()

@@ -13,10 +13,13 @@ from app.core.database import Base
 from app.models import SchemaMigration
 
 
-MIGRATION_VERSION = "2026_12_07_004_intelligence_engine"
-MIGRATION_DESCRIPTION = "Universal intelligence extraction records, normalized attributes, decoding, URL analysis, and historical diffs"
+MIGRATION_VERSION = "2026_12_07_005_google_owner_oauth"
+MIGRATION_DESCRIPTION = "Owner-bound Google OAuth state and encrypted connection records"
 
 COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
+    "google_oauth_states": [
+        ("requested_scopes", "TEXT NOT NULL DEFAULT ''"),
+    ],
     "investigations": [
         ("mode", "VARCHAR(32) NOT NULL DEFAULT 'standard'"),
         ("ai_mode", "VARCHAR(24) NOT NULL DEFAULT 'hybrid'"),

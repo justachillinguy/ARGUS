@@ -65,6 +65,21 @@ class InvestigationRunRequest(BaseModel):
     module_ids: list[str] | None = None
 
 
+class GoogleOAuthStartRequest(BaseModel):
+    request_calendar_scope: bool = False
+    request_play_games_scope: bool = False
+    request_workspace_admin_scope: bool = False
+
+
+class GoogleOAuthCollectRequest(BaseModel):
+    investigation_id: int = Field(ge=1)
+    confirm_owner_authorized: bool = False
+    include_primary_calendar_events: bool = False
+    include_play_games_profile: bool = False
+    include_workspace_customer_data: bool = False
+    max_events: int = Field(default=50, ge=1, le=100)
+
+
 class InvestigationUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=180)
     description: str | None = Field(default=None, max_length=4000)

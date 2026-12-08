@@ -412,7 +412,8 @@ def build_task_prompts(
                 {"id": d["id"], "category": d["category"], "title": d["title"], "query": d["compiled_query"]}
                 for d in compiled_dorks
             ],
-            "ghunt_oauth_configured": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token),
+            "google_oauth_token_configured_but_inactive": bool(settings.ghunt_oauth_token or settings.google_play_oauth_token),
+            "private_google_data_access_available": False,
             "app_matrix_rows": corr.get("app_matrix", [])[:20],
         }
         suggested = [

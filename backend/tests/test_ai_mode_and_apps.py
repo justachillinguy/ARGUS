@@ -79,6 +79,11 @@ def test_important_apps_catalog_and_collectors(monkeypatch):
     assert ("app", "Google Play Games") in g_vals
     assert ("social_profile", "https://www.youtube.com/@gamer1") in g_vals
     assert any(t == "app" and "Clash Royale" in v for t, v in g_vals)
+    candidate = next(e for e in g_res.entities if e["entity_type"] == "app" and "Clash Royale" in e["value"])
+    assert candidate["data"]["match_type"] == "public_search_result"
+    assert candidate["data"]["confidence"] == 0.35
+    assert any(r["type"] == "returned_by_public_search" for r in g_res.relationships)
+    assert not any(r["type"] == "associated_app" for r in g_res.relationships)
 
 
 def test_argus_ai_mode_policies_prompts_and_mcp(monkeypatch):

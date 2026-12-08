@@ -24,7 +24,7 @@ def build_breach_remediation(breach_data: dict[str, Any]) -> dict[str, Any]:
     domain = str(breach_data.get("domain") or "").strip().lower()
     provider = str(breach_data.get("provider") or "Public breach feed")
     data_classes = [str(x).strip() for x in (breach_data.get("data_classes") or []) if str(x).strip()]
-    password_risk = str(breach_data.get("password_risk") or "").lower()
+    password_data_implicated = bool(breach_data.get("password_data_implicated")) or str(breach_data.get("password_risk") or "").lower() in {"plaintext", "easytocrack"}
 
     immediate_actions: list[str] = []
     seen_actions: set[str] = set()
@@ -34,8 +34,8 @@ def build_breach_remediation(breach_data: dict[str, Any]) -> dict[str, Any]:
             seen_actions.add(text)
             immediate_actions.append(text)
 
-    if password_risk in {"plaintext", "easytocrack"}:
-        add_action(DATA_CLASS_RISK["plaintext"][1])
+    if password_data_implicated or any("password" in item.lower() for item in data_classes):
+        add_action("Password data was implicated by provider metadata; change the affected password, rotate any reused passwords, enable MFA or passkeys, and revoke active sessions. ARGUS does not access password contents.")
 
     max_severity = "medium"
     sev_rank = {"low": 1, "medium": 2, "high": 3, "critical": 4}

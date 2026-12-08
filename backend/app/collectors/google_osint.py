@@ -3,168 +3,175 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import quote, urlsplit
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, quote, urlsplit
 
 from app.collectors.apps_catalog import IMPORTANT_APPS
-from app.collectors.apps_osint import fetch_live_play_app, lookup_public_app, search_all_play_store
+from app.collectors.apps_osint import lookup_public_app
 from app.collectors.base import Collector, CollectionResult, entity, evidence
 from app.collectors.safe_http import SafeFetchError, safe_http_get
 from app.core.config import settings
 
-GPLAY_DEV_APP_RE = re.compile(r"/store/apps/details\?id=([A-Za-z0-9_.]+)")
 DRIVE_ID_RE = re.compile(r"(?:/d/|id=|/folders/)([A-Za-z0-9_-]{18,})")
-GAIA_NUM_RE = re.compile(r"\b(\d{18,22})\b")
-BLOGGER_GAIA_RE = re.compile(r"blogger\.com/profile/(\d{18,22})")
-MAPS_GAIA_RE = re.compile(r"google\.com/maps/contrib/(\d{18,22})")
+
+# Capability truth table for the requested Google-account fields. A GAIA-shaped
+# number is an identifier, not an authorization token or a universal Google ID.
+GAIA_REQUESTED_FIELDS: tuple[dict[str, str], ...] = (
+    {
+        "id": "gaia_from_email",
+        "label": "GAIA ID behind an email address",
+        "status": "unavailable_from_email_or_gaia_alone",
+        "reason": "An email address or numeric GAIA-shaped input does not expose or prove the private account mapping.",
+    },
+    {
+        "id": "profile_photos",
+        "label": "Profile and cover photo URLs; custom/default flags",
+        "status": "credential_gated_partial",
+        "reason": "The optional matching-owner OIDC flow returns a profile photo URL; cover-photo/custom-default fields are not exposed by that API and a GAIA number alone is not authorization.",
+    },
+    {
+        "id": "last_profile_edit",
+        "label": "Last profile edit timestamp",
+        "status": "unavailable",
+        "reason": "No supported public source is implemented for this account-internal timestamp.",
+    },
+    {
+        "id": "account_user_types",
+        "label": "Account user types",
+        "status": "credential_gated_unavailable",
+        "reason": "This is not exposed by a public GAIA lookup; no authorized account-owner API flow is implemented.",
+    },
+    {
+        "id": "google_chat_extended_data",
+        "label": "Google Chat entity type and customer ID",
+        "status": "workspace_admin_gated",
+        "reason": "Workspace customer/entity metadata requires an authorized Workspace administrator context and does not resolve from an arbitrary GAIA ID.",
+    },
+    {
+        "id": "google_plus_extended_data",
+        "label": "Google+ enterprise-user flag and activated services",
+        "status": "unavailable_legacy_private_data",
+        "reason": "Google+ was discontinued; private enterprise/service activation state is not a public GAIA lookup capability.",
+    },
+    {
+        "id": "play_games_profile",
+        "label": "Owner Play Games display name, player ID, avatar/banner and experience",
+        "status": "owner_authorization_partial",
+        "reason": "The optional owner flow calls documented Play Games Services players.get(me) after Games-scope consent. It cannot resolve an arbitrary email, GAIA, or supplied player ID and does not return global play history.",
+    },
+    {
+        "id": "maps_review_statistics",
+        "label": "Google Maps review statistics",
+        "status": "manual_pivot_unverified",
+        "reason": "Requires a directly verified public Maps contributor profile URL; ARGUS does not derive that profile by reusing the GAIA number.",
+    },
+    {
+        "id": "public_calendar_events",
+        "label": "Public Google Calendar and events",
+        "status": "partial_requires_verified_calendar_reference",
+        "reason": "The separate email collector can inspect a public ICS feed for an explicitly supplied email and currently records basic metadata/event count, not full event records; a GAIA ID alone does not identify or authorize a calendar.",
+    },
+    {
+        "id": "json_export",
+        "label": "JSON export for email, GAIA, Drive and geolocation evidence",
+        "status": "partial_investigation_export",
+        "reason": "Investigation JSON reports and portability bundles include collected evidence; a per-module filtered export is not implemented.",
+    },
+)
 
 
-def extract_gaia_id_from_text(text: str) -> str:
-    for pat in (BLOGGER_GAIA_RE, MAPS_GAIA_RE, GAIA_NUM_RE):
-        m = pat.search(text or "")
-        if m:
-            return m.group(1)
-    return ""
+class _PlaySearchParser(HTMLParser):
+    """Extract only app package/title pairs explicitly present in search-result anchors."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._active_package = ""
+        self._active_text: list[str] = []
+        self.results: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "a":
+            return
+        href = dict(attrs).get("href") or ""
+        parts = urlsplit(href)
+        package = parse_qs(parts.query).get("id", [""])[0]
+        if package and re.fullmatch(r"[A-Za-z0-9_.]{3,160}", package):
+            self._active_package = package
+            self._active_text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._active_package:
+            self._active_text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._active_package:
+            title = re.sub(r"\s+", " ", " ".join(self._active_text)).strip()[:140]
+            if title:
+                self.results.append((self._active_package, title))
+            self._active_package = ""
+            self._active_text = []
 
 
-def _correlate_gaia_and_play_profile(
-    target: str,
+def parse_play_search_results(markup: str, limit: int = 4) -> list[tuple[str, str]]:
+    """Parse visible app names only when directly paired with a package link."""
+    parser = _PlaySearchParser()
+    try:
+        parser.feed(markup)
+    except Exception:
+        return []
+    unique: dict[str, str] = {}
+    for package, title in parser.results:
+        unique.setdefault(package, title)
+        if len(unique) >= limit:
+            break
+    return list(unique.items())
+
+
+def parse_gaia_shaped_input(text: str) -> str:
+    """Accept only an explicit bare GAIA-shaped numeric input, never other ID namespaces."""
+    candidate = (text or "").strip()
+    return candidate if re.fullmatch(r"\d{18,22}", candidate) else ""
+
+
+def _record_unverified_gaia_input(
     gaia_id: str,
     oauth_tok: str,
     result: CollectionResult,
     signals: dict,
 ) -> None:
-    """Correlate a discovered or provided Google GAIA ID with Maps Contributor, Blogger, Play Games Profile & Apps."""
+    """Record a user-supplied GAIA-shaped ID without conflating other Google IDs."""
     if gaia_id:
         signals["gaia_id"] = gaia_id
-        maps_url = f"https://www.google.com/maps/contrib/{gaia_id}"
-        blogger_url = f"https://www.blogger.com/profile/{gaia_id}"
-        play_dev_url = f"https://play.google.com/store/apps/dev?id={gaia_id}"
+        signals["gaia_validation"] = "numeric_shape_only_unverified_namespace"
         result.entities.append(entity(
             "gaia",
             gaia_id,
-            f"Google GAIA ID ({gaia_id})",
+            f"User-supplied Google GAIA-shaped ID ({gaia_id})",
             {
                 "gaia_id": gaia_id,
-                "maps_contrib_url": maps_url,
-                "blogger_profile_url": blogger_url,
-                "play_dev_url": play_dev_url,
-                "source": "google_gaia",
+                "identifier_namespace": "google_account_gaia_candidate",
+                "verified": False,
+                "match_type": "numeric_shape_only",
+                "confidence_basis": "User-supplied numeric value passes the expected length check; number format alone does not verify that it is a GAIA ID.",
+                "source": "user_input",
             },
-            0.96,
+            0.60,
         ))
-        if target != gaia_id:
-            result.relationships.append({
-                "source": target,
-                "target": gaia_id,
-                "type": "has_gaia_id",
-                "explanation": f"Resolved Google Account numeric GAIA ID {gaia_id}.",
-                "confidence": 0.96,
-            })
-
-        # 1. Google Maps Contributor profile (public by GAIA ID)
-        try:
-            mst, _, mbody = safe_http_get(maps_url, {"User-Agent": "Mozilla/5.0 (compatible; ARGUS-OSINT/2.0)"}, max_redirects=2)
-            if mst == 200:
-                mtxt = mbody.decode("utf-8", errors="replace")
-                mtitle = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', mtxt, re.I)
-                mimg = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', mtxt, re.I)
-                if mtitle and "google maps" not in mtitle.group(1).lower():
-                    cname = mtitle.group(1).replace("Contributions by ", "").strip()[:120]
-                    signals["maps_contributor"] = {"name": cname, "url": maps_url}
-                    result.entities.append(entity("social_profile", maps_url, f"Google Maps Contributor ({cname})", {"platform": "Google Maps", "gaia_id": gaia_id, "avatar_url": mimg.group(1).strip() if mimg else ""}, 0.92))
-                    result.relationships.append({"source": gaia_id, "target": maps_url, "type": "maps_contributor_profile", "explanation": "GAIA ID maps directly to this public Google Maps Contributor profile.", "confidence": 0.92})
-                    result.entities.append(entity("person", cname, f"{cname} (Google Maps)", {"source": "google_maps", "gaia_id": gaia_id}, 0.88))
-                    result.relationships.append({"source": maps_url, "target": cname, "type": "possible_name", "explanation": "Public Google Maps profile displays this contributor name.", "confidence": 0.88})
-        except SafeFetchError:
-            pass
-
-        # 2. Blogger profile (public by GAIA ID)
-        try:
-            bst, _, bbody = safe_http_get(blogger_url, max_redirects=2)
-            if bst == 200:
-                btxt = bbody.decode("utf-8", errors="replace")
-                if "profile not available" not in btxt.lower():
-                    bname_m = re.search(r"<h1[^>]*>(.*?)</h1>", btxt, re.I | re.S)
-                    bname = re.sub(r"<[^>]+>", "", bname_m.group(1)).strip()[:120] if bname_m else f"Blogger ({gaia_id})"
-                    signals["blogger_profile"] = {"name": bname, "url": blogger_url}
-                    result.entities.append(entity("social_profile", blogger_url, f"Blogger Profile ({bname})", {"platform": "Blogger", "gaia_id": gaia_id}, 0.90))
-                    result.relationships.append({"source": gaia_id, "target": blogger_url, "type": "blogger_profile", "explanation": "GAIA ID resolves to this public Blogger user profile.", "confidence": 0.90})
-        except SafeFetchError:
-            pass
-
-        # 3. Google Play Store Developer ID page (all published apps linked to numeric ID)
-        try:
-            pst, _, pbody = safe_http_get(play_dev_url, {"User-Agent": "Mozilla/5.0 (compatible; ARGUS-OSINT/2.0)"}, max_redirects=2)
-            if pst == 200:
-                pkgs = list(dict.fromkeys(GPLAY_DEV_APP_RE.findall(pbody.decode("utf-8", errors="replace"))))[:25]
-                for pkg in pkgs:
-                    app_info = fetch_live_play_app(pkg) or {"name": pkg, "play_package": pkg, "play_url": f"https://play.google.com/store/apps/details?id={pkg}", "source": "Google Play Developer"}
-                    signals.setdefault("gaia_play_apps", []).append(app_info)
-                    app_name = app_info.get("name") or pkg
-                    result.entities.append(entity("app", app_name, f"{app_name} ({pkg})", {**app_info, "gaia_id": gaia_id, "matched_by": "gaia_play_dev"}, 0.92))
-                    result.relationships.append({"source": gaia_id, "target": app_name, "type": "publishes_app", "explanation": f"Google Play Developer ID {gaia_id} publishes package '{pkg}'.", "confidence": 0.92})
-        except SafeFetchError:
-            pass
-
-    # 4. Authorized Google Play Games user profile & played apps list (requires explicit user OAuth)
+        result.warnings.append(
+            "Numeric Google identifiers are distinct namespaces. ARGUS does not infer that this value is a Maps, Blogger, Play Developer, Play Games, or channel ID; no cross-namespace mappings or private account data were claimed."
+        )
     if oauth_tok:
-        try:
-            played_st, _, played_body = safe_http_get(
-                "https://games.googleapis.com/games/v1/players/me/applications/played",
-                {"Authorization": f"Bearer {oauth_tok}", "Accept": "application/json"},
-            )
-            if played_st == 200:
-                played_items = json.loads(played_body.decode("utf-8", errors="replace")).get("items") or []
-                for gitem in played_items[:30]:
-                    app_title = str(gitem.get("displayName") or gitem.get("applicationId") or "").strip()
-                    pkg_hint = str(gitem.get("packageName") or "")
-                    if not app_title:
-                        continue
-                    cat_matches = search_all_play_store(pkg_hint or app_title, limit=1)
-                    enriched = cat_matches[0] if cat_matches else {}
-                    final_name = enriched.get("name") or app_title
-                    signals.setdefault("play_games_played_apps", []).append({
-                        "name": final_name,
-                        "application_id": gitem.get("applicationId"),
-                        "play_package": enriched.get("play_package") or pkg_hint,
-                        "play_url": enriched.get("play_url") or "",
-                        "last_played": gitem.get("lastPlayedTimeMillis"),
-                        "is_game": True,
-                    })
-                    result.entities.append(entity(
-                        "app",
-                        final_name,
-                        final_name,
-                        {
-                            **enriched,
-                            "service": final_name,
-                            "application_id": gitem.get("applicationId"),
-                            "play_package": enriched.get("play_package") or pkg_hint,
-                            "is_game": True,
-                            "registered": True,
-                            "gaia_id": gaia_id,
-                            "matched_by": "google_play_games_oauth",
-                        },
-                        0.96,
-                    ))
-                    src_node = gaia_id or target
-                    result.relationships.append({
-                        "source": src_node,
-                        "target": final_name,
-                        "type": "plays_app",
-                        "explanation": "Authorized Google Play Games profile reports this played application.",
-                        "confidence": 0.96,
-                    })
-        except (SafeFetchError, json.JSONDecodeError):
-            pass
+        signals["oauth_status"] = "configured_but_not_used_without_explicit_owner_scope"
+        result.warnings.append(
+            "A Google OAuth token is configured, but this investigation has no verified owner binding/consent scope. Private People or Play Games data was not queried or attached to the target."
+        )
 
 
 class GoogleEcosystemCollector(Collector):
     module_id = "apps.google_ecosystem"
-    name = "Google GHunt-style Ecosystem, Play Games, Calendar & YouTube"
+    name = "Google Public Ecosystem, Calendar, Apps & YouTube"
     description = (
-        "Checks public Google Calendar ICS feeds, Play Store developer/game listings, YouTube, Blogger, "
-        "Google Sites, Gmail/Workspace signals, and optional user-authorized Google OAuth / GHunt Play Games & People endpoints."
+        "Checks public Google Calendar ICS feeds, Play Store search results, YouTube, Blogger, Google Sites, and public web signals. Private Google data is not queried without an explicit owner-bound authorization workflow."
     )
     supported_types = ("email", "username", "name")
     reliability = 0.87
@@ -184,7 +191,8 @@ class GoogleEcosystemCollector(Collector):
             "target": target,
             "handle": handle,
             "is_google_mailbox": is_google_mailbox,
-            "play_games_oauth_configured": bool(oauth_tok),
+            "operator_oauth_token_configured_but_inactive": bool(oauth_tok),
+            "private_google_data_access_available": False,
             "public_calendar_found": False,
             "youtube_found": False,
             "blogger_found": False,
@@ -193,82 +201,21 @@ class GoogleEcosystemCollector(Collector):
             "gaming_catalog_highlights": [a["name"] for a in IMPORTANT_APPS if a["is_game"]][:20],
         }
 
-        # 1. Optional authorized Google Play Games & People OAuth lookup (user consent only)
-        if oauth_tok and is_email:
-            try:
-                st, _, body = safe_http_get(
-                    "https://games.googleapis.com/games/v1/players/me",
-                    {"Authorization": f"Bearer {oauth_tok}", "Accept": "application/json"},
-                )
-                if st == 200:
-                    pdata = json.loads(body.decode("utf-8", errors="replace"))
-                    gamer_tag = pdata.get("displayName") or pdata.get("playerId")
-                    if gamer_tag:
-                        signals["play_games_player"] = {
-                            "player_id": pdata.get("playerId"),
-                            "display_name": gamer_tag,
-                            "title": pdata.get("title"),
-                        }
-                        result.entities.append(entity(
-                            "app",
-                            "Google Play Games",
-                            f"Google Play Games ({gamer_tag})",
-                            {
-                                "service": "Google Play Games",
-                                "play_package": "com.google.android.play.games",
-                                "play_url": "https://play.google.com/store/apps/details?id=com.google.android.play.games",
-                                "category": "Gaming / Platform",
-                                "developer": "Google LLC",
-                                "registered": True,
-                                "is_game": True,
-                                "gamer_tag": gamer_tag,
-                                "email": target.lower(),
-                                "matched_by": "google_oauth",
-                            },
-                            0.97,
-                        ))
-                        result.entities.append(entity("username", str(gamer_tag), f"Play Games Gamer Tag ({gamer_tag})", {"source": "google_play_games"}, 0.95))
-            except (SafeFetchError, json.JSONDecodeError):
-                pass
-
-            # Optional Google People lookup when explicit GHunt OAuth token is provided
-            try:
-                pst, _, pbody = safe_http_get(
-                    f"https://people.googleapis.com/v1/people:searchContacts?query={quote(target)}&readMask=names,emailAddresses,photos,metadata",
-                    {"Authorization": f"Bearer {oauth_tok}", "Accept": "application/json"},
-                )
-                if pst == 200:
-                    ppl = json.loads(pbody.decode("utf-8", errors="replace")).get("results") or []
-                    for row in ppl[:3]:
-                        person = row.get("person") or {}
-                        res_name = ((person.get("names") or [{}])[0]).get("displayName")
-                        gaia_res = person.get("resourceName")
-                        discovered_gaia = extract_gaia_id_from_text(str(gaia_res or ""))
-                        if not discovered_gaia:
-                            for src in ((person.get("metadata") or {}).get("sources") or []):
-                                discovered_gaia = extract_gaia_id_from_text(str(src.get("id") or ""))
-                                if discovered_gaia:
-                                    break
-                        if gaia_res:
-                            signals["gaia_resource"] = gaia_res
-                        if discovered_gaia:
-                            _correlate_gaia_and_play_profile(target, discovered_gaia, oauth_tok, result, signals)
-                        if res_name:
-                            result.entities.append(entity("person", res_name, f"{res_name} (Google Profile)", {"source": "google_oauth", "gaia_resource": gaia_res, "gaia_id": discovered_gaia}, 0.93))
-                            result.relationships.append({"source": target, "target": res_name, "type": "google_profile_name", "explanation": "Authorized Google People API returned this display name.", "confidence": 0.93})
-            except (SafeFetchError, json.JSONDecodeError):
-                pass
-            if "gaia_id" not in signals:
-                _correlate_gaia_and_play_profile(target, "", oauth_tok, result, signals)
+        # The configured OAuth token belongs to an operator account unless an
+        # explicit owner-bound workflow proves otherwise. Do not query private
+        # endpoints or attach the token owner's records to this target.
+        if oauth_tok:
+            signals["oauth_status"] = "configured_but_not_used_without_explicit_owner_scope"
+            result.warnings.append(
+                "Google OAuth is configured, but no verified target-owner binding/consent scope is available in this workflow. Private People and Play Games endpoints were not queried."
+            )
 
         # 2. Honest Google Play Games correlation if no OAuth hit
         if "play_games_player" not in signals:
             note = (
-                "Google mailbox (@gmail/@googlemail) detected; Google Play Games Gamer ID, Gaia People profile, and game library require "
-                "user-authorized Google OAuth / GHunt token or Google Takeout JSON. Public Calendar, YouTube, and Play Store apps are checked automatically."
+                "This is a generic Google Play Games capability candidate for a Google mailbox, not evidence of an account, gamer ID, or played apps. Private Google data requires a separate owner-bound authorization workflow."
                 if is_google_mailbox else
-                "Google Play Games Gamer ID and Gaia lookup by arbitrary email/handle require user-authorized Google OAuth; "
-                "ARGUS cross-checks public Google Calendar, YouTube, Play Store developer/game listings, and major gaming networks."
+                "This is a generic platform candidate only; it does not establish an account or gameplay. ARGUS checks public Google Calendar, YouTube, Play Store search results, and other public gaming surfaces separately."
             )
             result.entities.append(entity(
                 "app",
@@ -284,17 +231,18 @@ class GoogleEcosystemCollector(Collector):
                     "is_game": True,
                     "play_games_oauth_required": True,
                     "email": target.lower() if is_email else "",
-                    "matched_by": "email_domain_signal" if is_google_mailbox else "platform_check",
+                    "matched_by": "generic_platform_candidate",
+                    "target_association_verified": False,
                     "account_note": note,
                 },
-                0.78 if is_google_mailbox else 0.60,
+                0.30,
             ))
             result.relationships.append({
                 "source": target,
                 "target": "Google Play Games",
-                "type": "ecosystem_correlation",
+                "type": "platform_candidate",
                 "explanation": note,
-                "confidence": 0.78 if is_google_mailbox else 0.60,
+                "confidence": 0.30,
             })
 
         # 3. Public Google Calendar ICS check (GHunt calendar module)
@@ -394,19 +342,31 @@ class GoogleEcosystemCollector(Collector):
                 st, _, body = safe_http_get(gp_url, {"User-Agent": "Mozilla/5.0 (compatible; ARGUS-OSINT/2.0)"}, max_redirects=2)
                 if st == 200:
                     text = body.decode("utf-8", errors="replace")
-                    pkg_ids = list(dict.fromkeys(GPLAY_DEV_APP_RE.findall(text)))[:4]
-                    for pkg in pkg_ids:
-                        matches = lookup_public_app(pkg, limit=1)
-                        app_info = matches[0] if matches else {"name": pkg, "play_package": pkg, "play_url": f"https://play.google.com/store/apps/details?id={pkg}", "source": "Google Play Store"}
+                    pairs = parse_play_search_results(text, limit=4)
+                    # Keep this as a search-result candidate: a handle/email text query does
+                    # not establish that the target owns or publishes the returned app.
+                    for pkg, app_name in pairs:
+                        app_info = {
+                            "name": app_name,
+                            "play_package": pkg,
+                            "play_url": f"https://play.google.com/store/apps/details?id={quote(pkg)}",
+                            "store": "Google Play",
+                            "source": "Google Play Search",
+                            "verified": False,
+                            "match_type": "public_search_result",
+                            "confidence": 0.35,
+                            "confidence_basis": "The app name and package were paired in a public Play Store search result; this does not establish any relationship between the target and publisher.",
+                            "provenance": {"method": "public_search_result", "query": handle, "source_url": gp_url},
+                            "matched_by": "play_search",
+                        }
                         signals["play_store_matches"].append(app_info)
-                        app_name = app_info.get("name") or pkg
-                        result.entities.append(entity("app", app_name, f"{app_name} ({pkg})", {**app_info, "matched_by": "play_search"}, 0.72))
+                        result.entities.append(entity("app", app_name, f"{app_name} ({pkg})", app_info, 0.35))
                         result.relationships.append({
                             "source": target,
                             "target": app_name,
-                            "type": "associated_app",
-                            "explanation": f"Google Play Store search for '{handle}' matched published package '{pkg}'.",
-                            "confidence": 0.72,
+                            "type": "returned_by_public_search",
+                            "explanation": f"Public Play Store search for '{handle}' returned '{app_name}' ({pkg}); this is not evidence of target ownership or authorship.",
+                            "confidence": 0.35,
                         })
             except SafeFetchError:
                 pass
@@ -561,69 +521,51 @@ class GoogleDrivePublicCollector(Collector):
 
 class GoogleGaiaCollector(Collector):
     module_id = "google.gaia"
-    name = "Google GAIA ID -> Play User Profile & Apps Correlator"
+    name = "Google Numeric Identifier Validator"
     description = (
-        "Resolves or takes a Google GAIA ID (18-22 digits, Maps/Blogger URL, or authorized People API), "
-        "correlates Google Maps Contributor, Blogger profile, Play Developer published apps, and user-authorized Google Play Games played apps."
+        "Accepts a bare 18-22 digit GAIA-shaped input as unverified user data. It does not equate GAIA IDs with Maps, Blogger, Play Developer, Play Games, or channel identifiers and does not access private account data."
     )
     supported_types = ("gaia", "email", "url")
-    reliability = 0.90
+    reliability = 0.60
     rate_limit_rpm = 20
-    source_url = "https://www.google.com/maps/contrib/"
+    source_url = ""
     data_freshness = "real-time"
 
     def collect(self, target: str) -> CollectionResult:
         result = CollectionResult()
         oauth_tok = settings.ghunt_oauth_token or settings.google_play_oauth_token
-        gaia_id = extract_gaia_id_from_text(target)
-        signals: dict = {"target": target, "gaia_id": gaia_id, "oauth_configured": bool(oauth_tok)}
-
-        if not gaia_id and "@" in target and oauth_tok:
-            try:
-                pst, _, pbody = safe_http_get(
-                    f"https://people.googleapis.com/v1/people:searchContacts?query={quote(target)}&readMask=names,emailAddresses,photos,metadata",
-                    {"Authorization": f"Bearer {oauth_tok}", "Accept": "application/json"},
-                )
-                if pst == 200:
-                    for row in (json.loads(pbody.decode("utf-8", errors="replace")).get("results") or [])[:3]:
-                        person = row.get("person") or {}
-                        gaia_id = extract_gaia_id_from_text(str(person.get("resourceName") or ""))
-                        if gaia_id:
-                            break
-            except (SafeFetchError, json.JSONDecodeError):
-                pass
+        gaia_id = parse_gaia_shaped_input(target)
+        signals: dict = {
+            "target": target,
+            "gaia_id": gaia_id,
+            "gaia_id_verified": False,
+            "oauth_token_configured_but_inactive": bool(oauth_tok),
+            "private_google_data_access_available": False,
+            "gaia_alone_can_retrieve_all_requested_fields": False,
+            "mapping_status": "not_resolved",
+            "private_data_accessed": False,
+            "requested_fields": [dict(field) for field in GAIA_REQUESTED_FIELDS],
+        }
 
         if gaia_id:
-            if oauth_tok:
-                # Optional People lookup by GAIA ID when OAuth token is present
-                try:
-                    pst, _, pbody = safe_http_get(
-                        f"https://people.googleapis.com/v1/people/{gaia_id}?personFields=names,emailAddresses,photos,urls,metadata",
-                        {"Authorization": f"Bearer {oauth_tok}", "Accept": "application/json"},
-                    )
-                    if pst == 200:
-                        person = json.loads(pbody.decode("utf-8", errors="replace"))
-                        pname = ((person.get("names") or [{}])[0]).get("displayName")
-                        if pname:
-                            signals["people_display_name"] = pname
-                            result.entities.append(entity("person", pname, f"{pname} (GAIA {gaia_id})", {"gaia_id": gaia_id, "source": "google_people_oauth"}, 0.95))
-                            result.relationships.append({"source": gaia_id, "target": pname, "type": "google_profile_name", "explanation": "Authorized Google People API returned this name for the GAIA ID.", "confidence": 0.95})
-                except (SafeFetchError, json.JSONDecodeError):
-                    pass
-            _correlate_gaia_and_play_profile(target, gaia_id, oauth_tok, result, signals)
+            _record_unverified_gaia_input(gaia_id, oauth_tok, result, signals)
         elif "@" in target:
             result.warnings.append(
-                "Converting an arbitrary email address to a private Google GAIA ID and reading private Google Play app/game history "
-                "requires explicit user OAuth consent (GHUNT_OAUTH_TOKEN / GOOGLE_PLAY_OAUTH_TOKEN) or a supplied 21-digit GAIA ID."
+                "ARGUS cannot derive a private Google GAIA ID from an email address. Google People/Play Games data is not queried without a separate verified owner-bound authorization workflow."
+            )
+        else:
+            result.warnings.append(
+                "Only a bare 18–22 digit input is accepted as a GAIA-shaped identifier. A Maps, Blogger, Play Developer, Play Games, or channel URL/ID is not interchangeable with GAIA."
             )
 
-        if gaia_id or signals.get("play_games_played_apps"):
-            result.evidence.append(evidence(
-                self.module_id,
-                "Google GAIA ID & Play Profile Correlator",
-                f"https://www.google.com/maps/contrib/{gaia_id}" if gaia_id else "https://play.google.com/store/games",
-                signals,
-                0.92 if gaia_id else 0.85,
-                "directly_observed",
-            ))
+        result.evidence.append(evidence(
+            self.module_id,
+            "Google account data capability report",
+            "",
+            signals,
+            0.0,
+            "capability_report",
+            source_reliability=0.0,
+            observation_tier="availability_status",
+        ))
         return result

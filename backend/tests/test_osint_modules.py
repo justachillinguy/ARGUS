@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.core.database import Base, get_db
+from app.core.config import settings
 from app.main import app
 from app.collectors import domain as domain_mod
 from app.collectors import email_osint as email_mod
@@ -117,6 +118,69 @@ def test_email_breaches_and_platforms(monkeypatch):
     assert ("username", "jane") in vals
     assert ("social_profile", "https://github.com/janedoe") in vals
     assert ("social_profile", "https://www.spotify.com/") in vals
+
+
+def test_email_provider_domain_is_not_misreported_as_a_registered_mailbox(monkeypatch):
+    def fake_get(url, headers=None, max_redirects=0, max_bytes=None):
+        if "dns.google" in url:
+            return 200, {}, json.dumps({"Answer": [{"data": "10 aspmx.l.google.com."}]}).encode()
+        return 404, {}, b""
+    monkeypatch.setattr(email_mod, "safe_http_get", fake_get)
+    result = email_mod.EmailPlatformsCollector().collect("researcher@custom.example")
+    report = result.evidence[0]["normalized"]
+    workspace = next(item for item in report["platforms"] if item["platform"] == "Google Workspace")
+    assert workspace["registered"] is None
+    assert workspace["matched_by"] == "email_domain"
+    assert "do not verify" in workspace["account_note"]
+    assert not any(rel["target"] == "Google Workspace" and rel["type"] == "registered_on" for rel in result.relationships)
+
+
+def test_email_breach_collector_keeps_password_exposure_as_boolean_only(monkeypatch):
+    monkeypatch.setattr(settings, "hibp_api_key", "")
+    secret_detail = "provider supplied credential fragment"
+    def fake_get(url, headers=None, max_redirects=0, max_bytes=None):
+        if "breach-analytics" in url:
+            return 200, {}, json.dumps({"ExposedBreaches": {"breaches_details": [{
+                "breach": "Example", "xposed_date": "2025-01-01", "xposed_data": "Emails;Passwords",
+                "password_risk": "plaintext", "details": secret_detail,
+            }]}}).encode()
+        if "hudsonrock" in url:
+            return 404, {}, b""
+        return 404, {}, b""
+    monkeypatch.setattr(email_mod, "safe_http_get", fake_get)
+    result = email_mod.EmailBreachCollector().collect("researcher@example.com")
+    item = result.evidence[0]["normalized"]["breaches"][0]
+    assert item["password_data_implicated"] is True
+    assert "password_risk" not in item
+    assert secret_detail not in json.dumps(result.evidence)
+    assert any("Password data was implicated" in action for action in item["remediation"]["immediate_actions"])
+
+
+def test_email_breach_collector_never_persists_infostealer_credentials(monkeypatch):
+    monkeypatch.setattr(settings, "hibp_api_key", "")
+    secret = "simulated-cleartext-password-do-not-store"
+    def fake_get(url, headers=None, max_redirects=0, max_bytes=None):
+        if "breach-analytics" in url:
+            return 404, {}, b""
+        if "hudsonrock" in url:
+            return 200, {}, json.dumps({"stealers": [{
+                "date_compromised": "2026-01-01", "stealer_family": "ExampleStealer",
+                "operating_system": "Android", "computer_name": "private-host",
+                "malware_path": "/private/path", "ip": "203.0.113.9",
+                "top_logins": ["service.example", secret], "password": secret,
+            }]}).encode()
+        return 404, {}, b""
+    monkeypatch.setattr(email_mod, "safe_http_get", fake_get)
+    result = email_mod.EmailBreachCollector().collect("researcher@example.com")
+    evidence_text = json.dumps(result.evidence, ensure_ascii=False)
+    assert secret not in evidence_text
+    assert "private-host" not in evidence_text
+    assert "/private/path" not in evidence_text
+    assert "203.0.113.9" not in evidence_text
+    assert result.evidence[0]["normalized"]["infostealer_hits"] == 1
+    item = result.evidence[0]["normalized"]["breaches"][0]
+    assert item["name"] == "Infostealer exposure #1"
+    assert item["data_classes"] == ["infostealer_telemetry"]
 
 
 def test_username_platforms_and_connections(monkeypatch):
@@ -356,7 +420,10 @@ def test_phone_crypto_threat_and_autodetect(monkeypatch):
     ph = phone_mod.PhoneIntelCollector().collect("+14155552671")
     ph_vals = {(e["entity_type"], e["value"]) for e in ph.entities}
     assert ("domain", "example.org") in ph_vals
-    assert any(k == "location" for k, _ in ph_vals)
+    assert any(k == "numbering_region" for k, _ in ph_vals)
+    phone_summary = ph.evidence[0]["normalized"]
+    assert phone_summary["numbering_region_is_subscriber_location"] is False
+    assert phone_summary["current_carrier_verified"] is False
 
     def fake_crypto_get(url, headers=None, max_redirects=0, max_bytes=None):
         if "/txs" in url:
@@ -417,6 +484,13 @@ def test_app_store_and_dynamic_breach_app_correlation(monkeypatch):
     app_res = apps_mod.AppStoreCollector().collect("spotify.com")
     assert any(e["entity_type"] == "app" and "Spotify" in e["value"] for e in app_res.entities)
     assert any(e["entity_type"] == "image" and e["value"] == "https://is1-ssl.mzstatic.com/spotify.png" for e in app_res.entities)
+    assert any(r["type"] == "has_official_app" for r in app_res.relationships)
+
+    candidate_res = apps_mod.AppStoreCollector().collect("spotify.org")
+    candidate = next(e for e in candidate_res.entities if e["entity_type"] == "app" and "Spotify" in e["value"])
+    assert candidate["data"]["target_association_verified"] is False
+    assert candidate["confidence"] == 0.35
+    assert any(r["type"] == "returned_by_public_store_search" for r in candidate_res.relationships)
 
     # Test dynamic breach->app enrichment & unified app_matrix
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
