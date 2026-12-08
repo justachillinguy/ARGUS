@@ -4,6 +4,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.core.database import Base, get_db
 from app.main import app
+from app.models import Investigation
+from app.services.events import event_bus
 
 
 def test_first_run_auth_and_investigation_flow():
@@ -49,6 +51,16 @@ def test_first_run_auth_and_investigation_flow():
             assert created.json()["target"] == "example.com"
             detail = client.get(f"/api/v1/investigations/{investigation_id}", headers=headers)
             assert detail.status_code == 200 and len(detail.json()["entities"]) == 1
+            with TestingSession() as db:
+                investigation = db.query(Investigation).filter_by(id=investigation_id).one()
+                event_bus.publish(investigation_id, "test.replay", {"message": "persisted"}, db=db)
+            with client.stream("GET", f"/api/v1/investigations/{investigation_id}/events", headers=headers) as response:
+                assert response.status_code == 200
+                lines = iter(response.iter_lines())
+                assert next(lines).startswith("id: ")
+                assert next(lines) == "event: test.replay"
+                assert next(lines).startswith("data: ")
+            assert client.get(f"/api/v1/investigations/{investigation_id}/events?after_id=-1", headers=headers).status_code == 422
             assert client.get("/api/v1/investigations/99999", headers=headers).status_code == 404
             assert client.get("/api/v1/dashboard", headers=headers).json()["active_investigations"] == 1
             pdf = client.get(f"/api/v1/investigations/{investigation_id}/report.pdf", headers=headers).content

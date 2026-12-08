@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import ipaddress
 import json
-import requests
+from urllib.parse import urlsplit
 from sqlalchemy.orm import Session
 
 from app.collectors.apps_catalog import GAME_SERVICE_KEYS_EXPANDED, IMPORTANT_BY_KEY
 from app.collectors.apps_osint import KNOWN_SERVICE_ALIASES
+from app.collectors.safe_http import SafeFetchError, safe_http_post_json
 from app.core.config import settings
 from app.services.breach_intel import build_breach_remediation
 from app.services.ip_classification import classify_public_ip
@@ -909,6 +911,32 @@ def _synthesize_local_summary(context: dict) -> str:
     return "\n".join(lines)
 
 
+def _post_configured_llm_json(url: str, headers: dict[str, str], payload: dict) -> dict:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host:
+        raise SafeFetchError("Configured model endpoint must have a hostname")
+    try:
+        address = ipaddress.ip_address(host)
+        is_private = address.is_private or address.is_loopback
+    except ValueError:
+        is_private = host == "localhost" or host.endswith((".localhost", ".internal"))
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    status, _, body = safe_http_post_json(
+        url, payload, allowed_hosts=(host,), headers=headers, max_bytes=2_500_000,
+        allow_private_hosts=(host,) if is_private else (), allowed_ports=(port,), timeout_seconds=45,
+    )
+    if status < 200 or status >= 300:
+        raise SafeFetchError(f"Configured model provider returned HTTP {status}")
+    try:
+        data = json.loads(body.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise SafeFetchError("Configured model provider returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise SafeFetchError("Configured model provider returned an unexpected response")
+    return data
+
+
 def _call_configured_llm(prompt: str) -> tuple[str, str] | None:
     provider_configured = (
         (settings.openai_compatible_base_url and settings.openai_compatible_model)
@@ -924,14 +952,12 @@ def _call_configured_llm(prompt: str) -> tuple[str, str] | None:
         "Cite evidence IDs like [E12]. Separate verified observations from hypotheses and contradictions."
     )
     if settings.anthropic_api_key and settings.anthropic_model:
-        response = requests.post(
+        response = _post_configured_llm_json(
             settings.anthropic_base_url.rstrip("/") + "/messages",
-            headers={"x-api-key": settings.anthropic_api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            json={"model": settings.anthropic_model, "max_tokens": 1800, "system": system_prompt, "messages": [{"role": "user", "content": prompt}]},
-            timeout=45,
+            {"x-api-key": settings.anthropic_api_key, "anthropic-version": "2023-06-01"},
+            {"model": settings.anthropic_model, "max_tokens": 1800, "system": system_prompt, "messages": [{"role": "user", "content": prompt}]},
         )
-        response.raise_for_status()
-        content = "\n".join(block.get("text", "") for block in response.json().get("content", []) if block.get("type") == "text")
+        content = "\n".join(block.get("text", "") for block in response.get("content", []) if block.get("type") == "text")
         return content, "anthropic"
     if settings.openai_compatible_base_url and settings.openai_compatible_model:
         base_url, model, api_key, provider_name = settings.openai_compatible_base_url, settings.openai_compatible_model, settings.openai_compatible_api_key, "openai-compatible"
@@ -940,14 +966,12 @@ def _call_configured_llm(prompt: str) -> tuple[str, str] | None:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    response = requests.post(
+    response = _post_configured_llm_json(
         base_url.rstrip("/") + "/chat/completions",
-        headers=headers,
-        json={"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}], "temperature": 0.1},
-        timeout=45,
+        headers,
+        {"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}], "temperature": 0.1},
     )
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"], provider_name
+    return response["choices"][0]["message"]["content"], provider_name
 
 
 def generate_investigation_summary(db: Session, investigation: Investigation) -> dict:

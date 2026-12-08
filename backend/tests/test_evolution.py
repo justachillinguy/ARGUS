@@ -81,14 +81,23 @@ def test_schema_migration_upgrades_legacy_tables():
             "CREATE TABLE investigations (id INTEGER PRIMARY KEY, public_id VARCHAR(36), owner_id INTEGER, title VARCHAR(180), description TEXT, target_type VARCHAR(32), target VARCHAR(500), status VARCHAR(32), created_at DATETIME, updated_at DATETIME)"
         ))
         conn.execute(text("INSERT INTO investigations (id, public_id, owner_id, title, description, target_type, target, status) VALUES (1, 'p1', 1, 'Legacy', '', 'domain', 'example.com', 'completed')"))
+        conn.execute(text("CREATE TABLE investigation_tasks (id INTEGER PRIMARY KEY, investigation_id INTEGER, module_id VARCHAR(80), target_type VARCHAR(32), target_value VARCHAR(500), dedup_key VARCHAR(128), status VARCHAR(32), priority INTEGER, hop_depth INTEGER, parent_task_id INTEGER, retry_count INTEGER, max_retries INTEGER, reason TEXT, error_message TEXT, result_summary_json TEXT, scheduled_at DATETIME, started_at DATETIME, finished_at DATETIME)"))
+        conn.execute(text("INSERT INTO investigation_tasks (id, investigation_id, module_id, target_type, target_value, dedup_key, status, priority, hop_depth, retry_count, max_retries, scheduled_at) VALUES (1, 1, 'domain.dns', 'domain', 'example.com', 'legacy-task-1', 'queued', 50, 0, 0, 2, CURRENT_TIMESTAMP)"))
 
     changes = migrate_schema(engine)
     assert any("investigations.mode" in c for c in changes)
     cols = {c["name"] for c in inspect(engine).get_columns("investigations")}
     assert {"mode", "max_hops", "max_tasks", "scope_json", "paused_at"} <= cols
+    task_cols = {c["name"] for c in inspect(engine).get_columns("investigation_tasks")}
+    assert {"lease_owner", "lease_expires_at", "heartbeat_at"} <= task_cols
+    task_indexes = {index["name"] for index in inspect(engine).get_indexes("investigation_tasks")}
+    assert {"ix_investigation_tasks_lease_owner", "ix_investigation_tasks_lease_expires_at"} <= task_indexes
+    assert "investigation_events" in inspect(engine).get_table_names()
     with engine.connect() as conn:
         row = conn.execute(text("SELECT title, mode FROM investigations WHERE id = 1")).first()
         assert row == ("Legacy", "standard")
+        migrated_task = conn.execute(text("SELECT target_value, status, lease_owner FROM investigation_tasks WHERE id = 1")).first()
+        assert migrated_task == ("example.com", "queued", "")
     engine.dispose()
 
 

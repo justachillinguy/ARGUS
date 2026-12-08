@@ -7,7 +7,7 @@
 3. Paste this as one command:
 
 ```bash
-pkg update -y && pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
+pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
 ```
 
 The installer copies the project to `~/.argus`, builds the React frontend, installs the Python dependencies in a virtual environment and adds the `argus` command to Termux's executable path. The final `argus` runs the service.

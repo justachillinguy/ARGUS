@@ -13,8 +13,8 @@ from app.core.database import Base
 from app.models import SchemaMigration
 
 
-MIGRATION_VERSION = "2026_12_07_005_google_owner_oauth"
-MIGRATION_DESCRIPTION = "Owner-bound Google OAuth state and encrypted connection records"
+MIGRATION_VERSION = "2026_12_07_006_leased_tasks_persistent_events"
+MIGRATION_DESCRIPTION = "Task leases and durable investigation event log"
 
 COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
     "google_oauth_states": [
@@ -58,6 +58,11 @@ COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
         ("target_value", "VARCHAR(500) NOT NULL DEFAULT ''"),
         ("cache_hit", "BOOLEAN NOT NULL DEFAULT 0"),
     ],
+    "investigation_tasks": [
+        ("lease_owner", "VARCHAR(80) NOT NULL DEFAULT ''"),
+        ("lease_expires_at", "DATETIME"),
+        ("heartbeat_at", "DATETIME"),
+    ],
 }
 
 
@@ -82,6 +87,9 @@ def migrate_schema(target_engine: Engine) -> list[str]:
                         ddl = ddl.replace("DATETIME", "TIMESTAMP WITH TIME ZONE").replace("DEFAULT 0", "DEFAULT FALSE")
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {ddl}"))
                     applied_changes.append(f"{table_name}.{col_name}")
+        if "investigation_tasks" in existing_tables:
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_tasks_lease_owner ON investigation_tasks (lease_owner)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_tasks_lease_expires_at ON investigation_tasks (lease_expires_at)"))
 
     Session = sessionmaker(bind=target_engine)
     with Session() as db:

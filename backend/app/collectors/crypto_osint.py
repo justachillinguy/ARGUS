@@ -1,8 +1,7 @@
 import json
 from urllib.parse import quote
-import requests
 from app.collectors.base import Collector, CollectionResult, entity, evidence
-from app.collectors.safe_http import SafeFetchError, safe_http_get
+from app.collectors.safe_http import SafeFetchError, safe_http_get, safe_http_post_json
 from app.services.targets import detect_crypto_network
 
 
@@ -131,16 +130,18 @@ class CryptoBlockchainCollector(Collector):
         elif network == "solana":
             source_url = f"https://solscan.io/account/{quote(target)}"
             summary["explorers"] = {"solscan": source_url}
-            resp = requests.post(
+            status, _, body = safe_http_post_json(
                 "https://api.mainnet-beta.solana.com",
-                json={"jsonrpc": "2.0", "id": 1, "method": "getBalance", "params": [target]},
-                timeout=10,
+                {"jsonrpc": "2.0", "id": 1, "method": "getBalance", "params": [target]},
+                allowed_hosts=("api.mainnet-beta.solana.com",),
                 headers={"User-Agent": "ARGUS-OSINT/0.4"},
+                max_bytes=250_000,
             )
-            if resp.status_code != 200:
-                result.warnings.append(f"Solana RPC returned HTTP {resp.status_code}.")
+            if status != 200:
+                result.warnings.append(f"Solana RPC returned HTTP {status}.")
                 return result
-            lamports = ((resp.json().get("result") or {}).get("value")) or 0
+            rpc_data = json.loads(body.decode("utf-8", errors="replace"))
+            lamports = ((rpc_data.get("result") or {}).get("value")) or 0
             summary["balance_sol"] = round(int(lamports) / 1e9, 9)
 
         result.entities.append(entity("crypto", target, f"{network.title()} Wallet", summary, 1.0))

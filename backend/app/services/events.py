@@ -7,6 +7,10 @@ import json
 import threading
 from typing import Any
 
+from sqlalchemy.orm import Session
+
+from app.models import InvestigationEvent
+
 
 class InvestigationEventBus:
     def __init__(self) -> None:
@@ -14,13 +18,33 @@ class InvestigationEventBus:
         self._subscribers: dict[int, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] = {}
         self._history: dict[int, list[dict[str, Any]]] = {}
 
-    def publish(self, investigation_id: int, event_type: str, payload: dict[str, Any]) -> None:
+    def publish(self, investigation_id: int, event_type: str, payload: dict[str, Any], db: Session | None = None) -> None:
         event = {
             "type": event_type,
             "investigation_id": investigation_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "payload": payload,
         }
+        if db is not None:
+            record = InvestigationEvent(investigation_id=investigation_id, event_type=event_type, payload_json=json.dumps(payload, ensure_ascii=False, default=str), created_at=datetime.now(timezone.utc))
+            db.add(record)
+            db.commit()
+            event["id"] = record.id
+            if record.id % 250 == 0:
+                cutoff = (
+                    db.query(InvestigationEvent.id)
+                    .filter(InvestigationEvent.investigation_id == investigation_id)
+                    .order_by(InvestigationEvent.id.desc())
+                    .offset(9_999)
+                    .limit(1)
+                    .scalar()
+                )
+                if cutoff is not None:
+                    db.query(InvestigationEvent).filter(
+                        InvestigationEvent.investigation_id == investigation_id,
+                        InvestigationEvent.id < cutoff,
+                    ).delete(synchronize_session=False)
+                    db.commit()
         with self._lock:
             hist = self._history.setdefault(investigation_id, [])
             hist.append(event)
@@ -52,5 +76,28 @@ class InvestigationEventBus:
 event_bus = InvestigationEventBus()
 
 
+def recent_persisted_events(db: Session, investigation_id: int, *, after_id: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+    """Load a bounded, ascending page of durable events after a client cursor."""
+    rows = (
+        db.query(InvestigationEvent)
+        .filter(InvestigationEvent.investigation_id == investigation_id, InvestigationEvent.id > max(0, int(after_id)))
+        .order_by(InvestigationEvent.id.asc())
+        .limit(max(1, min(int(limit), 500)))
+        .all()
+    )
+    events = []
+    for row in rows:
+        try:
+            payload = json.loads(row.payload_json or "{}")
+        except json.JSONDecodeError:
+            payload = {"warning": "Stored event payload was invalid JSON"}
+        created_at = row.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        events.append({"id": row.id, "type": row.event_type, "investigation_id": row.investigation_id, "timestamp": created_at.isoformat(), "payload": payload})
+    return events
+
+
 def format_sse(event: dict[str, Any]) -> str:
-    return f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+    event_id = f"id: {event['id']}\n" if event.get("id") is not None else ""
+    return f"{event_id}event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"

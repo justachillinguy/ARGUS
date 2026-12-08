@@ -1,11 +1,13 @@
-"""Small pinned-IP HTTP client for public OSINT endpoints and user-authorized websites.
+"""Pinned-IP HTTP client for public OSINT GETs and explicitly configured provider POSTs.
 
-It refuses private, loopback, link-local, multicast, reserved and non-global destinations,
-only permits ports 80/443, caps response size, and follows redirects only when explicitly
-enabled by a collector; every redirect destination is independently revalidated.
+GET/TLS destinations must resolve only to global addresses and use ports 80/443. POST
+requires an exact host allowlist, uses HTTPS by default, pins DNS results, caps request and
+response sizes, validates successful content types, and never follows redirects. A caller
+may opt one exact private host/port into POST for a configured local model endpoint only.
 """
 import http.client
 import ipaddress
+import json
 import socket
 import ssl
 from urllib.parse import urlencode, urlsplit, urljoin
@@ -16,7 +18,7 @@ class SafeFetchError(Exception):
     pass
 
 
-def resolve_public(hostname: str) -> list[str]:
+def resolve_public(hostname: str, *, allow_private: bool = False) -> list[str]:
     try:
         literal = ipaddress.ip_address(hostname)
         addresses = [str(literal)]
@@ -29,7 +31,10 @@ def resolve_public(hostname: str) -> list[str]:
     if not addresses:
         raise SafeFetchError("Host did not resolve")
     parsed = [ipaddress.ip_address(address) for address in addresses]
-    if any(not address.is_global for address in parsed):
+    if allow_private:
+        if any(not (address.is_private or address.is_loopback) or address.is_link_local or address.is_multicast or address.is_reserved for address in parsed):
+            raise SafeFetchError("Explicit private-provider host resolved outside permitted private address space")
+    elif any(not address.is_global for address in parsed):
         raise SafeFetchError("Refusing a host that resolves to a non-public IP address")
     return addresses
 
@@ -40,6 +45,10 @@ def _safe_http_request_once(
     headers: dict[str, str] | None = None,
     body: bytes = b"",
     max_bytes: int | None = None,
+    allowed_hosts: tuple[str, ...] | list[str] | None = None,
+    allow_private_hosts: tuple[str, ...] | list[str] = (),
+    allowed_ports: tuple[int, ...] = (80, 443),
+    timeout_seconds: int | float | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     method = method.upper()
     if method not in {"GET", "POST"}:
@@ -49,16 +58,28 @@ def _safe_http_request_once(
         raise SafeFetchError("Only absolute HTTP(S) URLs are allowed")
     if parts.username or parts.password:
         raise SafeFetchError("Credentials in URLs are not permitted")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    if port not in {80, 443}:
-        raise SafeFetchError("Only standard HTTP and HTTPS ports are permitted")
-    host = parts.hostname.encode("idna").decode("ascii")
-    addresses = resolve_public(host)
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        host = parts.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+    except (UnicodeError, ValueError) as exc:
+        raise SafeFetchError("Invalid destination hostname or port") from exc
+    normalized_allowlist = {item.encode("idna").decode("ascii").lower().rstrip(".") for item in (allowed_hosts or ())}
+    private_allowlist = {item.encode("idna").decode("ascii").lower().rstrip(".") for item in allow_private_hosts}
+    if method == "POST" and (not normalized_allowlist or host not in normalized_allowlist):
+        raise SafeFetchError("POST host is not present in the explicit provider allowlist")
+    if port not in allowed_ports:
+        raise SafeFetchError("Only standard HTTP and HTTPS ports are permitted by this request")
+    if host in private_allowlist and method != "POST":
+        raise SafeFetchError("Private destinations are only permitted for explicitly allowlisted POST integrations")
+    addresses = resolve_public(host, allow_private=host in private_allowlist)
     path = parts.path or "/"
     if parts.query:
         path += "?" + parts.query
+    default_port = 443 if parts.scheme == "https" else 80
+    authority = f"[{host}]" if ":" in host else host
+    host_header = authority if port == default_port else f"{authority}:{port}"
     request_headers = {
-        "Host": host,
+        "Host": host_header,
         "User-Agent": "ARGUS-OSINT/0.1 (passive research; contact: local operator)",
         "Accept": "text/html,application/json,text/plain,*/*;q=0.5",
         "Accept-Encoding": "identity",
@@ -68,11 +89,12 @@ def _safe_http_request_once(
         request_headers.update(headers)
     if method == "POST":
         request_headers["Content-Length"] = str(len(body))
+    timeout = min(120.0, max(1.0, float(timeout_seconds if timeout_seconds is not None else settings.request_timeout_seconds)))
     last_error = None
     for address in addresses:
         sock = None
         try:
-            sock = socket.create_connection((address, port), timeout=settings.request_timeout_seconds)
+            sock = socket.create_connection((address, port), timeout=timeout)
             if parts.scheme == "https":
                 context = ssl.create_default_context()
                 sock = context.wrap_socket(sock, server_hostname=host)
@@ -85,6 +107,8 @@ def _safe_http_request_once(
             response = http.client.HTTPResponse(sock)
             response.begin()
             limit = max_bytes if max_bytes is not None else settings.max_http_response_bytes
+            if method == "POST":
+                limit = max(1, min(limit, settings.max_http_response_bytes, 10_000_000))
             response_body = response.read(limit + 1)
             if len(response_body) > limit:
                 raise SafeFetchError("Response exceeded configured size limit")
@@ -106,24 +130,90 @@ def _safe_http_get_once(url: str, headers: dict[str, str] | None = None, max_byt
     return _safe_http_request_once("GET", url, headers=headers, max_bytes=max_bytes)
 
 
+def _safe_post(
+    url: str,
+    body: bytes,
+    *,
+    allowed_hosts: tuple[str, ...] | list[str],
+    content_type: str,
+    headers: dict[str, str] | None = None,
+    max_bytes: int | None = None,
+    max_request_bytes: int = 1_000_000,
+    allow_private_hosts: tuple[str, ...] | list[str] = (),
+    allowed_ports: tuple[int, ...] = (443,),
+    expected_response_type: str = "application/json",
+    timeout_seconds: int | float | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    if not allowed_hosts:
+        raise SafeFetchError("An explicit provider host allowlist is required for POST")
+    parts = urlsplit(url)
+    if parts.scheme != "https" and not allow_private_hosts:
+        raise SafeFetchError("Provider POST requires HTTPS")
+    if parts.scheme != "https" and not (parts.hostname and parts.hostname.lower() in {host.lower() for host in allow_private_hosts}):
+        raise SafeFetchError("Non-HTTPS POST is restricted to an explicitly allowlisted private provider")
+    if len(body) > min(max_request_bytes, 1_000_000):
+        raise SafeFetchError("request body exceeded configured size limit")
+    request_headers = {"Content-Type": content_type, "Accept": expected_response_type or "*/*"}
+    if headers:
+        forbidden = {"host", "content-length", "transfer-encoding", "connection"}
+        for key, value in headers.items():
+            if key.lower() in forbidden or "\r" in key or "\n" in key or "\r" in value or "\n" in value:
+                raise SafeFetchError("Unsafe or reserved request header supplied")
+        request_headers.update(headers)
+    status, response_headers, response_body = _safe_http_request_once(
+        "POST", url, headers=request_headers, body=body, max_bytes=max_bytes,
+        allowed_hosts=allowed_hosts, allow_private_hosts=allow_private_hosts, allowed_ports=allowed_ports,
+        timeout_seconds=timeout_seconds,
+    )
+    response_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if 200 <= status < 300 and expected_response_type and (not response_type or expected_response_type not in response_type):
+        raise SafeFetchError("Provider returned an unexpected content type")
+    return status, response_headers, response_body
+
+
 def safe_http_post_form(
     url: str,
     form: dict[str, str],
     headers: dict[str, str] | None = None,
     max_bytes: int | None = None,
+    *,
+    allowed_hosts: tuple[str, ...] | list[str] = (),
+    max_request_bytes: int = 1_000_000,
+    expected_response_type: str = "application/json",
 ) -> tuple[int, dict[str, str], bytes]:
-    """POST URL-encoded data to a validated public HTTPS endpoint; redirects are never followed."""
-    parts = urlsplit(url)
-    if parts.scheme != "https":
-        raise SafeFetchError("Form POST requires HTTPS")
+    """POST bounded URL-encoded data to an exact allowlisted HTTPS provider host."""
     body = urlencode(form).encode("utf-8")
-    limit = settings.max_http_response_bytes if max_bytes is None else max_bytes
-    if len(body) > min(limit, 1_000_000):
-        raise SafeFetchError("Request body exceeded configured size limit")
-    request_headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
-    if headers:
-        request_headers.update(headers)
-    return _safe_http_request_once("POST", url, headers=request_headers, body=body, max_bytes=max_bytes)
+    return _safe_post(url, body, allowed_hosts=allowed_hosts, content_type="application/x-www-form-urlencoded", headers=headers, max_bytes=max_bytes, max_request_bytes=max_request_bytes, expected_response_type=expected_response_type)
+
+
+def safe_http_post_json(
+    url: str,
+    payload: dict,
+    headers: dict[str, str] | None = None,
+    max_bytes: int | None = None,
+    *,
+    allowed_hosts: tuple[str, ...] | list[str],
+    max_request_bytes: int = 1_000_000,
+    allow_private_hosts: tuple[str, ...] | list[str] = (),
+    allowed_ports: tuple[int, ...] = (443,),
+    expected_response_type: str = "application/json",
+    timeout_seconds: int | float | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """POST bounded JSON to an exact allowlisted provider, pinning resolved addresses.
+
+    Private destinations are limited to exact caller-supplied allowlist entries and ports.
+    Redirects are never followed; GET retains its separate explicit redirect policy.
+    """
+    try:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise SafeFetchError("JSON request body is not serializable") from exc
+    return _safe_post(
+        url, body, allowed_hosts=allowed_hosts, content_type="application/json", headers=headers,
+        max_bytes=max_bytes, max_request_bytes=max_request_bytes, allow_private_hosts=allow_private_hosts,
+        allowed_ports=allowed_ports, expected_response_type=expected_response_type,
+        timeout_seconds=timeout_seconds,
+    )
 
 
 def safe_http_get(url: str, headers: dict[str, str] | None = None, max_redirects: int = 0, max_bytes: int | None = None) -> tuple[int, dict[str, str], bytes]:

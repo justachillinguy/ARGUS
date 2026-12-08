@@ -4,10 +4,8 @@ from __future__ import annotations
 import json
 import re
 from urllib.parse import quote, urlsplit
-import requests
-
 from app.collectors.base import Collector, CollectionResult, entity, evidence
-from app.collectors.safe_http import SafeFetchError, safe_http_get
+from app.collectors.safe_http import SafeFetchError, safe_http_get, safe_http_post_form
 from app.core.config import settings
 
 
@@ -109,14 +107,15 @@ class HashIntelCollector(Collector):
         # Public URLhaus payload check (no auth required for GET/public JSON if available, or MalwareBazaar with key)
         if settings.abusech_auth_key:
             try:
-                resp = requests.post(
+                status, _, body = safe_http_post_form(
                     "https://mb-api.abuse.ch/api/v1/",
+                    {"query": "get_info", "hash": target},
+                    allowed_hosts=("mb-api.abuse.ch",),
                     headers={"Auth-Key": settings.abusech_auth_key, "User-Agent": "ARGUS-OSINT/0.5"},
-                    data={"query": "get_info", "hash": target},
-                    timeout=10,
+                    max_bytes=500_000,
                 )
-                if resp.status_code == 200:
-                    mb = resp.json()
+                if status == 200:
+                    mb = json.loads(body.decode("utf-8", errors="replace"))
                     if mb.get("query_status") == "ok":
                         for row in (mb.get("data") or [])[:5]:
                             sig = str(row.get("signature") or row.get("file_name") or "MalwareBazaar match")
