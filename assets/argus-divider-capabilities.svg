@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 48" fill="none" role="img" aria-label="ARGUS Investigation Capabilities">
+  <defs>
+    <linearGradient id="div-grad-c" x1="0" y1="24" x2="880" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="28%" stop-color="#FF592E"/>
+      <stop offset="56%" stop-color="#FFD15C"/>
+      <stop offset="85%" stop-color="#FFAA32" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#292630" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="div-text-c" x1="36" y1="0" x2="420" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F2F1"/>
+      <stop offset="55%" stop-color="#FFF0B4"/>
+      <stop offset="100%" stop-color="#FFD15C"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="6" width="880" height="36" rx="8" fill="#0C0D13" stroke="#292630" stroke-width="1"/>
+  <rect x="0" y="6" width="4" height="36" rx="2" fill="#FF3046"/>
+  <circle cx="24" cy="24" r="4.5" fill="#FFAA32"/>
+  <circle cx="24" cy="24" r="2" fill="#07080C"/>
+  <text x="40" y="29" fill="url(#div-text-c)" font-family="'Space Grotesk','Manrope','Segoe UI',system-ui,sans-serif" font-size="14" font-weight="700" letter-spacing="3.5">INVESTIGATION CAPABILITY SPECTRUM</text>
+  <line x1="425" y1="24" x2="860" y2="24" stroke="url(#div-grad-c)" stroke-width="1.2"/>
+</svg>

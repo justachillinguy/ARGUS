@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import gzip
 import html
+from html.parser import HTMLParser
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import threading
+import time
 from urllib.parse import quote, urlsplit
 
 from app.collectors.apps_catalog import IMPORTANT_APPS, KNOWN_SERVICE_ALIASES_EXPANDED
@@ -60,6 +63,95 @@ _DEV_NOISE = {
 _CATALOG_CACHE: list[dict] | None = None
 _CATALOG_BY_ID: dict[str, dict] = {}
 _CATALOG_BY_NAME: dict[str, list[dict]] = {}
+
+_LIVE_CACHE_TTL_SECONDS = 900.0
+_LIVE_CACHE_MAX_ITEMS = 256
+_LIVE_CACHE: dict[tuple, tuple[float, object, object]] = {}
+_LIVE_CACHE_LOCK = threading.Lock()
+
+
+def clear_app_lookup_cache() -> None:
+    """Clear the in-memory bounded TTL cache for live app-store lookups."""
+    with _LIVE_CACHE_LOCK:
+        _LIVE_CACHE.clear()
+
+
+def _cache_get(key: tuple, fetcher: object) -> tuple[bool, object]:
+    now = time.monotonic()
+    with _LIVE_CACHE_LOCK:
+        entry = _LIVE_CACHE.get(key)
+        if not entry:
+            return False, None
+        expires_at, cached_fetcher, value = entry
+        if now > expires_at or cached_fetcher is not fetcher:
+            _LIVE_CACHE.pop(key, None)
+            return False, None
+        return True, value
+
+
+def _cache_set(key: tuple, fetcher: object, value: object) -> None:
+    now = time.monotonic()
+    with _LIVE_CACHE_LOCK:
+        if len(_LIVE_CACHE) >= _LIVE_CACHE_MAX_ITEMS:
+            oldest = min(_LIVE_CACHE.items(), key=lambda item: item[1][0])[0]
+            _LIVE_CACHE.pop(oldest, None)
+        _LIVE_CACHE[key] = (now + _LIVE_CACHE_TTL_SECONDS, fetcher, value)
+
+
+class _PlayListingHTMLParser(HTMLParser):
+    """Attribute-order-independent parser for Google Play HTML metadata, JSON-LD, and mailto links."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.meta: dict[str, str] = {}
+        self.title_parts: list[str] = []
+        self._in_title = False
+        self._in_jsonld = False
+        self._jsonld_parts: list[str] = []
+        self.jsonld_blocks: list[dict] = []
+        self.emails: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+        if t == "meta":
+            key = (attr_map.get("property") or attr_map.get("name") or attr_map.get("itemprop") or "").strip().lower()
+            content = attr_map.get("content", "").strip()
+            if key and content and key not in self.meta:
+                self.meta[key] = content
+        elif t == "title":
+            self._in_title = True
+        elif t == "script" and "ld+json" in attr_map.get("type", "").lower():
+            self._in_jsonld = True
+            self._jsonld_parts = []
+        elif t == "a":
+            href = attr_map.get("href", "")
+            for match in MAILTO_RE.findall(href):
+                if match.lower() not in self.emails:
+                    self.emails.append(match.lower())
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "title":
+            self._in_title = False
+        elif t == "script" and self._in_jsonld:
+            self._in_jsonld = False
+            raw = "".join(self._jsonld_parts).strip()
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        self.jsonld_blocks.append(parsed)
+                    elif isinstance(parsed, list):
+                        self.jsonld_blocks.extend(item for item in parsed if isinstance(item, dict))
+                except json.JSONDecodeError:
+                    pass
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+        elif self._in_jsonld:
+            self._jsonld_parts.append(data)
 
 # Well-known breach / platform canonical app search terms for clean correlation
 KNOWN_SERVICE_ALIASES: dict[str, str] = {
@@ -344,6 +436,10 @@ def _format_catalog_entry(
 
 def _live_search_packages(term: str, limit: int = 6) -> list[str]:
     """Return package IDs from the public Play Store search page (no listing fetch)."""
+    cache_key = ("play_search", term.strip().lower(), int(limit))
+    hit, cached = _cache_get(cache_key, safe_http_get)
+    if hit and isinstance(cached, list):
+        return list(cached)
     try:
         url = f"https://play.google.com/store/search?q={quote(term)}&c=apps&hl=en&gl=US"
         status, _headers, body = safe_http_get(
@@ -351,13 +447,18 @@ def _live_search_packages(term: str, limit: int = 6) -> list[str]:
         )
         if status != 200:
             return []
-        packages = list(dict.fromkeys(GPLAY_ID_RE.findall(body.decode("utf-8", errors="replace"))))
-        return packages[:limit]
+        packages = list(dict.fromkeys(GPLAY_ID_RE.findall(body.decode("utf-8", errors="replace"))))[:limit]
+        _cache_set(cache_key, safe_http_get, packages)
+        return packages
     except SafeFetchError:
         return []
 
 
 def _search_apple(term: str, limit: int) -> list[dict]:
+    cache_key = ("apple_search", term.strip().lower(), int(limit))
+    hit, cached = _cache_get(cache_key, safe_http_get)
+    if hit and isinstance(cached, list):
+        return [dict(item) for item in cached]
     results: list[dict] = []
     try:
         url = f"https://itunes.apple.com/search?term={quote(term)}&entity=software&limit={max(limit, 3)}"
@@ -407,6 +508,7 @@ def _search_apple(term: str, limit: int) -> list[dict]:
         })
         if len(results) >= limit:
             break
+    _cache_set(cache_key, safe_http_get, results)
     return results
 
 
@@ -426,7 +528,9 @@ def _search_play(term: str, limit: int) -> list[dict]:
         results.append(_format_catalog_entry(row, match_type=match_type, confidence=score))
         if len(results) >= limit:
             return results
-    for package in _live_search_packages(term, limit=max(limit, 4)):
+    # Bound live listing fan-out to avoid dozens of synchronous Play Store HTML fetches per query.
+    live_cap = min(max(limit - len(results), 1), 3)
+    for package in _live_search_packages(term, limit=live_cap):
         if package.lower() in seen:
             continue
         seen.add(package.lower())
@@ -479,6 +583,36 @@ def _dedupe_apps(items: list[dict]) -> list[dict]:
     return [kept[k] for k in order]
 
 
+def lookup_local_app(term: str) -> dict | None:
+    """Fast offline lookup against curated IMPORTANT_APPS and the verified Play catalog (no HTTP)."""
+    cleaned = (term or "").strip()
+    if len(cleaned) < 2:
+        return None
+    curated = _curated_match(cleaned)
+    if curated:
+        pkg = curated.get("play_package") or ""
+        return {
+            "name": curated["name"],
+            "bundle_id": curated.get("bundle_id") or "",
+            "play_package": pkg,
+            "play_url": curated.get("play_url") or (f"https://play.google.com/store/apps/details?id={pkg}" if pkg else ""),
+            "developer": curated.get("developer") or "",
+            "category": curated.get("category") or "",
+            "store": "Google Play" if pkg else "Curated Registry",
+            "source": "ARGUS Curated App Registry",
+            "verified": True,
+            "match_type": "curated_mapping",
+            "confidence": CONF_CURATED_MAPPING,
+            "confidence_basis": "Matched an exact curated ARGUS application entry.",
+        }
+    rows = search_play_catalog(cleaned, limit=3)
+    for row in rows:
+        score, match_type = _catalog_match(cleaned, row)
+        if score >= CONF_CATALOG_TOKENS:
+            return _format_catalog_entry(row, match_type=match_type, confidence=score)
+    return None
+
+
 def lookup_public_app(term: str, limit: int = 2) -> list[dict]:
     """Look up public app metadata from the Apple App Store, Google Play, and the verified catalog.
 
@@ -490,7 +624,7 @@ def lookup_public_app(term: str, limit: int = 2) -> list[dict]:
         return []
     budget = max(int(limit), 1)
     apple_results = _search_apple(cleaned, max(budget, 3))
-    play_results = _search_play(cleaned, max(budget, 5))
+    play_results = _search_play(cleaned, min(max(budget, 2), 4))
 
     merged: list[dict] = []
     used_play: set[int] = set()
@@ -586,6 +720,10 @@ def fetch_live_play_app(package_id: str) -> dict | None:
     pkg = (package_id or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_.]{3,160}", pkg):
         return None
+    cache_key = ("play_live", pkg.lower())
+    hit, cached = _cache_get(cache_key, safe_http_get)
+    if hit:
+        return dict(cached) if isinstance(cached, dict) else None
     play_url = f"https://play.google.com/store/apps/details?id={quote(pkg)}&hl=en&gl=US"
     load_play_catalog()
     cat_entry = _CATALOG_BY_ID.get(pkg.lower())
@@ -622,25 +760,48 @@ def fetch_live_play_app(package_id: str) -> dict | None:
             max_bytes=1_500_000,
         )
         if status != 200:
-            return base if cat_entry else None
+            res = base if cat_entry else None
+            _cache_set(cache_key, safe_http_get, res)
+            return res
         text = body.decode("utf-8", errors="replace")
-        title_m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', text, re.I)
-        if not title_m:
-            title_m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
-        icon_m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', text, re.I)
-        desc_m = re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']', text, re.I)
-        author_m = re.search(r'"author"\s*:\s*\{[^}]*?"name"\s*:\s*"([^"]+)"', text, re.I | re.S)
-        emails = MAILTO_RE.findall(text)
-        if title_m:
-            clean_title = html.unescape(re.sub(r"\s*-\s*Apps on Google Play$", "", title_m.group(1))).strip()
+        parser = _PlayListingHTMLParser()
+        try:
+            parser.feed(text)
+            parser.close()
+        except Exception:
+            pass
+        ld_name = ""
+        ld_author = ""
+        ld_desc = ""
+        for block in parser.jsonld_blocks:
+            if not ld_name and isinstance(block.get("name"), str):
+                ld_name = block["name"].strip()
+            if not ld_desc and isinstance(block.get("description"), str):
+                ld_desc = block["description"].strip()
+            author = block.get("author")
+            if not ld_author and isinstance(author, dict) and isinstance(author.get("name"), str):
+                ld_author = author["name"].strip()
+            elif not ld_author and isinstance(author, str):
+                ld_author = author.strip()
+        raw_title = (
+            parser.meta.get("og:title")
+            or parser.meta.get("twitter:title")
+            or ld_name
+            or "".join(parser.title_parts).strip()
+        )
+        if raw_title:
+            clean_title = html.unescape(re.sub(r"\s*-\s*Apps on Google Play$", "", raw_title)).strip()
             if clean_title:
                 base["name"] = clean_title[:140]
-        if author_m and not base.get("developer"):
-            base["developer"] = html.unescape(author_m.group(1)).strip()[:120]
-        if icon_m:
-            base["icon_url"] = icon_m.group(1).strip()
-        if desc_m:
-            base["description"] = html.unescape(desc_m.group(1)).strip()[:300]
+        if ld_author and not base.get("developer"):
+            base["developer"] = html.unescape(ld_author).strip()[:120]
+        icon_url = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
+        if icon_url:
+            base["icon_url"] = icon_url.strip()
+        desc = parser.meta.get("og:description") or parser.meta.get("description") or ld_desc
+        if desc:
+            base["description"] = html.unescape(desc).strip()[:300]
+        emails = parser.emails or MAILTO_RE.findall(text)
         if emails and not base.get("developer_email"):
             base["developer_email"] = emails[0].lower()
         base["source"] = "Google Play Live"
@@ -655,6 +816,7 @@ def fetch_live_play_app(package_id: str) -> dict | None:
             "source_url": play_url,
             "retrieved_at": _now(),
         }
+        _cache_set(cache_key, safe_http_get, base)
         return base
     except SafeFetchError:
         return base if cat_entry else None

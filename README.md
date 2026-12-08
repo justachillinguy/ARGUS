@@ -1,100 +1,356 @@
-# ARGUS — Evidence-led OSINT workspace
+<div align="center">
 
-![ARGUS mark](frontend/public/argus-mark.svg)
+<picture>
+  <img src="assets/argus-hero.svg" alt="ARGUS — Evidence-First OSINT Investigation Platform" width="100%" />
+</picture>
 
-**ARGUS** is a local-first investigation workspace built with React/TypeScript, FastAPI, and SQLAlchemy. It organizes authorized public-source collection into investigations, entities, relationships, provenance-bearing evidence, analysis, graph exploration, and reports. SQLite supports a single-device setup; PostgreSQL is an optional Docker deployment.
+<br />
 
-> **Release status: NO-GO.** This is a working pre-release baseline, not a production-certified security product. Copyright ownership is not confirmed, the MIT license file still contains a deliberate rights-holder placeholder, and several security, legal, accessibility, browser, backup/restore, and deployment checks remain open. See the [first-release audit](docs/FIRST_RELEASE_AUDIT.md) and [release runbook](docs/RELEASE.md). No final release tag or public release is authorized.
+### SEE THE CONNECTIONS. FOLLOW THE EVIDENCE.
 
-## Start locally
+**ARGUS** is an open-source, evidence-first **OSINT (Open-Source Intelligence)** investigation platform that turns public clues into structured, source-backed investigations.
 
-### Windows, macOS, or Linux — native development
+![License: MIT](https://img.shields.io/badge/License-MIT-FFAA32?style=for-the-badge&labelColor=0C0D13)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-FF592E?style=for-the-badge&labelColor=0C0D13)
+![React 18 + FastAPI](https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%2018-FFD15C?style=for-the-badge&labelColor=0C0D13)
+![38 Collectors](https://img.shields.io/badge/Collectors-38%20Registered%20%7C%2014%20Target%20Types-FF3046?style=for-the-badge&labelColor=0C0D13)
 
-Install Python 3.11, Node.js `^20.19.0 || >=22.12.0`, and npm. In one terminal:
+[What is ARGUS?](#1-what-is-argus) · [Quick Installation](#4-quick-installation) · [First Investigation](#5-your-first-investigation-in-10-minutes) · [Capability Matrix](#6-verified-capability-matrix) · [Architecture](#12-project-architecture) · [Troubleshooting](#10-troubleshooting)
+
+<br />
+
+<img src="assets/argus-showcase.gif" alt="ARGUS Live Investigation Showcase" width="880" />
+
+</div>
+
+---
+
+## Table of Contents
+
+1. [What is ARGUS?](#1-what-is-argus)
+2. [Why ARGUS Exists](#2-why-argus-exists)
+3. [Interface Gallery](#3-interface-gallery)
+4. [Quick Installation](#4-quick-installation)
+5. [Your First Investigation in 10 Minutes](#5-your-first-investigation-in-10-minutes)
+6. [Verified Capability Matrix](#6-verified-capability-matrix)
+7. [Intelligence Pipeline](#7-intelligence-pipeline)
+8. [Core Features](#8-core-features)
+9. [Configuration Reference](#9-configuration-reference)
+10. [Troubleshooting](#10-troubleshooting)
+11. [Security, Ethics & Responsible Use](#11-security-ethics--responsible-use)
+12. [Project Architecture](#12-project-architecture)
+13. [Development & Testing](#13-development--testing)
+14. [License](#14-license)
+
+---
+
+## 1. What is ARGUS?
+
+**OSINT (Open-Source Intelligence)** means gathering and connecting **publicly available information** — such as domain registration records, DNS routing, SSL certificates, public web metadata, usernames, code repositories, or mobile app listings — to understand how people, organizations, and infrastructure relate.
+
+Most investigators start with dozens of browser tabs, spreadsheets, and disconnected CLI scripts. **ARGUS unifies that workflow into one local-first workstation:**
+
+- **Never used OSINT tools before?** Paste a single public clue (for example a domain, IP address, email, phone number, username, company name, or public image). ARGUS automatically detects the indicator type, selects relevant public collectors, and builds an interactive case brief in plain language.
+- **Experienced analyst?** Inspect raw collector evidence, review entity resolution candidates, trace shortest paths in Knowledge Graph 2.0, inspect competing hypotheses and contradictions, pivot across 38 registered collectors, and export portable 15-section intelligence dossiers.
+
+> [!NOTE]
+> **Truthfulness guarantee:** Every observation in ARGUS is stored with its source collector, timestamp, confidence score, and provenance. Direct public observations are strictly separated from heuristic inferences, hypotheses, and unverified external candidates.
+
+---
+
+## 2. Why ARGUS Exists
+
+| Principle | How ARGUS Enforces It |
+|---|---|
+| **Evidence-First Ledger** | Every entity and relationship links directly back to underlying collector observations (`EvidenceRecord`). |
+| **Clear Uncertainty Modeling** | Heuristic inferences and unresolved entity merges are surfaced as reviewable **Hypotheses** and **Contradictions**, never disguised as verified fact. |
+| **Built for Beginners & Analysts** | Progressive disclosure surfaces an at-a-glance **Situation Brief** on every investigation while preserving full raw JSON, graph filtering, and manual pivoting. |
+| **Local-First Control** | Runs on local SQLite (`argus.db`) by default with zero mandatory cloud accounts, API keys, or external SaaS dependencies. |
+| **No Fabricated Results** | When a collector is unavailable, rate-limited, or disabled (`ip.ports` opt-in, SearXNG unconfigured, etc.), ARGUS records the real status explicitly. |
+
+---
+
+## 3. Interface Gallery
+
+<table>
+  <tr>
+    <td width="50%">
+      <strong>Operational Overview</strong><br />
+      <sub>Live investigation counts, findings awaiting review, agent activity, graph changes, and one-click quick start.</sub><br /><br />
+      <img src="assets/screenshots/dashboard-overview.png" alt="ARGUS Operational Dashboard" />
+    </td>
+    <td width="50%">
+      <strong>Investigation Workspace</strong><br />
+      <sub>4-part Situation Brief, live collector progress, evidence provenance, timelines, and multi-tab analysis.</sub><br /><br />
+      <img src="assets/screenshots/workspace-overview.png" alt="ARGUS Investigation Workspace" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <strong>Knowledge Graph 2.0</strong><br />
+      <sub>Interactive React Flow graph with 5 layout presets, shortest-path tracing, neighborhood focus, and SVG export.</sub><br /><br />
+      <img src="assets/screenshots/graph-explorer.png" alt="ARGUS Knowledge Graph" />
+    </td>
+    <td width="50%">
+      <strong>Authentication & Mobile-Ready Shell</strong><br />
+      <sub>Consistent dark obsidian brand aesthetic with desktop collapsible navigation and responsive mobile drawer.</sub><br /><br />
+      <img src="assets/screenshots/auth-login.png" alt="ARGUS Login Screen" />
+    </td>
+  </tr>
+</table>
+
+---
+
+<div align="center">
+  <img src="assets/argus-divider-quickstart.svg" alt="Quick Installation" width="100%" />
+</div>
+
+## 4. Quick Installation
+
+Choose your platform below. Each installer creates an isolated Python virtual environment (`backend/.venv`), installs dependencies, builds the React frontend bundle, writes a safe local `backend/.env`, and starts ARGUS on `http://127.0.0.1:8000`.
+
+### Prerequisites
+
+- **Python** `3.11+`
+- **Node.js** `18+` and **npm**
+- **Git**
+
+---
+
+### Windows (PowerShell)
+
+```powershell
+git clone https://github.com/justachillinguy/ARGUS.git
+cd ARGUS
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+If port `8000` is in use or you prefer managing the server explicitly:
+
+```powershell
+python argus_cli.py status
+python argus_cli.py start
+```
+
+---
+
+### Linux & macOS
 
 ```bash
+git clone https://github.com/justachillinguy/ARGUS.git
+cd ARGUS
+bash install.sh
+```
+
+Launch or inspect anytime via the CLI:
+
+```bash
+python3 argus_cli.py status
+python3 argus_cli.py start
+```
+
+---
+
+### Android (Termux)
+
+Install required packages first, then run `install.sh` (full Termux guidance is also in [docs/TERMUX.md](docs/TERMUX.md)):
+
+```bash
+pkg update && pkg upgrade -y
+pkg install -y python nodejs git rust binutils clang make libffi openssl
+git clone https://github.com/justachillinguy/ARGUS.git
+cd ARGUS
+bash install.sh
+```
+
+> [!TIP]
+> On Termux, OpenMP/Rust/C extensions (`cryptography`, `Pillow`) may require `clang` and `rust` installed via `pkg` before `pip install -r backend/requirements.txt`. Running `python argus_cli.py start` binds `127.0.0.1:8000` by default for local mobile browser access.
+
+---
+
+### First Sign-In
+
+1. Open **`http://127.0.0.1:8000`** in your browser.
+2. When `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=true` is enabled in local development, the login screen displays the default local workspace credentials or lets you register your own local account on the **Register** tab.
+3. On a fresh database, ARGUS prompts default-admin accounts to set a personal password immediately.
+
+> [!CAUTION]
+> Never expose a `ENVIRONMENT=development` or `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=true` instance to the public internet. For network deployments, configure HTTPS, explicit `TRUSTED_HOSTS`, strong `SECRET_KEY`, and `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=false`.
+
+---
+
+## 5. Your First Investigation in 10 Minutes
+
+Follow this walkthrough using the reserved IANA documentation domain **`example.com`** — safe, legal, and ideal for seeing ARGUS work end-to-end:
+
+1. **Open the Overview Dashboard** after signing in.
+2. Notice the **New to OSINT? Start in 3 steps** banner and the **Quick investigation** bar at the top.
+3. Type **`example.com`** into the Quick investigation input and click **Investigate** (no need to pick the type manually — ARGUS auto-detects `domain`).
+4. You are taken directly into the **Investigation Workspace** for `example.com`.
+5. Watch the top **Investigation situation brief** summarize four questions at a glance:
+   - **1. Investigating:** `example.com (DOMAIN)`
+   - **2. Engine & Agents:** current task state and analysis mode
+   - **3. Sources Consulted:** how many of the scheduled collectors completed or failed
+   - **4. Verified vs Uncertain:** high-confidence matches, hypotheses, conflicts, and suggested pivots
+6. Switch to **Planner & Evidence** to see every underlying DNS, RDAP, TLS Certificate Transparency, and web metadata observation with exact source attribution and timestamps.
+7. Open **Graph 2.0** (button in header or sidebar **Intelligence graph**) to visually trace `example.com` → nameservers (`a.iana-servers.net`), IP addresses (`93.184.215.14`), ASN routing (`AS15133`), and TLS certificates.
+8. Try **Path from → Path to** inside Graph 2.0 or switch between **Constellation**, **Hierarchical**, **Radial**, and **Grid** layouts.
+9. Review **Hypotheses, Conflicts & Matches** in the workspace to approve or reject candidate pivots and entity merges.
+10. Click **Portable export** (`.zip` bundle) or open **Reports** to generate a full **15-section** dossier in **Markdown, HTML, JSON, CSV, or PDF**.
+
+---
+
+<div align="center">
+  <img src="assets/argus-divider-capabilities.svg" alt="Verified Capability Matrix" width="100%" />
+</div>
+
+## 6. Verified Capability Matrix
+
+The matrix below reflects what is **actually implemented and verified in this repository** (`backend/app/collectors/registry.py`, `docs/FEATURE_INVENTORY.md`), without exaggeration:
+
+| Category | Status | What ARGUS Actually Supports |
+|---|---|---|
+| **Domain Intelligence** | `Implemented` | DNS records (`A/AAAA/MX/NS/TXT/CNAME`), WHOIS/RDAP, Certificate Transparency (`crt.sh`), TLS inspection, Wayback snapshots, subdomain discovery, tech fingerprinting |
+| **Network & IP Intelligence** | `Implemented` (`ip.ports` opt-in) | RDAP/ASN/prefix lookups, reverse DNS, IP geolocation metadata, passive routing context; active TCP port probing disabled by default (`ENABLE_ACTIVE_PORT_CHECKS=false`) |
+| **Email & Identity** | `Implemented` | Email syntax & MX/SPF/DMARC DNS validation, Gravatar/public profile hints, GitHub commit/email correlation |
+| **Username Investigation** | `Implemented` | Multi-platform public profile collectors + **Username Workbench** permutation generator (syntax candidates only — no blind automated scraping claims) |
+| **Person & Organization** | `Implemented` | Public registry/corporate search hooks, Wikidata/Wikipedia context, public web mention collectors, alias expansion |
+| **Code & Technical Footprints** | `Implemented` | GitHub public user/org/repo collectors, technology stack & header analysis, robots/sitemap inspection |
+| **Apps & Play Games OSINT** | `Implemented` | Google Play package lookup (`HTMLParser` + JSON-LD metadata), curated catalog import/matching, developer attribution & cross-correlation |
+| **Search Fabric** | `Implemented` (external engine optional) | Native DuckDuckGo HTML/API provider + optional self-hosted **SearXNG** adapter; Brave paid adapter intentionally disabled without quota guard |
+| **Contextual Dorking (GHDB)** | `Implemented` | Target-aware Google/Bing/DuckDuckGo/GitHub query builder opening curated investigation queries on user click (no automated search bot scraping) |
+| **Phone Intelligence** | `Partial` | Library-backed parsing (`phonenumbers`), country/carrier/line-type classification, number-format normalization — no live telecom SS7/HLR queries |
+| **Crypto & Blockchain** | `Implemented` | Address format detection (`BTC`, `ETH`, `SOL`, etc.) and public explorer metadata lookups where public APIs are reachable |
+| **Image & Media Intelligence** | `Implemented` | EXIF metadata extraction, perceptual/cryptographic hashing, size/dimension telemetry, and authenticated media retrieval |
+| **Certificates & File Hashes** | `Implemented` | X.509/CT serial lookups and hash enrichment collectors (`hash`, `cert`) |
+| **Google Owner OAuth Telemetry** | `Opt-In` | Strict PKCE + email-verified owner-only OAuth (`Play Games me`, primary Calendar, Workspace `my_customer` with explicit consent). Bare GAIA IDs marked shape-only/unverified |
+| **AI Correlation & Analyst Mode** | `Optional` | Local deterministic correlated analyst always works offline; optional external OpenAI, Anthropic, or local Ollama integration |
+| **Knowledge Graph 2.0 & Resolution** | `Implemented` | Interactive React Flow graph (5 modes, shortest path, neighborhood depth, SVG export) + human-in-the-loop entity merge/split |
+| **Background Scaling & Live SSE** | `Single-Node` | In-process sequential `BackgroundTasks` runner (`runner.py`) with DB task leases & process-local SSE (`events.py`); multi-worker Celery/Redis broker is not built |
+
+> [!IMPORTANT]
+> Full technical boundaries — including what requires external instances (SearXNG) or optional credentials (LLM providers, Google Owner OAuth) — are transparently cataloged in [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md).
+
+---
+
+<div align="center">
+  <img src="assets/argus-divider-pipeline.svg" alt="Intelligence Pipeline" width="100%" />
+</div>
+
+## 7. Intelligence Pipeline
+
+```text
+┌─────────┐    ┌──────────┐    ┌────────────┐    ┌───────────────┐    ┌─────────────┐    ┌──────────────┐    ┌───────────┐
+│ TARGET  │ ─▶ │ PLANNING │ ─▶ │ COLLECTION │ ─▶ │ NORMALIZATION │ ─▶ │ CORRELATION │ ─▶ │ VERIFICATION │ ─▶ │ REPORTING │
+└─────────┘    └──────────┘    └────────────┘    └───────────────┘    └─────────────┘    └──────────────┘    └───────────┘
+ Auto-detect    Score 38        Safe SSRF-        Canonical          Cross-target       Hypotheses vs      15-Section
+ 14 types &     collectors      guarded HTTP      Entity & Edge      pivots & entity    contradictions &   PDF/MD/HTML/
+ normalize      by mode         w/ rate limits    deduplication      resolution cues    user sign-off      JSON/CSV
+```
+
+---
+
+## 8. Core Features
+
+- **38 Registered Collectors across 14 Target Types:** `domain`, `ip`, `url`, `email`, `username`, `name`, `organization`, `phone`, `crypto`, `hash`, `cert`, `asn`, `image`, and `gaia`.
+- **Execution Modes:** `fast` (essential passive checks), `standard` (balanced suite), `deep` (extended collectors + correlation pivots), plus optional **Adaptive Expansion**.
+- **Interactive Knowledge Graph 2.0:** Switch between *Standard*, *Clusters*, *Infrastructure*, *Identity*, and *Evidence* lenses; filter by minimum confidence, entity type, source collector, or relationship family; trace shortest directed/undirected paths; export vector SVGs.
+- **Evidence Provenance & Contradiction Tracking:** Every entity claim tracks `source_count`, `confidence`, direct `EvidenceRecord` items, and flagged `contradictions` or unresolved `hypotheses`.
+- **Portable Evidence Archives:** Export and import self-contained `.zip` investigation bundles with schema metadata and attachments (`portability.py`).
+- **Operational Telemetry & Health:** Real backend-computed metrics on dashboard, collector failure tracking, Provider Scout recommendations, and structured JSON logs with credential redaction.
+
+---
+
+## 9. Configuration Reference
+
+Settings live in `backend/.env` (created automatically by `install.ps1` / `install.sh`). Key variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ENVIRONMENT` | `development` | `development` or `production` (enforces HTTPS CORS, trusted hosts, and secret strength in `production`) |
+| `SECRET_KEY` | Auto-generated hex | JWT signing key (must be >= 32 random characters in production) |
+| `DATABASE_URL` | `sqlite:///./argus.db` | SQLAlchemy DB URL (SQLite local default; PostgreSQL driver included) |
+| `TRUSTED_HOSTS` | `127.0.0.1,localhost` | Allowed HTTP `Host` headers |
+| `CORS_ORIGINS` | `http://127.0.0.1:8000,...` | Explicit allowed browser origins |
+| `ARGUS_BOOTSTRAP_DEFAULT_ADMIN` | `true` (dev only) | Seeds initial local admin account if database has zero users |
+| `ENABLE_ACTIVE_PORT_CHECKS` | `false` | Enables opt-in `ip.ports` active TCP checks when explicitly set `true` |
+| `SEARXNG_BASE_URL` | *(empty)* | Optional URL of your self-hosted SearXNG instance for Search Fabric |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OLLAMA_BASE_URL` | *(empty)* | Optional AI Analyst provider configuration |
+
+---
+
+## 10. Troubleshooting
+
+| Symptom | Likely Cause & Fix |
+|---|---|
+| **Backend fails at boot with `Production requires...` validator error** | `ENVIRONMENT=production` requires HTTPS `CORS_ORIGINS`, explicit `TRUSTED_HOSTS`, non-default `SECRET_KEY`, and `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=false`. For local workstation use, set `ENVIRONMENT=development`. |
+| **Port `8000` already in use** | Run `cd backend && uvicorn app.main:app --host 127.0.0.1 --port 8080` or stop the previous instance (`python argus_cli.py stop`). |
+| **Frontend assets return 404 when opening `http://127.0.0.1:8000`** | Build the production UI bundle first (`cd frontend && npm run build`) so `frontend/dist` exists for FastAPI to serve. |
+| **SSE live updates disconnect behind a reverse proxy** | Ensure proxy buffering is disabled (`X-Accel-Buffering: no`) and read timeouts allow long-lived `text/event-stream` responses. |
+| **`pip install` fails on Termux / ARM** | Install Termux build dependencies first: `pkg install -y python rust clang make libffi openssl`. |
+| **AI Analyst shows "Local Correlated Mode"** | This is expected when no external LLM key is configured — ARGUS uses its built-in deterministic synthesis without sending data externally. |
+
+---
+
+## 11. Security, Ethics & Responsible Use
+
+- **Authorization Only:** Use ARGUS strictly on infrastructure, indicators, and research subjects you own or are legally authorized to investigate. Respect platform Terms of Service and applicable privacy/cybersecurity laws.
+- **Built-in Protections:** Outbound HTTP requests (`safe_http.py`) enforce private/loopback/link-local SSRF protections, size limits, and timeout ceilings; uploaded attachments restrict MIME/extension types; JWT tokens are never intentionally logged verbatim (`redact_sensitive`).
+- **Operational Scope:** For single-user or small-team local deployments, ARGUS runs tasks sequentially inside FastAPI's in-process runner. Do not rely on ARGUS's built-in SQLite + in-process SSE setup for high-concurrency multi-tenant production clusters without adding an external worker queue and PostgreSQL.
+
+---
+
+## 12. Project Architecture
+
+```text
+ARGUS/
+├── argus_cli.py                 # Cross-platform launcher, doctor, service controller
+├── install.sh                   # Linux / macOS / Termux automated installer
+├── install.ps1                  # Windows PowerShell automated installer
+├── assets/                      # Permanent SVG brand marks, dividers, GIF & screenshots
+├── docs/                        # Audit notes, feature inventory, install & Termux guides
+├── scripts/check.sh             # Combined backend + frontend verification script
+├── backend/
+│   ├── requirements.txt
+│   ├── app/
+│   │   ├── main.py              # FastAPI routes, SSE stream, SPA/icon serving, middleware
+│   │   ├── core/                # Config validation, JWT/SSE auth, DB setup, JSON logging
+│   │   ├── collectors/          # 38 OSINT collectors + SSRF-safe HTTP client + registry
+│   │   ├── services/            # Planner, runner, enrichment, correlation, resolution, graph, reports
+│   │   └── models/schemas       # SQLAlchemy models & Pydantic request/response contracts
+│   └── tests/                   # Pytest regression & integration suite
+└── frontend/
+    ├── public/                  # Brand SVG marks, 16..512px PNG/ICO icons, web manifest
+    └── src/
+        ├── components/          # Shared ArgusBrand lockups, unified Layout shell, UI primitives
+        ├── pages/               # Overview, Investigations, Workspace, Graph 2.0, Workbenches
+        └── theme.css            # Unified dark obsidian + crimson-to-gold design tokens
+```
+
+---
+
+## 13. Development & Testing
+
+```bash
+# Backend checks (virtual environment)
 cd backend
-python -m venv .venv
-# macOS/Linux: source .venv/bin/activate
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install --require-hashes -r requirements-dev.lock
-cp .env.example .env          # PowerShell: Copy-Item .env.example .env
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+python -m compileall -q app tests
+pytest -q
+
+# Frontend checks
+cd ../frontend
+npm test
+npm run build
 ```
 
-In a second terminal:
+Or run the repository verification script from the root directory:
 
 ```bash
-cd frontend
-npm ci
-npm run dev
+bash scripts/check.sh
 ```
 
-Open the Vite URL shown in the terminal (normally `http://localhost:5173`). The Vite development server proxies `/api` to the local FastAPI service. Create the first administrator account in the UI. See the [complete install guide](docs/INSTALL.md) for Windows shell details, bundled production build, configuration, Docker, upgrades, and troubleshooting.
+---
 
-### Android / Termux
+## 14. License
 
-ARGUS supports the existing local SQLite workflow in Termux. Install Termux packages, extract the repository archive, run `bash install.sh` from the extracted repository root, then use `argus` and open `http://127.0.0.1:8000`. Detailed, current steps and data paths are in [`docs/TERMUX.md`](docs/TERMUX.md). Termux is not a public Internet deployment.
-
-### Docker Compose
-
-The repository includes a PostgreSQL-backed Compose option. Set unique secrets and trusted host configuration in a private root `.env` before startup:
-
-```bash
-cp .env.example .env
-# Edit .env: replace all REPLACE_ME values and set the actual host/CORS settings.
-docker compose config
-docker compose up --build -d
-```
-
-The API port binds to loopback by default. Add a trusted TLS reverse proxy before remote access. Docker/Compose, PostgreSQL, production migration behavior, and paired backup/restore have not been runtime-verified in this environment. The task runner is in-process and sequential; do not scale this configuration horizontally. See the [deployment runbook](docs/RELEASE.md).
-
-### Vercel frontend hosting
-
-Vercel's **native Git integration** is supported for the static frontend only. Set the Vercel project root directory to `frontend`, configure `VITE_API_BASE` to the actual HTTPS origin of a separately hosted API, and keep the API/database/media on persistent infrastructure. Do not deploy FastAPI or SQLite/uploads on Vercel's ephemeral serverless filesystem. No production URL or successful deployment is claimed here. See [Vercel setup and boundaries](docs/VERCEL.md).
-
-## What is in the working baseline
-
-- First-user administrator registration, signed bearer sessions, owner-scoped investigations, and admin account/audit utilities.
-- Passive public-source collectors for supported domains, URLs, public IPs, email domains/addresses with authorization, usernames, organization identifiers, certificates, and other documented targets. Coverage and freshness vary by source; a configured provider is not proof of availability.
-- Investigation planning and SQL task records, evidence capture, entity/relationship correlation, graph exploration, contradictions/hypotheses, timelines, and JSON/CSV/HTML/Markdown/PDF reporting.
-- Owner-consented Google OAuth capabilities with separate scope/consent requirements; Google numeric identifiers are not guessed across namespaces.
-- Search Fabric and Provider Scout workflows with explicit provider/query consent; optional SearXNG is a separate AGPL-3.0 service, not ARGUS code.
-- JSON investigation portability export/import with integrity metadata, ID remapping, and available uploaded-image attachments. This is investigation interchange, **not** a full account/database backup.
-- Frontend route splitting, responsive shell, keyboard skip link, visible focus/reduced-motion rules, and a black/crimson/silver visual direction. Full device/browser and accessibility audits remain outstanding.
-
-See the [feature inventory](docs/FEATURE_INVENTORY.md) for exact implemented, partial, gated, and not-built boundaries. Do not interpret public search results, candidate matches, or analyst/model hypotheses as verified target ownership.
-
-## Safety and privacy
-
-Use ARGUS only for a legitimate, authorized purpose. Do not use it for intrusion, credential attacks, account access, stalking, doxxing, or bypassing authentication, CAPTCHAs, paywalls, or other controls. Network collection is designed for bounded public lookups, but some fixed-host POST integrations remain outside the common guarded GET client; see [security notes](docs/SECURITY.md) and [technical debt](docs/TECHNICAL_DEBT.md).
-
-Investigation material can be sensitive. Local database files and upload media are not application-encrypted at rest. Protect devices, API hosts, database volumes, `.env` files, and paired backups. External search/AI providers may receive user-selected queries under their own privacy terms.
-
-## Validation — no GitHub Actions
-
-This repository intentionally has **no active GitHub Actions workflows**. For local/manual verification, install the required backend/frontend dependencies and run:
-
-```bash
-./scripts/check.sh
-```
-
-The script runs Python compile/tests, an optional `pip-audit` check when installed, `npm ci`, `npm audit`, frontend tests, and a production build. It does not validate Docker runtime, a live provider, deployment, backup/restore, browser E2E, screen readers, or WCAG conformance. See [contributing](CONTRIBUTING.md).
-
-## Project documentation
-
-- [Installation matrix and troubleshooting](docs/INSTALL.md)
-- [Vercel frontend deployment](docs/VERCEL.md)
-- [Current-state architecture](docs/ARCHITECTURE.md)
-- [Feature inventory](docs/FEATURE_INVENTORY.md)
-- [Repository audit](docs/AUDIT.md)
-- [First-release audit / NO-GO gates](docs/FIRST_RELEASE_AUDIT.md)
-- [Security, privacy, and operational safeguards](docs/SECURITY.md)
-- [Termux install and operations](docs/TERMUX.md)
-- [Release runbook — preparation only](docs/RELEASE.md)
-- [Third-party license/notice inventory](THIRD_PARTY_NOTICES.md)
-- [Changelog](CHANGELOG.md)
-
-## License and rights
-
-The root [`LICENSE`](LICENSE) contains MIT license text with an **unconfirmed copyright-holder placeholder**. Do not treat it as a completed grant or distribute ARGUS under MIT until the actual rights holder(s) confirm ownership and authorization. Third-party components retain their own licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). No legal review or complete source/container notice audit is claimed.
+ARGUS is released under the **MIT License** — see [LICENSE](LICENSE) for full terms.

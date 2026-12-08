@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-labelledby="argus-mark-title">
+  <title id="argus-mark-title">ARGUS</title>
+  <defs>
+    <linearGradient id="argus-holo-stroke" x1="3" y1="32" x2="61" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="25%" stop-color="#FF592E"/>
+      <stop offset="50%" stop-color="#FFD15C"/>
+      <stop offset="75%" stop-color="#FF592E"/>
+      <stop offset="100%" stop-color="#FF3046"/>
+    </linearGradient>
+    <linearGradient id="argus-wing-left" x1="6" y1="32" x2="29" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="52%" stop-color="#FF592E"/>
+      <stop offset="100%" stop-color="#FFAA32" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="argus-wing-right" x1="58" y1="32" x2="35" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046"/>
+      <stop offset="52%" stop-color="#FF592E"/>
+      <stop offset="100%" stop-color="#FFAA32" stop-opacity="0.1"/>
+    </linearGradient>
+    <radialGradient id="argus-iris-grad" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#FFF0B4"/>
+      <stop offset="38%" stop-color="#FFD15C"/>
+      <stop offset="76%" stop-color="#FFAA32"/>
+      <stop offset="100%" stop-color="#FF592E"/>
+    </radialGradient>
+    <radialGradient id="argus-sclera-bg" cx="50%" cy="50%" r="56%">
+      <stop offset="0%" stop-color="#221016"/>
+      <stop offset="68%" stop-color="#110A0E"/>
+      <stop offset="100%" stop-color="#07080C"/>
+    </radialGradient>
+    <linearGradient id="argus-lid-glint" x1="12" y1="32" x2="52" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3046" stop-opacity="0"/>
+      <stop offset="25%" stop-color="#FFAA32" stop-opacity="0.65"/>
+      <stop offset="50%" stop-color="#FFF0B4" stop-opacity="0.95"/>
+      <stop offset="75%" stop-color="#FFAA32" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#FF3046" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp almond silhouette with sharp lateral contours -->
+  <path d="M3.5 32C14 16 22.8 13 32 13C41.2 13 50 16 60.5 32C50 48 41.2 51 32 51C22.8 51 14 48 3.5 32Z"
+        fill="url(#argus-sclera-bg)" stroke="url(#argus-holo-stroke)" stroke-width="2.5" stroke-linejoin="miter" stroke-miterlimit="3"/>
+
+  <!-- Symmetrical layered red-vermilion-amber sclera wings -->
+  <path d="M8 32C15 21.5 21.2 18 27.5 17.2C22.8 21.5 20.4 26.4 20.4 32C20.4 37.6 22.8 42.5 27.5 46.8C21.2 46 15 42.5 8 32Z"
+        fill="url(#argus-wing-left)" opacity="0.94"/>
+  <path d="M56 32C49 21.5 42.8 18 36.5 17.2C41.2 21.5 43.6 26.4 43.6 32C43.6 37.6 41.2 42.5 36.5 46.8C42.8 46 49 42.5 56 32Z"
+        fill="url(#argus-wing-right)" opacity="0.94"/>
+
+  <!-- Tapered holographic eyelid rim highlights -->
+  <path d="M11 25.5C18 18.2 24.8 16.3 32 16.3C39.2 16.3 46 18.2 53 25.5"
+        stroke="url(#argus-lid-glint)" stroke-width="1.15" stroke-linecap="round"/>
+  <path d="M11 38.5C18 45.8 24.8 47.7 32 47.7C39.2 47.7 46 45.8 53 38.5"
+        stroke="url(#argus-lid-glint)" stroke-width="1.15" stroke-linecap="round"/>
+
+  <!-- Luminous central iris -->
+  <circle cx="32" cy="32" r="11.4" fill="url(#argus-iris-grad)" stroke="#FFF0B4" stroke-width="1.35"/>
+  <circle cx="32" cy="32" r="8.6" stroke="#FF592E" stroke-opacity="0.45" stroke-width="0.9"/>
+
+  <!-- Defined central pupil & optical specular highlight -->
+  <circle cx="32" cy="32" r="5.1" fill="#07080C" stroke="#FFD15C" stroke-opacity="0.7" stroke-width="0.95"/>
+  <circle cx="34.2" cy="29.7" r="1.45" fill="#FFF0B4"/>
+</svg>

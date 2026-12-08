@@ -135,18 +135,18 @@ function downloadSvgDrawing(nodes: Node[], edges: Edge[], title: string) {
     const x2 = t.x - minX + 118
     const y2 = t.y - minY + 42
     const dash = (e.data as any)?.cross_match ? 'stroke-dasharray="6 4"' : ''
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4e6f9c" stroke-width="1.5" ${dash}/><text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" fill="#8da4c4" font-size="9" font-family="monospace" text-anchor="middle">${esc(String(e.label || ''))}</text>`
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#FFAA32" stroke-opacity="0.55" stroke-width="1.5" ${dash}/><text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" fill="#A6A3AA" font-size="9" font-family="monospace" text-anchor="middle">${esc(String(e.label || ''))}</text>`
   }).join('\n')
 
   const nodeSvg = nodes.map((n) => {
     const d = n.data as any
     const x = n.position.x - minX
     const y = n.position.y - minY
-    const accent = nodeAccent[String(d.entityType || '')] || '#6c98d5'
-    return `<g transform="translate(${x},${y})"><rect width="236" height="82" rx="10" fill="#111b2b" stroke="${accent}" stroke-width="1.8"/><text x="10" y="18" fill="${accent}" font-size="9" font-family="monospace">${esc(String(d.entityType || '').toUpperCase())}</text><text x="10" y="38" fill="#e8eef9" font-size="11" font-weight="bold" font-family="sans-serif">${esc(String(d.label || '').slice(0, 28))}</text><text x="10" y="56" fill="#8298b6" font-size="9" font-family="monospace">${esc(String(d.value || '').slice(0, 32))}</text></g>`
+    const accent = nodeAccent[String(d.entityType || '')] || '#FFAA32'
+    return `<g transform="translate(${x},${y})"><rect width="236" height="82" rx="10" fill="#11131A" stroke="${accent}" stroke-width="1.8"/><text x="10" y="18" fill="${accent}" font-size="9" font-family="monospace">${esc(String(d.entityType || '').toUpperCase())}</text><text x="10" y="38" fill="#F5F2F1" font-size="11" font-weight="bold" font-family="sans-serif">${esc(String(d.label || '').slice(0, 28))}</text><text x="10" y="56" fill="#A6A3AA" font-size="9" font-family="monospace">${esc(String(d.value || '').slice(0, 32))}</text></g>`
   }).join('\n')
 
-  const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#090d17"/><text x="24" y="34" fill="#e8eef9" font-size="16" font-weight="bold" font-family="sans-serif">ARGUS Knowledge Graph — ${esc(title)}</text>${edgeSvg}${nodeSvg}</svg>`
+  const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#07080C"/><text x="24" y="34" fill="#FFD15C" font-size="16" font-weight="bold" font-family="sans-serif">ARGUS Knowledge Graph — ${esc(title)}</text>${edgeSvg}${nodeSvg}</svg>`
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')

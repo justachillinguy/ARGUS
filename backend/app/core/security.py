@@ -79,13 +79,12 @@ def get_current_user(
     return user
 
 
-def get_current_user_sse(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    token: str | None = Query(None),
-    db: Session = Depends(get_db),
-) -> User:
-    raw = credentials.credentials if credentials else token
+def resolve_sse_user(db: Session, *, token: str | None = None, authorization: str | None = None) -> User:
+    raw = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        raw = authorization.split(" ", 1)[1].strip()
+    elif token:
+        raw = token
     if not raw:
         raise HTTPException(status_code=401, detail="Authentication required")
     payload = decode_access_token(raw)
@@ -97,3 +96,13 @@ def get_current_user_sse(
     if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required before using ARGUS")
     return user
+
+
+def get_current_user_sse(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    token: str | None = Query(None),
+    db: Session = Depends(get_db),
+) -> User:
+    raw = credentials.credentials if credentials else token
+    return resolve_sse_user(db, token=raw)

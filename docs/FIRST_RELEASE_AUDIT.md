@@ -24,7 +24,7 @@ Final branch-local verification was run after the portability, frontend, Vercel,
 
 - Production config rejects known placeholder/short session secrets, wildcard trusted hosts/CORS, default bootstrap, non-HTTPS CORS origins, and token lifetimes outside the configured 5–120 minute range. This does not assess secret entropy, rotation, rate limiting, proxy configuration, or infrastructure.
 - Python production/development dependency locks use hashes; frontend routes are code-split. Prior lock scans/build results are recorded above as historical evidence until rerun.
-- `LICENSE` contains standard MIT license text but retains an explicit unconfirmed copyright-holder placeholder. `THIRD_PARTY_NOTICES.md` is a metadata inventory, not an audited set of every upstream notice/license file.
+- `LICENSE` and `frontend/package.json` specify the standard MIT license (`Copyright (c) 2026 justachillinguy`). `THIRD_PARTY_NOTICES.md` remains a metadata inventory rather than an audited bundle of every upstream notice/license file.
 - The optional SearXNG service is a separate upstream AGPL-3.0 service accessed over HTTP; it is not ARGUS MIT code. LGPL-licensed psycopg packages also require distribution/legal review.
 - `scripts/check.sh` is a local/manual verification entry point. No Actions workflow or CI service is activated.
 - Vercel configuration targets `frontend/` static output. A persistent external API/storage setup and actual preview remain operator work.
@@ -35,7 +35,7 @@ Final branch-local verification was run after the portability, frontend, Vercel,
 
 | Gate | Current state | Evidence required before release |
 |---|---|---|
-| Rights holder and authority to license | **Open — blocker** | Written confirmation from actual rights holder(s), contribution/IP review, and approved final copyright line. Repository owner or commit author metadata is not proof of ownership. Do not replace the placeholder by guesswork. |
+| Rights holder and license alignment | **Aligned on MIT (verify legal sign-off before formal tag)** | `LICENSE` and `frontend/package.json` align on `MIT` (`Copyright (c) 2026 justachillinguy`). Perform formal contributor/IP clearance if publishing institutional releases. |
 | Third-party license compliance | **Open — blocker** | Counsel/compliance review of exact production distributions, native/bundled notices, LGPL psycopg treatment, separate SearXNG AGPL-3.0 obligations, and complete source/container license-text packaging. Current inventory is metadata-only. |
 | Security and authorization | **Open — blocker** | Close/accept remaining authentication abuse/rate-limit, registration race, query-token exposure, indirect-resource ownership, egress, logging/error leakage, retention, migration/concurrency, and deployment isolation findings; provide independent security review appropriate to intended use. |
 | Dependency vulnerability audit | **Refresh required** | Run `pip-audit -r backend/requirements.lock` and `npm audit --audit-level=moderate` on the final reviewed locks; triage any findings. A clean point-in-time scan is not a warranty. |

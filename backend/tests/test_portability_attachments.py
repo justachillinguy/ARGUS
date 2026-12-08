@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from io import BytesIO
 
@@ -63,6 +64,10 @@ def test_attachment_round_trip_rehomes_image_and_preserves_reference(tmp_path, m
             assert new_entity.value == new_inv.target
             assert json.loads(new_entity.data_json)["preview"] == new_inv.target
             assert (tmp_path / new_name).read_bytes() == image_path.read_bytes()
-            assert (tmp_path / new_name).stat().st_mode & 0o777 == 0o600
+            mode = (tmp_path / new_name).stat().st_mode & 0o777
+            if os.name == "nt":
+                assert (mode & 0o600) == 0o600
+            else:
+                assert mode == 0o600
     finally:
         engine.dispose()

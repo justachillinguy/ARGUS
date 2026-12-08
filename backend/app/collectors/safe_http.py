@@ -13,6 +13,9 @@ import socket
 import ssl
 from urllib.parse import urlencode, urlsplit, urljoin
 from app.core.config import settings
+from app.core.logging import get_logger
+
+_log = get_logger("safe_http")
 
 
 class SafeFetchError(Exception):
@@ -124,6 +127,7 @@ def _safe_http_request_once(
                     sock.close()
                 except OSError:
                     pass
+    _log.warning("egress request failed", extra={"structured": {"method": method, "host": host, "port": port, "error": type(exc).__name__ if (exc := last_error) else "unknown"}})
     raise SafeFetchError(f"Could not fetch public host: {last_error}")
 
 

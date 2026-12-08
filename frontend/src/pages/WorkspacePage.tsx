@@ -175,7 +175,7 @@ export function WorkspacePage() {
 
   // Real-time SSE stream for live investigation updates without page reload
   useEffect(() => {
-    if (!id) return
+    if (!id || typeof EventSource === 'undefined') return
     const es = new EventSource(investigationEventsUrl(id))
     const handleEvent = (ev: MessageEvent) => {
       try {
@@ -510,6 +510,29 @@ export function WorkspacePage() {
         <Input value={newTargetInput} onChange={(e) => setNewTargetInput(e.target.value)} placeholder="Add related indicator to workspace..."/>
         <Button size="sm" variant="secondary" type="submit" disabled={!newTargetInput.trim() || addTarget.isPending}><Plus size={13}/> Add target</Button>
       </form>
+    </div>
+
+    <div className="brief-strip" aria-label="Investigation situation brief">
+      <div className="brief-cell">
+        <span>1. Investigating</span>
+        <b>{item.target}</b>
+        <small>{item.target_type.toUpperCase()} · {targets.length} target(s)</small>
+      </div>
+      <div className="brief-cell">
+        <span>2. Engine &amp; Agents</span>
+        <b>{running ? 'Collection running' : paused ? 'Paused' : item.status.replace('_', ' ')}</b>
+        <small>{tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: {item.ai_mode || 'hybrid'}</small>
+      </div>
+      <div className="brief-cell">
+        <span>3. Sources Consulted</span>
+        <b>{(data.module_runs || []).length} collector run(s)</b>
+        <small>{(data.module_runs || []).filter((r) => r.status === 'completed').length} completed · {(data.module_runs || []).filter((r) => r.status === 'failed').length} failed</small>
+      </div>
+      <div className="brief-cell">
+        <span>4. Verified vs Uncertain</span>
+        <b>{data.entities.filter((e) => e.confidence >= 0.8).length} high-conf · {hypotheses.length} hypotheses</b>
+        <small>{contradictions.filter((c) => c.status === 'unresolved').length} conflict(s) · {recommendedPivots.length} suggested pivot(s)</small>
+      </div>
     </div>
 
     <div className="stats-grid workspace-stats">

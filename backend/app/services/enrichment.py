@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import json
 from sqlalchemy.orm import Session
-from app.collectors.apps_osint import KNOWN_SERVICE_ALIASES, lookup_public_app
+from app.collectors.apps_osint import KNOWN_SERVICE_ALIASES, lookup_local_app, lookup_public_app
 from app.collectors.base import CollectionResult, entity, evidence
 from app.collectors.image_osint import ImageOSINTCollector
 from app.collectors.network import IPGeolocationCollector
@@ -82,19 +82,28 @@ def run_dynamic_enrichment(db: Session, investigation: Investigation):
                 if adata.get("email"):
                     entry["matched_emails"].append(str(adata["email"]))
 
-            # Prioritize services that have breaches or confirmed platform accounts (cap at 15 lookups)
+            # Prioritize services that have breaches or confirmed platform accounts (cap at 8 lookups, local catalog first)
             prioritized = sorted(
                 service_records.values(),
                 key=lambda x: (-(len(x["breaches"]) * 2 + len(x["profiles"])), x["term"]),
-            )[:15]
+            )[:8]
 
             res = CollectionResult()
             correlated_apps: list[dict] = []
+            live_lookups = 0
             for item in prioritized:
                 term = item["term"]
-                matches = lookup_public_app(term, limit=1)
-                app_info = matches[0] if matches else {"name": term, "source": "Service correlation"}
+                local_hit = lookup_local_app(term)
+                if local_hit:
+                    app_info = local_hit
+                elif live_lookups < 3:
+                    live_lookups += 1
+                    matches = lookup_public_app(term, limit=1)
+                    app_info = matches[0] if matches else {"name": term, "source": "Service correlation", "confidence": 0.45}
+                else:
+                    app_info = {"name": term, "source": "Service correlation", "confidence": 0.45}
                 app_name = app_info.get("name") or term
+                app_conf = float(app_info.get("confidence") or 0.65)
                 app_payload = {
                     **app_info,
                     "service": term,
@@ -104,7 +113,7 @@ def run_dynamic_enrichment(db: Session, investigation: Investigation):
                     "matched_emails": sorted(set(item["matched_emails"])),
                     "matched_usernames": sorted(set(item["matched_usernames"])),
                 }
-                res.entities.append(entity("app", app_name, f"{app_name}", app_payload, 0.85))
+                res.entities.append(entity("app", app_name, f"{app_name}", app_payload, min(0.92, app_conf)))
                 for b_val in item["breaches"]:
                     res.relationships.append({
                         "source": b_val,

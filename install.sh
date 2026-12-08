@@ -44,12 +44,13 @@ mkdir -p "$ARGUS_HOME/backend/data" "$ARGUS_HOME/logs" "$ARGUS_HOME/run"
 if [ ! -f "$ARGUS_HOME/backend/.env" ]; then
   SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
   cat > "$ARGUS_HOME/backend/.env" <<ENVVARS
-ENVIRONMENT=production
+ENVIRONMENT=development
 ARGUS_BOOTSTRAP_DEFAULT_ADMIN=true
 SECRET_KEY=$SECRET
 DATABASE_URL=sqlite:///./data/argus.db
+TRUSTED_HOSTS=127.0.0.1,localhost
 CORS_ORIGINS=http://127.0.0.1:8000,http://localhost:8000
-MAX_HTTP_RESPONSE_BYTES=1000000
+MAX_HTTP_RESPONSE_BYTES=2500000
 ENVVARS
   chmod 600 "$ARGUS_HOME/backend/.env"
 fi

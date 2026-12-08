@@ -5,6 +5,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api, getToken, setToken, User } from './lib/api'
 import { useAuth } from './store/auth'
 import { Layout } from './components/Layout'
+import { ArgusBootScreen } from './components/ArgusBrand'
 const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })))
 const PasswordChangePage = lazy(() => import('./pages/PasswordChangePage').then((module) => ({ default: module.PasswordChangePage })))
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
@@ -41,8 +42,8 @@ export default function App() {
     if (!token) { setChecking(false); return }
     api<User>('/api/v1/auth/me').then(setUser).catch(() => { setToken(null); setUser(null) }).finally(() => setChecking(false))
   }, [setUser])
-  if (checking) return <div className="boot-screen"><div className="boot-mark">A</div><span>INITIALIZING ARGUS</span><div className="boot-line"/></div>
-  return <Suspense fallback={<div className="boot-screen" role="status" aria-live="polite"><div className="boot-mark">A</div><span>LOADING WORKSPACE</span><div className="boot-line"/></div>}><Routes>
+  if (checking) return <ArgusBootScreen label="INITIALIZING ARGUS" />
+  return <Suspense fallback={<ArgusBootScreen label="LOADING WORKSPACE" />}><Routes>
     <Route path="/login" element={<AuthPage/>}/>
     <Route path="/change-password" element={<Protected><PasswordChangePage/></Protected>}/>
     <Route path="/" element={<Protected><Layout><DashboardPage/></Layout></Protected>}/>

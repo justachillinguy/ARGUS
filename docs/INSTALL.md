@@ -89,7 +89,19 @@ The app is bound to `127.0.0.1:8000`; expose it remotely only through a trusted 
 
 ## Android / Termux
 
-Use the dedicated [`TERMUX.md`](TERMUX.md) steps. `install.sh` copies the source to `~/.argus`, builds the web app, installs dependencies, and creates a local `.env` with loopback operation. On a new empty local database it creates a captive `argus@localhost` administrator with initial password `argus`; the UI requires an immediate password change. This is a localhost-only convenience and must not be enabled for production/network exposure. Existing non-empty databases are not replaced by the bootstrap routine.
+### Windows PowerShell
+
+Run the automated Windows installer from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It creates `backend\.venv`, installs Python dependencies, builds `frontend\dist`, writes a loopback `backend\.env` with `ENVIRONMENT=development` and explicit `TRUSTED_HOSTS=127.0.0.1,localhost`, and launches ARGUS via `argus_cli.py start`.
+
+### Linux, macOS & Termux
+
+Use `bash install.sh` or the dedicated [`TERMUX.md`](TERMUX.md) steps. `install.sh` copies the source to `~/.argus`, builds the web app, installs dependencies, and creates a local `.env` with `ENVIRONMENT=development` and loopback operation. On a new empty local database it creates a captive `argus@localhost` administrator with initial password `argus`; the UI requires an immediate password change. This is a localhost-only convenience and must not be enabled for production/network exposure. Existing non-empty databases are not replaced by the bootstrap routine.
 
 ## Vercel frontend — native Git integration
 

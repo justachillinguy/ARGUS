@@ -135,20 +135,29 @@ export function SearchPage() {
 export function EntitiesPage() {
   const [typeFilter, setTypeFilter] = useState('')
   const [minConf, setMinConf] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const limit = 100
   const { data, isLoading } = useQuery({
-    queryKey: ['entities-global', typeFilter, minConf],
-    queryFn: () => api<{items: (Entity & {investigation_id: number})[]; total: number}>(`/api/v1/entities?entity_type=${encodeURIComponent(typeFilter)}&min_confidence=${minConf}`),
+    queryKey: ['entities-global', typeFilter, minConf, offset],
+    queryFn: () => api<{items: (Entity & {investigation_id: number})[]; total: number}>(`/api/v1/entities?entity_type=${encodeURIComponent(typeFilter)}&min_confidence=${minConf}&limit=${limit}&offset=${offset}`),
   })
   return <div className="page-stack">
     <div className="page-heading"><div><div className="eyebrow">NORMALIZED INTELLIGENCE</div><h1>Entity explorer</h1><p>Filter entities across all owned investigations by type, confidence, and source count.</p></div><Badge>{data?.total || 0} entities</Badge></div>
     <Card className="graph-filter-bar">
-      <select className="input" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+      <select className="input" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setOffset(0) }}>
         <option value="">All types</option>
         {['domain', 'subdomain', 'ip', 'url', 'asn', 'cert', 'email', 'username', 'social_profile', 'person', 'organization', 'phone', 'crypto', 'hash', 'image', 'breach', 'vulnerability', 'threat_indicator'].map((t) => (
           <option key={t} value={t}>{t}</option>
         ))}
       </select>
-      <label className="conf-slider"><span>Min confidence: {Math.round(minConf * 100)}%</span><input type="range" min={0} max={0.95} step={0.05} value={minConf} onChange={(e) => setMinConf(Number(e.target.value))}/></label>
+      <label className="conf-slider"><span>Min confidence: {Math.round(minConf * 100)}%</span><input type="range" min={0} max={0.95} step={0.05} value={minConf} onChange={(e) => { setMinConf(Number(e.target.value)); setOffset(0) }}/></label>
+      {(data?.total || 0) > limit && (
+        <div className="graph-page-controls">
+          <Button size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset((v) => Math.max(0, v - limit))}>Previous</Button>
+          <span>{offset + 1}–{Math.min(offset + limit, data?.total || 0)} of {data?.total || 0}</span>
+          <Button size="sm" variant="secondary" disabled={offset + limit >= (data?.total || 0)} onClick={() => setOffset((v) => v + limit)}>Next</Button>
+        </div>
+      )}
     </Card>
     <Card>{isLoading ? <div className="loading-state">Loading entities...</div> : data?.items.length ? <div className="entity-table">{data.items.map((item) => <div className="entity-row" key={item.id}><div className="entity-type-icon"><Globe2 size={15}/></div><div className="entity-data"><b>{item.label}</b><span className="mono">{item.value}</span><small className="muted">Sources: {item.source_count || 1}</small></div><Badge>{item.type}</Badge><div className="confidence"><div><span style={{width: `${Math.round(item.confidence * 100)}%`}}/></div><small>{Math.round(item.confidence * 100)}%</small></div><Link to={`/investigations/${item.investigation_id}`} className="text-link">Investigation <ArrowUpRight size={13}/></Link></div>)}</div> : <EmptyState icon={<Globe2 size={22}/>} title="No entities yet" description="Start an investigation to populate the entity explorer."/>}</Card>
   </div>
@@ -156,13 +165,15 @@ export function EntitiesPage() {
 
 export function ReportsPage() {
   const [redact, setRedact] = useState(false)
+  const [downloadErr, setDownloadErr] = useState('')
   const { data } = useQuery({ queryKey: ['investigations'], queryFn: () => api<{items: Investigation[]}>('/api/v1/investigations') })
   return <div className="page-stack">
     <div className="page-heading">
       <div><div className="eyebrow">15-SECTION INTELLIGENCE REPORTS</div><h1>Reports</h1><p>Export structured reports with provenance, contradictions, hypotheses, and optional PII redaction.</p></div>
       <label className="consent-line"><input type="checkbox" checked={redact} onChange={(e) => setRedact(e.target.checked)}/><span>Redact PII (emails, phones, wallets)</span></label>
     </div>
-    <div className="report-list">{data?.items?.length ? data.items.map((item) => <Card className="report-item" key={item.id}><div className="report-icon"><FileText size={19}/></div><div className="report-info"><b>{item.title}</b><span className="mono">{item.target}</span><small>{item.entities_count} entities · {item.evidence_count} evidence records · {item.status}</small></div><div className="report-actions">{(['pdf', 'md', 'html', 'csv', 'json'] as const).map((format) => <button key={format} onClick={() => downloadReport(item.id, format, redact).catch((e) => alert(e.message))}><Download size={13}/>{format.toUpperCase()}</button>)}</div><Link className="text-link" to={`/investigations/${item.id}`}>Open <ArrowUpRight size={14}/></Link></Card>) : <Card><EmptyState icon={<FileText size={22}/>} title="No reportable investigations" description="Create an investigation and collect evidence to generate a report."/></Card>}</div>
+    {downloadErr && <div className="error-message" role="alert">{downloadErr}</div>}
+    <div className="report-list">{data?.items?.length ? data.items.map((item) => <Card className="report-item" key={item.id}><div className="report-icon"><FileText size={19}/></div><div className="report-info"><b>{item.title}</b><span className="mono">{item.target}</span><small>{item.entities_count} entities · {item.evidence_count} evidence records · {item.status}</small></div><div className="report-actions">{(['pdf', 'md', 'html', 'csv', 'json'] as const).map((format) => <button key={format} onClick={() => { setDownloadErr(''); downloadReport(item.id, format, redact).catch((e) => setDownloadErr(e instanceof Error ? e.message : 'Export failed')) }}><Download size={13}/>{format.toUpperCase()}</button>)}</div><Link className="text-link" to={`/investigations/${item.id}`}>Open <ArrowUpRight size={14}/></Link></Card>) : <Card><EmptyState icon={<FileText size={22}/>} title="No reportable investigations" description="Create an investigation and collect evidence to generate a report."/></Card>}</div>
   </div>
 }
 
