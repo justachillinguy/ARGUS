@@ -3,9 +3,8 @@ import hashlib
 import json
 import re
 from urllib.parse import quote, urlsplit
-import requests
 from app.collectors.base import Collector, CollectionResult, entity, evidence
-from app.collectors.safe_http import SafeFetchError, safe_http_get
+from app.collectors.safe_http import SafeFetchError, safe_http_get, safe_http_post_json
 
 URL_EXTRACT_RE = re.compile(r"https?://[^\s\"'<>()]+", re.I)
 EMAIL_EXTRACT_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}")
@@ -51,6 +50,31 @@ def _check_html_platform(platform: str, profile_url: str, marker: str, reject_ma
         return {"platform": platform, "status": "found", "url": final_url, "display_name": title, "avatar_url": avatar}
     except SafeFetchError as exc:
         return {"platform": platform, "status": "inconclusive", "error": str(exc)[:120], "url": profile_url}
+
+
+def _check_roblox(username: str) -> dict:
+    profile_url = "https://www.roblox.com/"
+    try:
+        status, _, body = safe_http_post_json(
+            "https://users.roblox.com/v1/usernames/users",
+            {"usernames": [username], "excludeBannedUsers": False},
+            allowed_hosts=("users.roblox.com",),
+            headers={"User-Agent": "ARGUS-OSINT/0.5"},
+            max_bytes=250_000,
+        )
+        if status in {401, 403, 429} or status >= 500:
+            return {"platform": "Roblox", "status": "inconclusive", "http_status": status, "url": profile_url}
+        if status != 200:
+            return {"platform": "Roblox", "status": "inconclusive", "http_status": status, "url": profile_url}
+        data = json.loads(body.decode("utf-8", errors="replace"))
+        rows = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not rows:
+            return {"platform": "Roblox", "status": "not_found", "url": profile_url}
+        row = rows[0]
+        profile_url = f"https://www.roblox.com/users/{row['id']}/profile"
+        return {"platform": "Roblox", "status": "found", "url": profile_url, "display_name": row.get("displayName") or row.get("name"), "possible_name": row.get("displayName") or ""}
+    except (SafeFetchError, json.JSONDecodeError, ValueError, KeyError) as exc:
+        return {"platform": "Roblox", "status": "inconclusive", "error": str(exc)[:120], "url": profile_url}
 
 
 def _platform_checks(username: str) -> list[dict]:
@@ -181,17 +205,7 @@ def _platform_checks(username: str) -> list[dict]:
                 "guild_id": (d.get("guild") or {}).get("id"),
             } if isinstance(d, dict) and (d.get("guild") or {}).get("id") else None,
         ),
-        lambda: (lambda: (
-            (lambda resp: {
-                "platform": "Roblox",
-                "status": "found",
-                "url": f"https://www.roblox.com/users/{resp['data'][0]['id']}/profile",
-                "display_name": resp["data"][0].get("displayName") or resp["data"][0].get("name"),
-                "possible_name": resp["data"][0].get("displayName") or "",
-            } if resp and isinstance(resp.get("data"), list) and len(resp["data"]) > 0 else {"platform": "Roblox", "status": "not_found", "url": f"https://www.roblox.com/"})(
-                requests.post("https://users.roblox.com/v1/usernames/users", json={"usernames": [username], "excludeBannedUsers": False}, timeout=6, headers={"User-Agent": "ARGUS-OSINT/0.5"}).json()
-            )
-        ))(),
+        lambda: _check_roblox(username),
         lambda: _check_json_platform(
             "Dev.to", f"https://dev.to/{u_q}", f"https://dev.to/api/users/by_username?url={u_q}",
             lambda d: {

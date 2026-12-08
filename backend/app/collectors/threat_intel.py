@@ -1,9 +1,8 @@
 import ipaddress
 import json
 from urllib.parse import quote
-import requests
 from app.collectors.base import Collector, CollectionResult, entity, evidence
-from app.collectors.safe_http import SafeFetchError, safe_http_get
+from app.collectors.safe_http import SafeFetchError, safe_http_get, safe_http_post_json
 from app.core.config import settings
 from app.services.ip_classification import classify_public_ip
 
@@ -139,14 +138,15 @@ class ThreatIntelCollector(Collector):
         # 3. Optional ThreatFox (abuse.ch) if AUTH key configured
         if settings.abusech_auth_key and not ip_class["is_google_ip"]:
             try:
-                resp = requests.post(
+                status, _, body = safe_http_post_json(
                     "https://threatfox-api.abuse.ch/api/v1/",
+                    {"query": "search_ioc", "search_term": target},
+                    allowed_hosts=("threatfox-api.abuse.ch",),
                     headers={"Auth-Key": settings.abusech_auth_key, "User-Agent": "ARGUS-OSINT/0.4"},
-                    json={"query": "search_ioc", "search_term": target},
-                    timeout=10,
+                    max_bytes=500_000,
                 )
-                if resp.status_code == 200:
-                    tfox = resp.json()
+                if status == 200:
+                    tfox = json.loads(body.decode("utf-8", errors="replace"))
                     for row in (tfox.get("data") or [])[:10]:
                         mal = row.get("malware_printable") or row.get("threat_type") or "ThreatFox IOC"
                         report["flags"].append(f"ThreatFox: {mal}")

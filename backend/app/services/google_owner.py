@@ -114,7 +114,7 @@ def exchange_authorization_code(code: str, verifier: str) -> dict:
         "redirect_uri": settings.google_oauth_redirect_uri,
         "grant_type": "authorization_code",
         "code_verifier": verifier,
-    }, max_bytes=128_000)
+    }, max_bytes=128_000, allowed_hosts=("oauth2.googleapis.com",))
     return _json_response(status, body, "OAuth token exchange")
 
 
@@ -141,7 +141,7 @@ def refresh_access_token(connection: GoogleOAuthConnection) -> str:
         "client_secret": settings.google_oauth_client_secret,
         "refresh_token": refresh_token,
         "grant_type": "refresh_token",
-    }, max_bytes=128_000)
+    }, max_bytes=128_000, allowed_hosts=("oauth2.googleapis.com",))
     payload = _json_response(status, body, "OAuth token refresh")
     access_token = str(payload.get("access_token") or "")
     if not access_token:
@@ -249,7 +249,7 @@ def fetch_workspace_customer(access_token: str) -> dict:
 def revoke_token(token: str) -> bool:
     if not token:
         return True
-    status, _, _ = safe_http_post_form(OAUTH_REVOKE_URL, {"token": token}, max_bytes=32_000)
+    status, _, _ = safe_http_post_form(OAUTH_REVOKE_URL, {"token": token}, max_bytes=32_000, allowed_hosts=("oauth2.googleapis.com",), expected_response_type="")
     return status in {200, 400}
 
 

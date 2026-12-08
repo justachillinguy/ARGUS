@@ -9,7 +9,7 @@ import secrets
 from typing import Any
 import uuid
 
-from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,7 +37,7 @@ from app.models import (
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
     InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
-    GoogleOAuthConnection, GoogleOAuthState,
+    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent,
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
@@ -67,7 +67,7 @@ from app.services.intelligence_engine import (
 from app.services.analysis import answer_question, generate_hypotheses, refresh_investigation_summary, serialize_summary
 from app.services.contradictions import detect_contradictions, serialize_contradiction
 from app.services.correlation import persist_result
-from app.services.events import event_bus, format_sse
+from app.services.events import event_bus, format_sse, recent_persisted_events
 from app.services.graph_engine import build_filtered_graph, entity_drilldown, find_shortest_path
 from app.services.plugins import execute_isolated_plugin, register_plugin
 from app.services.reporting import build_report_data, render_csv_report, render_html_report
@@ -108,7 +108,7 @@ app.add_middleware(
     allow_origins=settings.cors_list,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
 )
 
 
@@ -1240,18 +1240,40 @@ def cancel_investigation(investigation_id: int, db: Session = Depends(get_db), u
 
 
 @app.get("/api/v1/investigations/{investigation_id}/events")
-async def stream_investigation_events(investigation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user_sse)):
+async def stream_investigation_events(
+    investigation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user_sse),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    after_id: int = Query(default=0, ge=0),
+):
     owned_investigation(db, user, investigation_id)
+    try:
+        header_cursor = int(last_event_id or 0)
+        if header_cursor < 0:
+            raise ValueError
+        cursor = max(after_id, header_cursor)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Last-Event-ID must be a non-negative integer")
     loop = asyncio.get_running_loop()
     queue = event_bus.subscribe(investigation_id, loop)
 
     async def event_stream():
+        nonlocal cursor
         try:
-            for past in event_bus.recent_events(investigation_id)[-15:]:
-                yield format_sse(past)
             while True:
+                replay = recent_persisted_events(db, investigation_id, after_id=cursor, limit=200)
+                if replay:
+                    for past in replay:
+                        cursor = max(cursor, int(past.get("id") or 0))
+                        yield format_sse(past)
+                    continue
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    event_id = int(event.get("id") or 0)
+                    if event_id and event_id <= cursor:
+                        continue
+                    cursor = max(cursor, event_id)
                     yield format_sse(event)
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
@@ -1267,7 +1289,7 @@ def delete_investigation(investigation_id: int, db: Session = Depends(get_db), u
     title = record.title
     for model in (
         AnalystAnnotation, ChangeEvent, CollectionMember, Contradiction, EntityResolution,
-        Hypothesis, InvestigationSnapshot, InvestigationTarget, InvestigationTask,
+        Hypothesis, InvestigationSnapshot, InvestigationTarget, InvestigationTask, InvestigationEvent,
         ModuleRun, MonitoringSchedule, InvestigationSummary, Evidence, Relationship, Entity,
     ):
         db.query(model).filter_by(investigation_id=record.id).delete(synchronize_session=False)

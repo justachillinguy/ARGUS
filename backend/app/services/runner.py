@@ -6,6 +6,7 @@ import hashlib
 import json
 import threading
 import time
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.collectors.base import CollectionResult
@@ -20,6 +21,7 @@ from app.services.events import event_bus
 from app.services.planner import effective_limits, plan_followup_tasks, plan_initial_tasks
 from app.services.resolution import run_entity_resolution
 from app.services.temporal import capture_snapshot
+from app.services.task_queue import LeaseHeartbeat, TaskLeaseLost, claim_next_task, clear_lease, new_worker_id, verify_task_lease
 
 
 _HOST_LAST_CALL: dict[str, float] = {}
@@ -104,15 +106,40 @@ def _save_cached_result(db: Session, collector, target_value: str, result: Colle
 
 
 def recover_interrupted_tasks(db: Session) -> int:
-    """Recover tasks/investigations left in `running` state after an unexpected shutdown."""
-    stuck_tasks = db.query(InvestigationTask).filter_by(status="running").all()
-    for task in stuck_tasks:
-        task.status = "queued"
-    stuck_runs = db.query(ModuleRun).filter_by(status="running").all()
-    for run in stuck_runs:
-        run.status = "pending"
+    """Requeue only expired/legacy unleased task claims; preserve live worker leases."""
+    now = _now()
+    expired = db.query(InvestigationTask).filter(
+        InvestigationTask.status == "running",
+        or_(InvestigationTask.lease_expires_at.is_(None), InvestigationTask.lease_expires_at <= now),
+    ).all()
+    affected_investigations: set[int] = set()
+    for task in expired:
+        affected_investigations.add(task.investigation_id)
+        run = db.query(ModuleRun).filter_by(task_id=task.id).order_by(ModuleRun.id.desc()).first()
+        if task.retry_count < task.max_retries:
+            task.retry_count += 1
+            task.status = "queued"
+            task.scheduled_at = now + timedelta(seconds=min(3600, 5 * (2 ** (task.retry_count - 1))))
+            task.error_message = f"Recovered expired worker lease (attempt {task.retry_count}/{task.max_retries})."
+            if run:
+                run.status = "pending"
+                run.error_message = task.error_message
+                run.finished_at = None
+        else:
+            task.status = "dead_letter"
+            task.finished_at = now
+            task.error_message = "Worker lease expired after maximum attempts; no automatic retry is scheduled and operator intervention is required."
+            if run:
+                run.status = "failed"
+                run.error_message = task.error_message
+                run.finished_at = now
+        clear_lease(task)
+    for investigation_id in affected_investigations:
+        investigation = db.query(Investigation).filter_by(id=investigation_id).first()
+        if investigation and investigation.status == "running":
+            investigation.status = "pending"
     db.commit()
-    return len(stuck_tasks)
+    return len(expired)
 
 
 def execute_investigation(investigation_id: int, requested_module_ids: list[str] | None = None):
@@ -135,10 +162,11 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
         investigation.status = "running"
         investigation.paused_at = None
         db.commit()
-        event_bus.publish(investigation_id, "investigation.started", {"mode": investigation.mode, "max_hops": limits["max_hops"]})
+        event_bus.publish(investigation_id, "investigation.started", {"mode": investigation.mode, "max_hops": limits["max_hops"]}, db=db)
 
         failed = 0
         completed = 0
+        worker_id = new_worker_id()
 
         while True:
             db.refresh(investigation)
@@ -146,18 +174,19 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
                 if investigation.status == "paused":
                     db.query(InvestigationTask).filter_by(investigation_id=investigation_id, status="queued").update({"status": "paused"})
                     db.commit()
-                    event_bus.publish(investigation_id, "investigation.paused", {})
+                    event_bus.publish(investigation_id, "investigation.paused", {}, db=db)
                 else:
-                    event_bus.publish(investigation_id, "investigation.cancelled", {})
+                    event_bus.publish(investigation_id, "investigation.cancelled", {}, db=db)
                 break
 
-            task = (
-                db.query(InvestigationTask)
-                .filter_by(investigation_id=investigation_id, status="queued")
-                .order_by(InvestigationTask.priority.desc(), InvestigationTask.hop_depth.asc(), InvestigationTask.id.asc())
-                .first()
-            )
+            task = claim_next_task(db, investigation_id, worker_id)
             if not task:
+                recover_interrupted_tasks(db)
+                queued_count = db.query(InvestigationTask).filter_by(investigation_id=investigation_id, status="queued").count()
+                running_count = db.query(InvestigationTask).filter_by(investigation_id=investigation_id, status="running").count()
+                if queued_count or running_count:
+                    time.sleep(0.2)
+                    continue
                 break
 
             collector = COLLECTORS.get(task.module_id)
@@ -178,6 +207,7 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
                 task.status = "failed"
                 task.error_message = f"Unknown module '{task.module_id}'"
                 task.finished_at = _now()
+                clear_lease(task)
                 run.status = "failed"
                 run.error_message = task.error_message
                 run.finished_at = _now()
@@ -190,9 +220,10 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
             run.status = "running"
             run.started_at = _now()
             db.commit()
-            event_bus.publish(investigation_id, "task.started", {"task_id": task.id, "module_id": task.module_id, "target": task.target_value, "hop": task.hop_depth})
-
+            event_bus.publish(investigation_id, "task.started", {"task_id": task.id, "module_id": task.module_id, "target": task.target_value, "hop": task.hop_depth}, db=db)
+            lease_heartbeat = None
             try:
+                lease_heartbeat = LeaseHeartbeat(task.id, worker_id).start()
                 before_ids = {e.id for e in db.query(Entity.id).filter_by(investigation_id=investigation_id).all()}
                 cached_result = None if limits["bypass_cache"] else _load_cached_result(db, collector.module_id, task.target_value)
                 if cached_result is not None:
@@ -201,17 +232,23 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
                 else:
                     _respect_rate_limit(collector)
                     result = collector.collect(task.target_value)
+                    verify_task_lease(db, task.id, worker_id)
                     _save_cached_result(db, collector, task.target_value, result)
 
+                verify_task_lease(db, task.id, worker_id)
                 added_entities, evidence_count = persist_result(db, investigation_id, collector, result)
+                verify_task_lease(db, task.id, worker_id)
                 task.status = "completed"
                 task.finished_at = _now()
+                clear_lease(task)
                 task.result_summary_json = json.dumps({"added_entities": added_entities, "evidence_count": evidence_count, "cache_hit": run.cache_hit})
                 run.status = "completed"
                 run.found_count = added_entities + evidence_count
                 run.error_message = "\n".join(result.warnings)
                 run.finished_at = _now()
                 db.commit()
+                if lease_heartbeat:
+                    lease_heartbeat.stop()
                 completed += 1
 
                 # Dynamic follow-up planning for newly discovered entities
@@ -223,43 +260,58 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
                     )
                     followups = plan_followup_tasks(db, investigation, task, new_entities)
                     if followups:
-                        event_bus.publish(investigation_id, "planner.scheduled", {"count": len(followups), "hop": task.hop_depth + 1})
+                        event_bus.publish(investigation_id, "planner.scheduled", {"count": len(followups), "hop": task.hop_depth + 1}, db=db)
 
                 event_bus.publish(
                     investigation_id,
                     "task.completed",
                     {"task_id": task.id, "module_id": task.module_id, "added_entities": added_entities, "evidence_count": evidence_count, "cache_hit": run.cache_hit},
+                    db=db,
                 )
             except Exception as exc:
                 db.rollback()
-                task = db.query(InvestigationTask).filter_by(id=task.id).first()
-                run = db.query(ModuleRun).filter_by(id=run.id).first()
+                task_id = task.id
+                run_id = run.id
+                if lease_heartbeat:
+                    lease_heartbeat.stop()
+                task = db.query(InvestigationTask).filter_by(id=task_id).first()
+                run = db.query(ModuleRun).filter_by(id=run_id).first()
+                if task and (task.status != "running" or task.lease_owner != worker_id):
+                    continue
                 err_text = f"{type(exc).__name__}: {str(exc)[:650]}"
                 if task and task.retry_count < task.max_retries and not isinstance(exc, ValueError):
                     task.retry_count += 1
                     task.status = "queued"
                     task.priority = max(10, task.priority - 15)
                     task.error_message = f"Retry {task.retry_count}/{task.max_retries}: {err_text}"
+                    task.scheduled_at = _now() + timedelta(seconds=min(300, 2 ** task.retry_count))
+                    clear_lease(task)
                     if run:
                         run.status = "pending"
                         run.error_message = task.error_message
                     db.commit()
-                    event_bus.publish(investigation_id, "task.retrying", {"task_id": task.id, "module_id": task.module_id, "attempt": task.retry_count})
+                    event_bus.publish(investigation_id, "task.retrying", {"task_id": task.id, "module_id": task.module_id, "attempt": task.retry_count}, db=db)
                 else:
                     if task:
                         task.status = "failed"
                         task.error_message = err_text
                         task.finished_at = _now()
+                        clear_lease(task)
                     if run:
                         run.status = "failed"
                         run.error_message = err_text
                         run.finished_at = _now()
                     db.commit()
                     failed += 1
-                    event_bus.publish(investigation_id, "task.failed", {"task_id": task.id if task else None, "module_id": collector.module_id, "error": err_text})
+                    event_bus.publish(investigation_id, "task.failed", {"task_id": task.id if task else None, "module_id": collector.module_id, "error": err_text}, db=db)
 
         db.refresh(investigation)
         if investigation.status not in {"cancelled", "paused"}:
+            completed = db.query(InvestigationTask).filter_by(investigation_id=investigation_id, status="completed").count()
+            failed = db.query(InvestigationTask).filter(
+                InvestigationTask.investigation_id == investigation_id,
+                InvestigationTask.status.in_(["failed", "dead_letter"]),
+            ).count()
             if not requested_module_ids and investigation.mode not in {"quick", "manual"}:
                 run_dynamic_enrichment(db, investigation)
             if failed and completed:
@@ -277,7 +329,7 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
             detect_contradictions(db, investigation)
             capture_snapshot(db, investigation)
             refresh_investigation_summary(db, investigation)
-            event_bus.publish(investigation_id, "investigation.completed", {"status": investigation.status})
+            event_bus.publish(investigation_id, "investigation.completed", {"status": investigation.status}, db=db)
     finally:
         db.close()
 
@@ -297,7 +349,7 @@ def pause_investigation_tasks(db: Session, investigation: Investigation) -> int:
     investigation.paused_at = _now()
     updated = db.query(InvestigationTask).filter_by(investigation_id=investigation.id, status="queued").update({"status": "paused"})
     db.commit()
-    event_bus.publish(investigation.id, "investigation.paused", {"paused_tasks": updated})
+    event_bus.publish(investigation.id, "investigation.paused", {"paused_tasks": updated}, db=db)
     return updated
 
 
@@ -306,5 +358,5 @@ def resume_investigation_tasks(db: Session, investigation: Investigation) -> int
     investigation.status = "pending"
     investigation.paused_at = None
     db.commit()
-    event_bus.publish(investigation.id, "investigation.resumed", {"queued_tasks": updated})
+    event_bus.publish(investigation.id, "investigation.resumed", {"queued_tasks": updated}, db=db)
     return updated

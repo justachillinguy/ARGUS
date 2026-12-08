@@ -9,7 +9,7 @@
 Download the ZIP as `ARGUS_OSINT.zip` into Android's Downloads folder, then paste this one-liner in Termux:
 
 ```bash
-pkg update -y && pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
+pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip && termux-setup-storage && unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~ && cd ~/argus && bash install.sh && argus
 ```
 
 Open **http://127.0.0.1:8000** in your browser and create the first administrator account.
