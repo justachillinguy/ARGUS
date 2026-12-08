@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from urllib.parse import urlsplit
 
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
     # Optional local installer bootstrap; the account is captive until its password is changed.
     argus_bootstrap_default_admin: bool = False
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
+    trusted_hosts: str = "*"
     request_timeout_seconds: int = 12
     max_http_response_bytes: int = 2_500_000
     max_image_upload_bytes: int = 12_000_000
@@ -44,6 +46,30 @@ class Settings(BaseSettings):
     @property
     def cors_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def trusted_host_list(self) -> list[str]:
+        return [host.strip() for host in self.trusted_hosts.split(",") if host.strip()]
+
+    @model_validator(mode="after")
+    def validate_production_configuration(self):
+        if self.environment.lower() != "production":
+            return self
+        secret = self.secret_key.strip()
+        if (len(secret) < 32 or secret.lower() == "change-this-before-production"
+                or any(marker in secret.lower() for marker in ("replace", "placeholder", "example-secret"))):
+            raise ValueError("Production requires a unique, non-placeholder secret_key of at least 32 characters")
+        if self.argus_bootstrap_default_admin:
+            raise ValueError("Default administrator bootstrap is forbidden in production")
+        hosts = self.trusted_host_list
+        if not hosts or "*" in hosts:
+            raise ValueError("Production requires an explicit trusted_hosts allowlist")
+        origins = self.cors_list
+        if "*" in origins or any(not origin.startswith("https://") for origin in origins):
+            raise ValueError("Production CORS origins must be explicit HTTPS origins")
+        if self.access_token_minutes < 5 or self.access_token_minutes > 120:
+            raise ValueError("Production access tokens must expire between 5 and 120 minutes")
+        return self
 
     @property
     def google_owner_oauth_ready(self) -> bool:

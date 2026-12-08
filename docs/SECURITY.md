@@ -31,10 +31,12 @@ Collected documents and provider responses can contain malicious instructions. T
 - Evidence stores normalized data and a SHA-256 fingerprint, not a complete raw HTTP response body.
 - Local database files are not encrypted at rest by the application. Protect the device, filesystem and backups.
 
-## Production deployment checklist
+## Production configuration and deployment
 
-1. Generate a unique long random `SECRET_KEY` and restrict `.env` permissions.
-2. Terminate TLS at a trusted reverse proxy and set restrictive CORS origins.
+When `ENVIRONMENT=production`, startup validation requires a non-placeholder signing key at least 32 characters long, disallows default administrator bootstrap and wildcard `TRUSTED_HOSTS`, requires CORS origins to be explicit HTTPS origins (or empty for same-origin), and constrains access tokens to 5–120 minutes. `TrustedHostMiddleware` enforces the configured host allowlist. This validates basic configuration only; it does not measure key entropy, rotate keys, rate-limit authentication, certify the proxy, or guarantee availability. The Compose file adds localhost/loopback only for its internal health probe; set the public hostnames in root `.env`.
+
+1. Generate a unique high-entropy `SECRET_KEY` (recommended 64 hex characters) and restrict `.env` permissions.
+2. Terminate TLS at a trusted reverse proxy, set restrictive HTTPS CORS origins, and configure `TRUSTED_HOSTS`.
 3. Use PostgreSQL, managed backups, database encryption and tested restore procedures.
 4. Add Alembic migrations, durable background workers and centralized rate limiting.
 5. Add MFA, user deactivation, granular roles and tenant membership before multi-user exposure.

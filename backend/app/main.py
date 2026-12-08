@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -11,6 +12,7 @@ import uuid
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
@@ -121,6 +123,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
 )
+if "*" not in settings.trusted_host_list:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list)
 
 
 @app.middleware("http")
@@ -1100,10 +1104,13 @@ async def upload_investigation_image(file: UploadFile = File(...), user: User = 
         raise HTTPException(status_code=413, detail=f"Image exceeds {settings.max_image_upload_bytes // (1024 * 1024)} MB limit")
     try:
         with Image.open(io.BytesIO(raw)) as img:
-            img.verify()
-        with Image.open(io.BytesIO(raw)) as img:
             fmt = (img.format or "").upper()
             width, height = img.size
+            if width < 1 or height < 1 or width * height > 40_000_000:
+                raise HTTPException(status_code=413, detail="Image dimensions exceed the 40 megapixel safety limit")
+            img.verify()
+    except Image.DecompressionBombError as exc:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed the supported safety limit") from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise HTTPException(status_code=422, detail="File is not a supported valid image (JPEG, PNG, WebP, GIF, TIFF).") from exc
     ext = ALLOWED_IMAGE_FORMATS.get(fmt)
@@ -1111,7 +1118,10 @@ async def upload_investigation_image(file: UploadFile = File(...), user: User = 
         raise HTTPException(status_code=422, detail=f"Unsupported image format: {fmt or 'unknown'}")
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid.uuid4().hex}.{ext}"
-    (UPLOADS_DIR / filename).write_bytes(raw)
+    destination = UPLOADS_DIR / filename
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stored:
+        stored.write(raw)
     return {"target": f"upload://{filename}", "filename": filename, "original_name": file.filename or filename, "format": fmt, "width": width, "height": height, "size_bytes": len(raw)}
 
 
@@ -1126,7 +1136,7 @@ def serve_uploaded_media(filename: str, token: str | None = Query(None), db: Ses
     if not SAFE_FILENAME_RE.fullmatch(filename):
         raise HTTPException(status_code=404, detail="Media not found")
     target_path = (UPLOADS_DIR / filename).resolve()
-    if not str(target_path).startswith(str(UPLOADS_DIR.resolve())) or not target_path.is_file():
+    if target_path.parent != UPLOADS_DIR.resolve() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="Media not found")
     return FileResponse(target_path)
 

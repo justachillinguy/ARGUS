@@ -438,3 +438,51 @@ button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 
 /* Forced first-run password rotation and account settings. */
 .mandatory-password-card{width:min(520px,calc(100vw - 32px));margin:auto;padding:28px;display:grid;gap:13px;position:relative;z-index:1}.mandatory-password-card h1{font:700 22px Manrope,sans-serif;color:#e5edf8;margin:0}.mandatory-password-card>p{color:#91a3bc;font-size:11px;line-height:1.6}.mandatory-password-card .scope-note{display:flex;align-items:flex-start;gap:7px}.password-change-form{display:grid;gap:11px}.password-change-form label{display:grid;gap:6px;color:#aebdd4;font-size:10px}.success-message{padding:9px 11px;border:1px solid #225c47;background:#102b22;color:#91dab7;border-radius:7px;font-size:10px}.settings-password-card{display:grid;grid-template-columns:minmax(180px,1fr) minmax(250px,1.3fr);gap:20px;padding:18px;align-items:start}.settings-password-card h2{font:650 14px Manrope,sans-serif;margin:0 0 6px}.settings-password-card p{color:#8497b2;font-size:10px;line-height:1.6;margin:0}@media(max-width:650px){.settings-password-card{grid-template-columns:1fr}}
+
+/* 2026 first-release visual system: charcoal, crimson and silver, keeping the
+   established component API while improving keyboard and small-screen clarity. */
+:root {
+  --bg: #090909;
+  --panel: #121212;
+  --panel-2: #1b1b1d;
+  --line: #303033;
+  --text: #ededee;
+  --muted: #a2a2a8;
+  --blue: #e34b5b;
+  --violet: #c3b8bb;
+  --red: #ff596d;
+  --surface: #141416;
+  --surface-raised: #1b1b1f;
+  --surface-border: #343438;
+}
+body, .app-shell { background-color: #090909; }
+.app-shell { background-image: radial-gradient(ellipse at 78% 0%, #4e15191c, transparent 36%); }
+.sidebar { background: #101011; border-color: #29292c; }
+.brand-mark, .workspace-symbol, .stat-icon, .health-icon { color: #f08b95; border-color: #60353a; background-color: #2a191b; }
+.nav-link.active { background: linear-gradient(90deg, #3a171b, #251517); box-shadow: inset 2px 0 #e34b5b; color: #fff0f1; }
+.nav-link.active svg { color: #f08b95; }
+.btn-primary { background: linear-gradient(135deg, #c72f42, #e34b5b); box-shadow: 0 5px 16px #a61e3033; }
+.btn-secondary { background: #242426; border-color: #444448; color: #e2e2e5; }
+.text-link, .mini-link, .pivot-btn { color: #f18a95; }
+.card { background: linear-gradient(155deg, #171719, #111113); border-color: #2e2e32; }
+.global-search, .input, input, select, textarea { border-color: #3a3a3f; }
+:focus-visible { outline: 3px solid #f17885; outline-offset: 3px; box-shadow: 0 0 0 2px #090909; }
+.skip-link { position: fixed; z-index: 1000; top: 8px; left: 8px; transform: translateY(-160%); padding: 11px 16px; border-radius: 8px; color: #fff; background: #a91f31; font-weight: 700; }
+.skip-link:focus { transform: translateY(0); }
+.status-dot.status-neutral { background: #929297; box-shadow: none; }
+@media (max-width: 760px) {
+  .page-content { padding-bottom: max(30px, env(safe-area-inset-bottom)); }
+  .nav-link { min-height: 44px; }
+  .icon-btn, .btn, .workspace-tabs button { min-height: 42px; }
+}
+.auth-screen { background: #090909; }
+.auth-grid { background-image: linear-gradient(#71353d18 1px, transparent 1px), linear-gradient(90deg, #71353d18 1px, transparent 1px); }
+.auth-side { background: radial-gradient(ellipse at 50% 45%, #461a20, #1e1518 48%, #0d0d0f); border-color: #38252a; }
+.auth-side:before { background-image: linear-gradient(#f1c4c90b 1px, transparent 1px), linear-gradient(90deg, #f1c4c90b 1px, transparent 1px); }
+.orbit { border-color: #d7828b2c; }
+.orbit-two { border-color: #d7828b1a; }
+.glow-node { color: #f5c4c9; background: linear-gradient(145deg, #8e3844, #30171c); border-color: #e17c876e; box-shadow: 0 0 80px #e34b5b4a, 0 25px 60px #0006; }
+.auth-side-copy > span, .auth-switch button { color: #ed8792; }
+.boot-mark { background: #2a191b; border-color: #78404a; color: #f2a4ac; }
+.boot-line { background: #3a2529; }
+.boot-line:after { background: #e34b5b; }
