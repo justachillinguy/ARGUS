@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import './username-workbench.css'
 import './contextual-dorks.css'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api, getToken, setToken, User } from './lib/api'
 import { useAuth } from './store/auth'
 import { Layout } from './components/Layout'
 import { AuthPage } from './pages/AuthPage'
+import { PasswordChangePage } from './pages/PasswordChangePage'
 import { DashboardPage } from './pages/DashboardPage'
 import { InvestigationsPage } from './pages/InvestigationsPage'
 import { WorkspacePage } from './pages/WorkspacePage'
@@ -21,7 +22,10 @@ import { AuditPage, EntitiesPage, ReportsPage, SearchPage, SettingsPage, UsersPa
 
 function Protected({ children }: { children: JSX.Element }) {
   const user = useAuth((state) => state.user)
-  return user ? children : <Navigate to="/login" replace />
+  const location = useLocation()
+  if (!user) return <Navigate to="/login" replace />
+  if (user.must_change_password && location.pathname !== '/change-password') return <Navigate to="/change-password" replace />
+  return children
 }
 
 export default function App() {
@@ -35,6 +39,7 @@ export default function App() {
   if (checking) return <div className="boot-screen"><div className="boot-mark">A</div><span>INITIALIZING ARGUS</span><div className="boot-line"/></div>
   return <Routes>
     <Route path="/login" element={<AuthPage/>}/>
+    <Route path="/change-password" element={<Protected><PasswordChangePage/></Protected>}/>
     <Route path="/" element={<Protected><Layout><DashboardPage/></Layout></Protected>}/>
     <Route path="/investigations" element={<Protected><Layout><InvestigationsPage/></Layout></Protected>}/>
     <Route path="/investigations/:id" element={<Protected><Layout><WorkspacePage/></Layout></Protected>}/>

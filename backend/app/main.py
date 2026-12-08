@@ -45,7 +45,7 @@ from app.schemas import (
     ContextualDorkRequest, DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
     IntelligenceCorrelateRequest, IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate,
     InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
-    NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest,
+    NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest, PasswordChangeRequest,
     SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
     UsernameVariantsRequest, ProviderScoutSearchRequest, ProviderScoutReviewRequest, SearchFabricRequest,
 )
@@ -94,6 +94,14 @@ from app.services.google_owner import (
 async def lifespan(_app: FastAPI):
     migrate_schema(engine)
     with SessionLocal() as db:
+        if settings.argus_bootstrap_default_admin and db.query(User).count() == 0:
+            bootstrap = User(email="argus@localhost", password_hash=hash_password("argus"),
+                             display_name="ARGUS Administrator", role="admin", must_change_password=True)
+            db.add(bootstrap)
+            db.commit()
+            db.refresh(bootstrap)
+            audit(db, bootstrap, "auth.default_bootstrap", "user", bootstrap.id,
+                  {"username": "argus", "password_change_required": True})
         recover_interrupted_tasks(db)
     yield
 
@@ -269,7 +277,10 @@ def health():
 
 @app.get("/api/v1/auth/status")
 def auth_status(db: Session = Depends(get_db)):
-    return {"initialized": db.query(User).count() > 0, "registration_open": db.query(User).count() == 0}
+    initialized = db.query(User).count() > 0
+    bootstrap = db.query(User).filter_by(email="argus@localhost", must_change_password=True).first() if initialized else None
+    return {"initialized": initialized, "registration_open": not initialized,
+            "default_login_available": bool(bootstrap), "default_username": "argus" if bootstrap else None}
 
 
 @app.post("/api/v1/auth/register")
@@ -291,16 +302,40 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 
 @app.post("/api/v1/auth/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(func.lower(User.email) == payload.email.strip().lower()).first()
+    login_name = payload.email.strip().lower()
+    lookup_email = "argus@localhost" if login_name == "argus" else login_name
+    user = db.query(User).filter(func.lower(User.email) == lookup_email).first()
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise HTTPException(status_code=401, detail="Invalid username/email or password")
     audit(db, user, "auth.login", "user", user.id)
-    return {"access_token": create_access_token(user.id), "token_type": "bearer", "user": {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role}}
+    return {"access_token": create_access_token(user.id, user.auth_token_version), "token_type": "bearer", "user": {
+        "id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role,
+        "must_change_password": user.must_change_password,
+    }}
+
+
+@app.post("/api/v1/auth/change-password")
+def change_password(payload: PasswordChangeRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if payload.current_password == payload.new_password:
+        raise HTTPException(status_code=400, detail="Choose a new password different from the current password")
+    if not any(char.isalpha() for char in payload.new_password) or not any(char.isdigit() for char in payload.new_password):
+        raise HTTPException(status_code=422, detail="New password must contain letters and numbers")
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    user.auth_token_version += 1
+    db.commit()
+    audit(db, user, "auth.password_change", "user", user.id)
+    return {"ok": True, "access_token": create_access_token(user.id, user.auth_token_version),
+            "user": {"id": user.id, "email": user.email, "display_name": user.display_name,
+                     "role": user.role, "must_change_password": False}}
 
 
 @app.get("/api/v1/auth/me")
 def me(user: User = Depends(get_current_user)):
-    return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role}
+    return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role,
+            "must_change_password": user.must_change_password}
 
 
 @app.get("/api/v1/google/oauth/status")
@@ -1410,6 +1445,11 @@ def investigation_graph(
     entity_type: str | None = Query(None),
     source_module: str | None = Query(None),
     verification_status: str | None = Query(None),
+    relationship_type: str | None = Query(None),
+    relationship_family: str | None = Query(None),
+    focus_entity_id: int | None = Query(None, ge=1),
+    neighbor_depth: int = Query(1, ge=1, le=3),
+    focus_direction: str = Query("both", pattern="^(both|incoming|outgoing)$"),
     limit: int = Query(250, ge=10, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -1426,6 +1466,11 @@ def investigation_graph(
         entity_types=type_list,
         source_module=source_module,
         verification_status=verification_status,
+        relationship_types=[value.strip() for value in relationship_type.split(",") if value.strip()] if relationship_type else None,
+        relationship_families=[value.strip() for value in relationship_family.split(",") if value.strip()] if relationship_family else None,
+        focus_entity_id=focus_entity_id,
+        neighbor_depth=neighbor_depth,
+        focus_direction=focus_direction,
         limit=limit,
         offset=offset,
     )
@@ -1436,11 +1481,20 @@ def investigation_graph_path(
     investigation_id: int,
     source_id: int = Query(...),
     target_id: int = Query(...),
+    directed: bool = Query(False),
+    relationship_type: str | None = Query(None),
+    verification_status: str | None = Query(None),
+    min_confidence: float = Query(0.0, ge=0.0, le=1.0),
+    max_hops: int = Query(12, ge=1, le=50),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     record = owned_investigation(db, user, investigation_id)
-    return find_shortest_path(db, record, source_id, target_id)
+    return find_shortest_path(
+        db, record, source_id, target_id, directed=directed,
+        relationship_types=[value.strip() for value in relationship_type.split(",") if value.strip()] if relationship_type else None,
+        verification_status=verification_status, min_confidence=min_confidence, max_hops=max_hops,
+    )
 
 
 @app.get("/api/v1/investigations/{investigation_id}/entities/{entity_id}")

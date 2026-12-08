@@ -17,6 +17,10 @@ MIGRATION_VERSION = "2026_12_07_006_leased_tasks_persistent_events"
 MIGRATION_DESCRIPTION = "Task leases and durable investigation event log"
 
 COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
+    "users": [
+        ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("auth_token_version", "INTEGER NOT NULL DEFAULT 0"),
+    ],
     "google_oauth_states": [
         ("requested_scopes", "TEXT NOT NULL DEFAULT ''"),
     ],

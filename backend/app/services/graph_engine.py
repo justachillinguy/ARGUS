@@ -1,8 +1,10 @@
 """Intelligence Knowledge Graph 2.0 analytics, filtering, pathfinding, and drill-down."""
 from __future__ import annotations
 
-from collections import deque
+from collections import defaultdict, deque
+import hashlib
 import json
+import math
 from sqlalchemy.orm import Session
 
 from app.models import AnalystAnnotation, Contradiction, Entity, EntityResolution, Evidence, Investigation, Relationship
@@ -32,12 +34,87 @@ INFRA_TYPES = {"domain", "subdomain", "ip", "network", "asn", "nameserver", "por
 IDENTITY_TYPES = {"person", "username", "social_profile", "email", "phone", "organization", "app", "breach", "pgp_key"}
 
 
-def _brandes_betweenness(node_ids: list[str], adj: dict[str, set[str]]) -> dict[str, float]:
-    """Pure-Python Brandes algorithm for unweighted undirected betweenness centrality."""
+def relationship_family(relationship_type: str) -> str:
+    """Coarse, transparent display family; exact relation type is never collapsed."""
+    rel = relationship_type.strip().lower().replace("-", "_")
+    if any(token in rel for token in ("authored", "comment", "repl", "mention", "repost", "quote", "follow", "social", "content")):
+        return "social"
+    if any(token in rel for token in ("identity", "profile", "match", "identifier", "linked")):
+        return "identity"
+    if any(token in rel for token in ("resolve", "subdomain", "nameserver", "hosted", "certificate", "registered", "technology", "dns", "asn", "ip_")):
+        return "infrastructure"
+    if any(token in rel for token in ("package", "repository", "developer", "published", "application", "app_")):
+        return "application_developer"
+    if any(token in rel for token in ("evidence", "source", "cited", "observed_in", "derived_from", "supported_by")):
+        return "evidence"
+    if any(token in rel for token in ("inferred", "candidate", "contradict", "analyst", "assert")):
+        return "analytical"
+    return "other"
+
+
+def aggregate_relationships(edges: list[dict], investigation_id: int | str, *, group_by_family: bool = False) -> list[dict]:
+    """Build display-only bundles; family bundles retain an explicit exact-type breakdown."""
+    groups: dict[tuple[str, str, str, str, str], list[dict]] = defaultdict(list)
+    for edge in edges:
+        data = edge.get("data") or {}
+        rel_type = str(data.get("relationshipType") or edge.get("label") or "unknown").strip()
+        family = str(data.get("relationshipFamily") or relationship_family(rel_type))
+        direction = str(data.get("direction") or "directed")
+        type_key = "*" if group_by_family else rel_type
+        groups[(str(edge["source"]), str(edge["target"]), direction, family, type_key)].append(edge)
+
+    output = []
+    for (source, target, direction, family, group_type), members in groups.items():
+        rel_type = family if group_type == "*" else group_type
+        seed = f"{investigation_id}|{source}|{target}|{direction}|{family}|{group_type}"
+        digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+        confidences = [float((member.get("data") or {}).get("confidence") or 0.0) for member in members]
+        verifications: dict[str, int] = {}
+        type_breakdown: dict[str, int] = {}
+        provenance_ids: set[str] = set()
+        evidence_ids: set[int] = set()
+        for member in members:
+            data = member.get("data") or {}
+            verification = str(data.get("verificationStatus") or "unknown")
+            verifications[verification] = verifications.get(verification, 0) + 1
+            member_type = str(data.get("relationshipType") or member.get("label") or "unknown")
+            type_breakdown[member_type] = type_breakdown.get(member_type, 0) + 1
+            provenance_ids.update(str(value) for value in data.get("sourceIds", []) if value)
+            evidence_ids.update(int(value) for value in data.get("evidenceIds", []) if str(value).isdigit())
+        first_seen = [str((m.get("data") or {}).get("firstSeen")) for m in members if (m.get("data") or {}).get("firstSeen")]
+        last_seen = [str((m.get("data") or {}).get("lastSeen")) for m in members if (m.get("data") or {}).get("lastSeen")]
+        output.append({
+            "id": f"bundle-{digest}", "source": source, "target": target, "direction": direction,
+            "relationshipFamily": family, "relationshipType": rel_type,
+            "memberRelationshipIds": [str((m.get("data") or {}).get("relationshipId") or m["id"]) for m in members],
+            "count": len(members), "typeBreakdown": type_breakdown,
+            "evidenceCount": len(evidence_ids), "distinctProvenanceSourceIds": len(provenance_ids),
+            # Source IDs are provenance labels, not proof of independent corroboration.
+            "independentSourceCount": None,
+            "confidenceDistribution": {
+                "min": round(min(confidences), 4), "max": round(max(confidences), 4),
+                "mean": round(sum(confidences) / len(confidences), 4), "values": confidences,
+            },
+            "verificationBreakdown": verifications,
+            "firstSeen": min(first_seen) if first_seen else None,
+            "lastSeen": max(last_seen) if last_seen else None,
+            "members": members,
+        })
+    return sorted(output, key=lambda item: (item["source"], item["target"], item["relationshipFamily"], item["relationshipType"]))
+
+
+def _brandes_betweenness(node_ids: list[str], adj: dict[str, set[str]], *, max_sources: int = 64) -> tuple[dict[str, float], int, bool]:
+    """Unweighted undirected Brandes; deterministically sample sources above max_sources."""
     cb = {v: 0.0 for v in node_ids}
     if len(node_ids) < 3:
-        return cb
-    for s in node_ids:
+        return cb, len(node_ids), False
+    source_count = min(len(node_ids), max_sources)
+    if source_count == len(node_ids):
+        sources = node_ids
+    else:
+        # Evenly spaced deterministic sample, reproducible across requests.
+        sources = [node_ids[(i * len(node_ids)) // source_count] for i in range(source_count)]
+    for s in sources:
         stack: list[str] = []
         pred: dict[str, list[str]] = {w: [] for w in node_ids}
         sigma: dict[str, float] = {w: 0.0 for w in node_ids}
@@ -64,8 +141,8 @@ def _brandes_betweenness(node_ids: list[str], adj: dict[str, set[str]]) -> dict[
             if w != s:
                 cb[w] += delta[w]
     n = len(node_ids)
-    norm = 1.0 / ((n - 1) * (n - 2)) if n > 2 else 1.0
-    return {k: round(v * norm, 4) for k, v in cb.items()}
+    norm = (len(node_ids) / source_count) / ((n - 1) * (n - 2)) if n > 2 else 1.0
+    return {k: round(v * norm, 4) for k, v in cb.items()}, source_count, source_count < n
 
 
 def _connected_components(node_ids: list[str], adj: dict[str, set[str]]) -> list[list[str]]:
@@ -93,115 +170,147 @@ def compute_graph_metrics(nodes: list[dict], edges: list[dict]) -> dict:
     node_ids = [n["id"] for n in nodes]
     node_map = {n["id"]: n for n in nodes}
     adj: dict[str, set[str]] = {nid: set() for nid in node_ids}
-    for e in edges:
-        s, t = e["source"], e["target"]
-        if s in adj and t in adj and s != t:
-            adj[s].add(t)
-            adj[t].add(s)
+    undirected_pairs: set[tuple[str, str]] = set()
+    directed_pairs: set[tuple[str, str]] = set()
+    valid_records = 0
+    for edge in edges:
+        source, target = str(edge["source"]), str(edge["target"])
+        if source not in adj or target not in adj or source == target:
+            continue
+        valid_records += 1
+        directed_pairs.add((source, target))
+        undirected_pairs.add(tuple(sorted((source, target))))
+        adj[source].add(target)
+        adj[target].add(source)
 
     n = len(node_ids)
     degrees = {nid: len(adj[nid]) for nid in node_ids}
-    betweenness = _brandes_betweenness(node_ids, adj)
+    betweenness, betweenness_sources, betweenness_approximate = _brandes_betweenness(node_ids, adj)
     components = _connected_components(node_ids, adj)
     orphans = [
-        {"id": nid, "label": node_map[nid]["data"]["label"], "type": node_map[nid]["data"]["entityType"]}
-        for nid in node_ids
-        if degrees[nid] == 0
+        {"id": nid, "label": node_map[nid].get("data", {}).get("label", nid),
+         "type": node_map[nid].get("data", {}).get("entityType", "unknown")}
+        for nid in node_ids if degrees[nid] == 0
     ]
-    possible_edges = n * (n - 1) / 2 if n > 1 else 1
-    density = round(len(edges) / possible_edges, 4) if n > 1 else 0.0
+    possible_undirected = n * (n - 1) / 2
+    possible_directed = n * (n - 1)
+    undirected_density = len(undirected_pairs) / possible_undirected if possible_undirected else 0.0
+    directed_density = len(directed_pairs) / possible_directed if possible_directed else 0.0
 
     top_degree = [
-        {"id": nid, "label": node_map[nid]["data"]["label"], "type": node_map[nid]["data"]["entityType"], "degree": deg}
-        for nid, deg in sorted(degrees.items(), key=lambda x: (-x[1], x[0]))[:8]
-        if deg > 0
+        {"id": nid, "label": node_map[nid].get("data", {}).get("label", nid),
+         "type": node_map[nid].get("data", {}).get("entityType", "unknown"), "degree": degree}
+        for nid, degree in sorted(degrees.items(), key=lambda item: (-item[1], item[0]))[:8] if degree > 0
     ]
     bridges = [
-        {"id": nid, "label": node_map[nid]["data"]["label"], "type": node_map[nid]["data"]["entityType"], "betweenness": bc}
-        for nid, bc in sorted(betweenness.items(), key=lambda x: (-x[1], x[0]))[:6]
-        if bc > 0
+        {"id": nid, "label": node_map[nid].get("data", {}).get("label", nid),
+         "type": node_map[nid].get("data", {}).get("entityType", "unknown"), "betweenness": score}
+        for nid, score in sorted(betweenness.items(), key=lambda item: (-item[1], item[0]))[:6] if score > 0
     ]
-
-    # Simple cluster communities by semantic category + component
     communities: list[dict] = []
-    for idx, comp in enumerate(components[:10]):
-        types_present = sorted({str(node_map[nid]["data"]["entityType"]) for nid in comp})
-        communities.append({
-            "cluster_id": f"cluster-{idx + 1}",
-            "size": len(comp),
-            "node_ids": comp,
-            "entity_types": types_present,
-        })
+    for idx, component in enumerate(components[:10]):
+        types_present = sorted({str(node_map[nid].get("data", {}).get("entityType", "unknown")) for nid in component})
+        communities.append({"cluster_id": f"cluster-{idx + 1}", "size": len(component),
+                            "node_ids": component, "entity_types": types_present,
+                            "algorithm": "connected_components_by_entity_type_summary"})
 
     return {
         "node_count": n,
-        "edge_count": len(edges),
-        "density": density,
+        "edge_count": valid_records,
+        "relationship_record_count": len(edges),
+        "unique_undirected_node_pairs": len(undirected_pairs),
+        "unique_directed_connections": len(directed_pairs),
+        "parallel_relationship_records": max(0, valid_records - len(directed_pairs)),
+        "density": round(min(1.0, undirected_density), 6),
+        "undirected_density": round(min(1.0, undirected_density), 6),
+        "directed_density": round(min(1.0, directed_density), 6),
+        "density_semantics": "Unique non-self node pairs; parallel relationship records do not increase density.",
         "connected_components": len(components),
-        "orphan_count": len(orphans),
-        "orphans": orphans[:20],
-        "top_degree_hubs": top_degree,
-        "bridge_entities": bridges,
-        "communities": communities,
-        "degrees": degrees,
-        "betweenness": betweenness,
+        "orphan_count": len(orphans), "orphans": orphans[:20],
+        "top_degree_hubs": top_degree, "bridge_entities": bridges, "communities": communities,
+        "degrees": degrees, "betweenness": betweenness,
+        "betweenness_algorithm": "unweighted_undirected_brandes", "betweenness_approximate": betweenness_approximate,
+        "betweenness_sources_used": betweenness_sources,
     }
 
 
-def find_shortest_path(db: Session, investigation: Investigation, source_id: int, target_id: int) -> dict:
+def find_shortest_path(
+    db: Session, investigation: Investigation, source_id: int, target_id: int, *,
+    directed: bool = False, relationship_types: list[str] | None = None,
+    verification_status: str | None = None, min_confidence: float = 0.0,
+    max_hops: int = 12,
+) -> dict:
     entities = db.query(Entity).filter_by(investigation_id=investigation.id).all()
     relationships = db.query(Relationship).filter_by(investigation_id=investigation.id).all()
-    ent_map = {e.id: e for e in entities}
+    ent_map = {entity.id: entity for entity in entities}
+    settings = {"directed": directed, "relationship_types": relationship_types or [],
+                "verification_status": verification_status, "min_confidence": min_confidence,
+                "max_hops": max_hops}
     if source_id not in ent_map or target_id not in ent_map:
-        return {"found": False, "reason": "Source or target entity not found in this investigation", "nodes": [], "edges": []}
+        return {"found": False, "reason": "Source or target entity not found in this investigation", "nodes": [], "edges": [], "settings": settings}
     if source_id == target_id:
-        e = ent_map[source_id]
-        return {"found": True, "length": 0, "nodes": [{"id": e.id, "value": e.value, "type": e.entity_type}], "edges": []}
+        entity = ent_map[source_id]
+        return {"found": True, "length": 0, "nodes": [{"id": entity.id, "value": entity.value, "type": entity.entity_type}], "edges": [], "settings": settings}
 
-    adj: dict[int, list[tuple[int, Relationship]]] = {e.id: [] for e in entities}
-    for r in relationships:
-        if r.source_entity_id in adj and r.target_entity_id in adj:
-            adj[r.source_entity_id].append((r.target_entity_id, r))
-            adj[r.target_entity_id].append((r.source_entity_id, r))
+    allowed_types = set(relationship_types or [])
+    adjacency: dict[int, list[tuple[int, Relationship]]] = {entity.id: [] for entity in entities}
+    for relation in relationships:
+        if relation.confidence < min_confidence:
+            continue
+        if allowed_types and relation.relationship_type not in allowed_types:
+            continue
+        if verification_status and relation.verification_status != verification_status:
+            continue
+        if relation.source_entity_id not in adjacency or relation.target_entity_id not in adjacency:
+            continue
+        adjacency[relation.source_entity_id].append((relation.target_entity_id, relation))
+        if not directed:
+            adjacency[relation.target_entity_id].append((relation.source_entity_id, relation))
 
-    q = deque([source_id])
+    queue = deque([source_id])
     parent: dict[int, tuple[int, Relationship] | None] = {source_id: None}
-    while q:
-        cur = q.popleft()
-        if cur == target_id:
+    depth = {source_id: 0}
+    while queue:
+        current = queue.popleft()
+        if current == target_id:
             break
-        for nxt, rel in adj.get(cur, []):
-            if nxt not in parent:
-                parent[nxt] = (cur, rel)
-                q.append(nxt)
+        if depth[current] >= max_hops:
+            continue
+        for neighbor, relation in adjacency.get(current, []):
+            if neighbor not in parent:
+                parent[neighbor] = (current, relation)
+                depth[neighbor] = depth[current] + 1
+                queue.append(neighbor)
 
     if target_id not in parent:
-        return {"found": False, "reason": "No relationship path connects these entities yet", "nodes": [], "edges": []}
+        reason = "No relationship path satisfies the selected direction and filters within the hop limit"
+        return {"found": False, "reason": reason, "nodes": [], "edges": [], "settings": settings}
 
     path_nodes = []
     path_edges = []
-    cur = target_id
-    while cur is not None:
-        e = ent_map[cur]
-        path_nodes.append({"id": e.id, "value": e.value, "label": e.label or e.value, "type": e.entity_type})
-        step = parent[cur]
+    current_id: int | None = target_id
+    while current_id is not None:
+        entity = ent_map[current_id]
+        path_nodes.append({"id": entity.id, "value": entity.value, "label": entity.label or entity.value, "type": entity.entity_type})
+        step = parent[current_id]
         if step is None:
             break
-        prev_id, rel = step
+        previous_id, relation = step
         path_edges.append({
-            "id": rel.id,
-            "source_id": rel.source_entity_id,
-            "target_id": rel.target_entity_id,
-            "type": rel.relationship_type,
-            "confidence": rel.confidence,
-            "explanation": rel.explanation,
-            "evidence_ids": _safe_list(rel.evidence_ids_json),
+            "id": relation.id, "source_id": relation.source_entity_id,
+            "target_id": relation.target_entity_id, "type": relation.relationship_type,
+            "direction": "source_to_target", "confidence": relation.confidence,
+            "verification_status": relation.verification_status, "is_inferred": relation.is_inferred,
+            "collection_source": relation.collection_source,
+            "first_seen": relation.first_seen.isoformat() if relation.first_seen else None,
+            "last_seen": relation.last_seen.isoformat() if relation.last_seen else None,
+            "explanation": relation.explanation, "evidence_ids": _safe_list(relation.evidence_ids_json),
         })
-        cur = prev_id
+        current_id = previous_id
 
     path_nodes.reverse()
     path_edges.reverse()
-    return {"found": True, "length": len(path_edges), "nodes": path_nodes, "edges": path_edges}
+    return {"found": True, "length": len(path_edges), "nodes": path_nodes, "edges": path_edges, "settings": settings}
 
 
 def build_filtered_graph(
@@ -214,6 +323,11 @@ def build_filtered_graph(
     entity_types: list[str] | None = None,
     source_module: str | None = None,
     verification_status: str | None = None,
+    relationship_types: list[str] | None = None,
+    relationship_families: list[str] | None = None,
+    focus_entity_id: int | None = None,
+    neighbor_depth: int = 1,
+    focus_direction: str = "both",
     limit: int = 250,
     offset: int = 0,
 ) -> dict:
@@ -223,23 +337,87 @@ def build_filtered_graph(
     ev_by_id = {ev.id: ev for ev in evidence_rows}
 
     filtered_entities = []
-    for e in entities:
-        if e.confidence < min_confidence:
+    for entity in entities:
+        if entity.confidence < min_confidence:
             continue
-        if entity_types and e.entity_type not in entity_types:
+        if entity_types and entity.entity_type not in entity_types:
             continue
-        if mode == "infrastructure" and e.entity_type not in INFRA_TYPES:
+        if mode == "infrastructure" and entity.entity_type not in INFRA_TYPES:
             continue
-        if mode == "identity" and e.entity_type not in IDENTITY_TYPES:
+        if mode == "identity" and entity.entity_type not in IDENTITY_TYPES:
             continue
-        edata = _safe_json(e.data_json)
-        if source_module and source_module not in (edata.get("_sources") or []):
+        entity_data = _safe_json(entity.data_json)
+        if source_module and source_module not in (entity_data.get("_sources") or []):
             continue
-        filtered_entities.append(e)
+        filtered_entities.append(entity)
+
+    eligible_entity_ids = {entity.id for entity in filtered_entities}
+    base_relationships = []
+    for relation in relationships:
+        if relation.source_entity_id not in eligible_entity_ids or relation.target_entity_id not in eligible_entity_ids:
+            continue
+        if relation.confidence < min_confidence:
+            continue
+        if verification_status and relation.verification_status != verification_status:
+            continue
+        if source_module and relation.collection_source and relation.collection_source != source_module:
+            continue
+        base_relationships.append(relation)
+
+    focus_edge_ids: set[int] | None = None
+    if focus_entity_id is not None:
+        if focus_entity_id not in eligible_entity_ids:
+            filtered_entities = []
+            eligible_entity_ids = set()
+            focus_edge_ids = set()
+        else:
+            depth_by_id = {focus_entity_id: 0}
+            queue = deque([focus_entity_id])
+            focus_edge_ids = set()
+            while queue:
+                current = queue.popleft()
+                if depth_by_id[current] >= neighbor_depth:
+                    continue
+                for relation in base_relationships:
+                    if focus_direction in {"both", "outgoing"} and relation.source_entity_id == current:
+                        neighbor = relation.target_entity_id
+                    elif focus_direction in {"both", "incoming"} and relation.target_entity_id == current:
+                        neighbor = relation.source_entity_id
+                    else:
+                        continue
+                    focus_edge_ids.add(relation.id)
+                    if neighbor not in depth_by_id:
+                        depth_by_id[neighbor] = depth_by_id[current] + 1
+                        queue.append(neighbor)
+            eligible_entity_ids = set(depth_by_id)
+            filtered_entities = [entity for entity in filtered_entities if entity.id in eligible_entity_ids]
+
+    focused_relationships = [relation for relation in base_relationships
+                             if relation.source_entity_id in eligible_entity_ids
+                             and relation.target_entity_id in eligible_entity_ids
+                             and (focus_edge_ids is None or relation.id in focus_edge_ids)]
+    relationship_type_facets: dict[str, int] = {}
+    relationship_family_facets: dict[str, int] = {}
+    for relation in focused_relationships:
+        relationship_type_facets[relation.relationship_type] = relationship_type_facets.get(relation.relationship_type, 0) + 1
+        family = relationship_family(relation.relationship_type)
+        relationship_family_facets[family] = relationship_family_facets.get(family, 0) + 1
+
+    selected_types = set(relationship_types or [])
+    selected_families = set(relationship_families or [])
+    filtered_relationships = [relation for relation in focused_relationships
+                              if (not selected_types or relation.relationship_type in selected_types)
+                              and (not selected_families or relationship_family(relation.relationship_type) in selected_families)]
 
     total_entities = len(filtered_entities)
     paged_entities = filtered_entities[offset: offset + limit]
-    allowed_ids = {e.id for e in paged_entities}
+    allowed_ids = {entity.id for entity in paged_entities}
+    loaded_relationships = [relation for relation in filtered_relationships
+                            if relation.source_entity_id in allowed_ids and relation.target_entity_id in allowed_ids]
+    omitted_relationship_count = len(filtered_relationships) - len(loaded_relationships)
+    entity_type_facets: dict[str, int] = {}
+    for entity in filtered_entities:
+        entity_type_facets[entity.entity_type] = entity_type_facets.get(entity.entity_type, 0) + 1
 
     nodes = []
     entity_id_by_norm: dict[str, str] = {}
@@ -266,18 +444,12 @@ def build_filtered_graph(
         })
 
     edges = []
-    for r in relationships:
-        if r.source_entity_id not in allowed_ids or r.target_entity_id not in allowed_ids:
-            continue
-        if r.confidence < min_confidence:
-            continue
-        if verification_status and r.verification_status != verification_status:
-            continue
-        if source_module and r.collection_source and r.collection_source != source_module:
-            continue
+    for r in loaded_relationships:
         ev_ids = _safe_list(r.evidence_ids_json)
-        ev_sources = [ev_by_id[eid].source_name for eid in ev_ids if eid in ev_by_id]
-        rprob = probability_assessment(r.confidence, source_count=max(1, len(ev_sources)), verification_status=r.verification_status or "directly_observed")
+        linked_evidence = [ev_by_id[eid] for eid in ev_ids if eid in ev_by_id]
+        ev_sources = [ev.source_name for ev in linked_evidence]
+        ev_source_ids = [ev.source_id or ev.module_id for ev in linked_evidence]
+        rprob = probability_assessment(r.confidence, source_count=max(1, len(set(ev_source_ids))), verification_status=r.verification_status or "directly_observed")
         edges.append({
             "id": f"r{r.id}",
             "source": str(r.source_entity_id),
@@ -287,6 +459,9 @@ def build_filtered_graph(
             "data": {
                 "relationshipId": r.id,
                 "relationshipType": r.relationship_type,
+                "relationshipFamily": relationship_family(r.relationship_type),
+                "direction": "directed",
+                "collectionSource": r.collection_source,
                 "explanation": r.explanation,
                 "confidence": r.confidence,
                 "probabilityLevel": rprob["probability_level"],
@@ -296,6 +471,12 @@ def build_filtered_graph(
                 "isInferred": r.is_inferred,
                 "evidenceIds": ev_ids,
                 "sources": list(dict.fromkeys(ev_sources)),
+                "sourceIds": list(dict.fromkeys(ev_source_ids)),
+                "evidenceProvenance": [{"id": ev.id, "module_id": ev.module_id, "source_id": ev.source_id,
+                                        "source_name": ev.source_name, "source_url": ev.source_url,
+                                        "collected_at": ev.collected_at.isoformat() if ev.collected_at else None,
+                                        "publication_at": ev.publication_at.isoformat() if ev.publication_at else None,
+                                        "verification_status": ev.verification_status} for ev in linked_evidence],
                 "firstSeen": r.first_seen.isoformat() if r.first_seen else None,
                 "lastSeen": r.last_seen.isoformat() if r.last_seen else None,
             },
@@ -362,9 +543,26 @@ def build_filtered_graph(
     return {
         "nodes": nodes,
         "edges": edges,
+        "relationship_bundles": aggregate_relationships(edges, investigation.id),
+        "relationship_family_bundles": aggregate_relationships(edges, investigation.id, group_by_family=True),
+        "facets": {
+            "entity_types": [{"value": key, "count": value} for key, value in sorted(entity_type_facets.items())],
+            "relationship_types": [{"value": key, "count": value} for key, value in sorted(relationship_type_facets.items())],
+            "relationship_families": [{"value": key, "count": value} for key, value in sorted(relationship_family_facets.items())],
+        },
         "correlations": corr,
         "metrics": metrics,
-        "pagination": {"total_entities": total_entities, "limit": limit, "offset": offset, "has_more": offset + limit < total_entities},
+        "pagination": {
+            "total_entities": total_entities, "limit": limit, "offset": offset,
+            "has_more": offset + limit < total_entities,
+            "eligible_relationships": len(filtered_relationships),
+            "loaded_relationships": len([edge for edge in edges if (edge.get("data") or {}).get("relationshipId") is not None]),
+            "omitted_relationships_due_to_node_page": omitted_relationship_count,
+            "all_relationships_loaded": omitted_relationship_count == 0,
+        },
+        "focus": {"entity_id": focus_entity_id, "neighbor_depth": neighbor_depth if focus_entity_id else None,
+                  "direction": focus_direction if focus_entity_id else None,
+                  "visible_entity_ids": sorted(eligible_entity_ids) if focus_entity_id else None},
         "mode": mode,
     }
 
