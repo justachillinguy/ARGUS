@@ -1,0 +1,70 @@
+# First release preparation and operator runbook
+
+**Status: preparation only; ARGUS is not approved for `v1.0.0` or public production release.** The first-release audit remains the source of record: [`FIRST_RELEASE_AUDIT.md`](FIRST_RELEASE_AUDIT.md). This document does not authorize a tag, GitHub Release, deployment, or legal statement. No release/tag automation is configured to publish anything.
+
+## Current support scope
+
+ARGUS is a local-first FastAPI/React application with SQLAlchemy persistence, passive public-source collectors, evidence/analysis/reporting workflows, and an optional PostgreSQL deployment. The task runner is in-process and collector work may block; do not horizontally scale API processes or advertise a durable independent worker. Optional external search, AI and provider integrations carry their own terms, availability, privacy and rate limits. Use only targets and data for which you have authorization.
+
+## Before any candidate build
+
+1. **Legal/provenance gate:** replace the placeholder in root `LICENSE` only after the actual rights holder(s) confirm ownership and grant the intended MIT license; verify all contributors' rights. Review the complete source and generated-container notice set, including LGPL psycopg packaging. Keep the optional separately deployed SearXNG service clearly separate and comply with its AGPL-3.0 source/notice terms. Obtain qualified legal review; this repository is not legal advice.
+2. **Security gate:** close remaining P0/P1 audit findings, including authentication abuse protection, URL-token exposure, authorization coverage, provider egress, database migration and recovery, errors/logging, and storage retention. Production configuration now rejects the known placeholder/short signing key, wildcard trusted hosts/CORS, known bootstrap, non-HTTPS CORS, and token lifetimes outside 5–120 minutes. It does not establish secret entropy, manage rotation, provide rate limits, or validate external infrastructure.
+3. **Dependency gate:** update source ranges and both Python locks intentionally; validate the exact resolved production graph, native dependencies, licenses/notices, and vulnerability advisories. Check frontend lock with `npm ci`/`npm audit`; check Python lock with `pip-audit -r backend/requirements.lock`. Review scanner output rather than suppressing it.
+4. **Operations gate:** build and run the Docker image with the required trusted host/CORS/TLS configuration; exercise PostgreSQL migrations, restart/recovery, upload persistence, full backup/restore, reverse-proxy SSE and logs, resource limits, and rollback from the previous supported release. Docker, PostgreSQL, restore and browser workflows were not validated in this environment.
+5. **Product quality gate:** run backend/frontend tests and TypeScript/build, keyboard and screen-reader review, automated accessibility checks, real device/browser coverage (320px through desktop), and a performance budget on production bundles. Confirm no false service/feature claims remain.
+6. **Documentation gate:** reconcile `README.md`, `CHANGELOG.md`, `DEVELOPMENT_STATUS.md`, `SECURITY.md`, support policy, data retention, deployment/restore instructions, required environment variables, version values, and all known limitations.
+7. **Approval gate:** obtain explicit maintainer authorization for creating a tag/release. This task has not received that authorization. Confirm branch, clean checkout, reviewed commit, release notes, artifacts, SBOM/notice files, and rollback plan immediately before authorization.
+
+## Reproducible checks
+
+Run from a clean checkout, using Python 3.11 and Node.js `^20.19.0 || >=22.12.0`:
+
+```sh
+cd backend
+python -m pip install --require-hashes -r requirements-dev.lock
+python -m compileall -q app tests
+pytest -q
+python -m pip install pip-audit
+pip-audit -r requirements.lock
+
+cd ../frontend
+npm ci
+npm audit
+npm test
+npm run build
+```
+
+The proposed workflow is preserved at `ci/github-actions-ci.yml.template`. It is **not an active GitHub Actions workflow**: the connected GitHub App lacks permission to create `.github/workflows/*`. A maintainer must enable the repository workflow permission and install the template before CI can run. No CI run is claimed. Once enabled, the template checks tests/audits/builds and builds a local Docker image; it does not push images, create tags, publish GitHub releases, deploy, or claim that the outstanding operational/legal gates have passed. Dependency updates require regenerating the lock files using pip-tools (currently 7.7.0) with `--generate-hashes --allow-unsafe`; both are tied to Python 3.11. Review the generated diff. Frontend locks are committed `package-lock.json` and installed with npm ci.
+
+## Production configuration
+
+For Compose, copy root `.env.example` to `.env`, replace every `REPLACE_ME`, set a unique randomly generated 64-hex-character `SECRET_KEY` and strong database password, and configure `TRUSTED_HOSTS` as a comma-separated list of public hostnames behind your TLS reverse proxy. `CORS_ORIGINS` must be explicit HTTPS origins (it may be empty for same-origin deployments). Compose also adds localhost/loopback hosts for its internal health probe. Do not expose port 8000 directly to the public Internet. Terminate TLS at a trusted reverse proxy, restrict direct network access to the app/database, protect `.env`, persistent volumes and backups, and verify logs do not capture query-string tokens.
+
+Example secret generation (store the outputs in a secrets manager, not shell history or source control):
+
+```sh
+openssl rand -hex 32
+openssl rand -base64 36
+```
+
+Compose uses PostgreSQL and requires `POSTGRES_PASSWORD`, `SECRET_KEY`, and `TRUSTED_HOSTS`. Its database URL interpolation assumes a password safe for URL userinfo; if using reserved URL characters, configure a correctly URL-encoded connection string through a deployment secret mechanism and test it. `ARGUS_BOOTSTRAP_DEFAULT_ADMIN` must stay false in production. Prefer first-user registration only over any default credentials.
+
+```sh
+docker compose config
+docker compose build --pull
+docker compose up -d
+docker compose ps
+```
+
+These commands are a planned operator procedure, **not evidence of a tested deployment**. Check `GET /api/health` as a process liveness endpoint, not a full readiness/backup/worker status assertion. Compose ports bind to loopback; an operator-managed TLS proxy and restrictive firewall are still required.
+
+## Backups, migration and rollback
+
+The persisted application data includes the PostgreSQL database plus the `argus-data` volume (uploads and local persistent files). Investigation export/import is not a full backup. Before production use, operators must establish encrypted off-host snapshots for both database and file volume, retention and access policy, then demonstrate a restore to an isolated environment and verify the restored data and uploaded media. Schedule a consistent DB+file snapshot or maintenance window; database-only dumps may not match referenced uploads. The project currently ships no tested one-command full backup/restore automation; do not claim point-in-time recovery or a tested RPO/RTO.
+
+Before schema-affecting upgrades, take and verify a full backup. The app performs startup schema initialization/migration; migration history, rollback and concurrent-startup behavior are not yet maturely verified. Do not assume an application rollback can reverse schema changes. Restore the paired pre-upgrade backup in an isolated system if rollback is needed, and preserve the failed deployment evidence for investigation.
+
+## Release artifacts (when separately authorized)
+
+Only after all gates are closed and explicit approval is recorded, maintainers may create a signed version tag and GitHub Release using the actual approved commit, finalized MIT holder line, release notes, current notices, source archive and checksums. Verify the archive excludes secrets, local data and build artifacts; attach software bill of materials and build provenance where supported. These actions are deliberately manual and are not performed by the CI workflow.

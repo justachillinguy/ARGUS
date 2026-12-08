@@ -14,18 +14,31 @@ services:
       timeout: 5s
       retries: 20
 
+  argus-data-permissions:
+    build: .
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["if [ ! -e /app/backend/data/.argus-owner-10001 ]; then chown -R 10001:10001 /app/backend/data && touch /app/backend/data/.argus-owner-10001 && chown 10001:10001 /app/backend/data/.argus-owner-10001; fi"]
+    restart: "no"
+    volumes:
+      - argus-data:/app/backend/data
+
   argus:
     build: .
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      argus-data-permissions:
+        condition: service_completed_successfully
     environment:
       ENVIRONMENT: production
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in your .env file}
       ARGUS_BOOTSTRAP_DEFAULT_ADMIN: ${ARGUS_BOOTSTRAP_DEFAULT_ADMIN:-false}
       DATABASE_URL: postgresql+psycopg://argus:${POSTGRES_PASSWORD}@db:5432/argus
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set TRUSTED_HOSTS to the public hostname(s) served by your trusted reverse proxy},localhost,127.0.0.1
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-60}
       SEARXNG_URL: ${SEARXNG_URL:-}
       SEARXNG_ALLOW_PRIVATE_NETWORK: ${SEARXNG_ALLOW_PRIVATE_NETWORK:-false}
       OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}

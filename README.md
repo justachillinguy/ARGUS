@@ -20,7 +20,7 @@ Detailed Android instructions: [`docs/TERMUX.md`](docs/TERMUX.md).
 
 ## Desktop development
 
-Requirements: Python 3.11+, Node.js 20+, npm.
+Requirements: Python 3.11, Node.js `^20.19.0 || >=22.12.0`, npm. This repository is still in pre-release preparation; see [`docs/FIRST_RELEASE_AUDIT.md`](docs/FIRST_RELEASE_AUDIT.md) and [`docs/RELEASE.md`](docs/RELEASE.md) before any production deployment. Root `LICENSE` is an MIT template with a copyright-holder placeholder that must be resolved before public distribution; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ```bash
 # Backend
@@ -28,13 +28,13 @@ cd backend
 python -m venv .venv
 # Linux/macOS: source .venv/bin/activate
 # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install --require-hashes -r requirements-dev.lock
 cp .env.example .env
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 # In another terminal
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -46,11 +46,13 @@ Docker is optional and is not required for Termux. For a local PostgreSQL deploy
 
 ```bash
 cp .env.example .env
-# Set SECRET_KEY and POSTGRES_PASSWORD in .env to unique strong values.
+# Replace all REPLACE_ME values; set TRUSTED_HOSTS to your proxy's public hostnames,
+# set CORS_ORIGINS to explicit HTTPS origins (or empty for same-origin), and configure TLS.
+docker compose config
 docker compose up --build -d
 ```
 
-The Compose deployment binds the application to `127.0.0.1:8000`. Configure TLS at a trusted reverse proxy before any remote access. The current task runner remains in-process; do not horizontally scale this baseline.
+Compose requires a unique `SECRET_KEY`, strong `POSTGRES_PASSWORD`, and explicit `TRUSTED_HOSTS`; production startup rejects placeholder secrets, wildcard hosts/CORS, default admin bootstrap, insecure CORS and long token lifetimes. The Compose deployment binds the application to `127.0.0.1:8000`; configure TLS at a trusted reverse proxy before any remote access. Docker/PostgreSQL production behavior and backup/restore remain unverified in this environment. The current task runner remains in-process; do not horizontally scale this baseline. See [`docs/RELEASE.md`](docs/RELEASE.md) for honest limits and the planned operator procedure.
 
 ## What's implemented
 

@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import './username-workbench.css'
 import './contextual-dorks.css'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api, getToken, setToken, User } from './lib/api'
 import { useAuth } from './store/auth'
 import { Layout } from './components/Layout'
-import { AuthPage } from './pages/AuthPage'
-import { PasswordChangePage } from './pages/PasswordChangePage'
-import { DashboardPage } from './pages/DashboardPage'
-import { InvestigationsPage } from './pages/InvestigationsPage'
-import { WorkspacePage } from './pages/WorkspacePage'
-import { GraphPage } from './pages/GraphPage'
-import { ModulesPage } from './pages/ModulesPage'
-import { AnalystPage } from './pages/AnalystPage'
-import { IntelligencePage } from './pages/IntelligencePage'
-import { DorksPage } from './pages/DorksPage'
-import { UsernameWorkbenchPage } from './pages/UsernameWorkbenchPage'
-import { ProviderScoutPage } from './pages/ProviderScoutPage'
-import { SearchFabricPage } from './pages/SearchFabricPage'
-import { AuditPage, EntitiesPage, ReportsPage, SearchPage, SettingsPage, UsersPage } from './pages/UtilityPages'
+const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })))
+const PasswordChangePage = lazy(() => import('./pages/PasswordChangePage').then((module) => ({ default: module.PasswordChangePage })))
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
+const InvestigationsPage = lazy(() => import('./pages/InvestigationsPage').then((module) => ({ default: module.InvestigationsPage })))
+const WorkspacePage = lazy(() => import('./pages/WorkspacePage').then((module) => ({ default: module.WorkspacePage })))
+const GraphPage = lazy(() => import('./pages/GraphPage').then((module) => ({ default: module.GraphPage })))
+const ModulesPage = lazy(() => import('./pages/ModulesPage').then((module) => ({ default: module.ModulesPage })))
+const AnalystPage = lazy(() => import('./pages/AnalystPage').then((module) => ({ default: module.AnalystPage })))
+const IntelligencePage = lazy(() => import('./pages/IntelligencePage').then((module) => ({ default: module.IntelligencePage })))
+const DorksPage = lazy(() => import('./pages/DorksPage').then((module) => ({ default: module.DorksPage })))
+const UsernameWorkbenchPage = lazy(() => import('./pages/UsernameWorkbenchPage').then((module) => ({ default: module.UsernameWorkbenchPage })))
+const ProviderScoutPage = lazy(() => import('./pages/ProviderScoutPage').then((module) => ({ default: module.ProviderScoutPage })))
+const SearchFabricPage = lazy(() => import('./pages/SearchFabricPage').then((module) => ({ default: module.SearchFabricPage })))
+const AuditPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ default: module.AuditPage })))
+const EntitiesPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ default: module.EntitiesPage })))
+const ReportsPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ default: module.ReportsPage })))
+const SearchPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ default: module.SearchPage })))
+const SettingsPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ default: module.SettingsPage })))
+const UsersPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ default: module.UsersPage })))
 
 function Protected({ children }: { children: JSX.Element }) {
   const user = useAuth((state) => state.user)
@@ -37,7 +42,7 @@ export default function App() {
     api<User>('/api/v1/auth/me').then(setUser).catch(() => { setToken(null); setUser(null) }).finally(() => setChecking(false))
   }, [setUser])
   if (checking) return <div className="boot-screen"><div className="boot-mark">A</div><span>INITIALIZING ARGUS</span><div className="boot-line"/></div>
-  return <Routes>
+  return <Suspense fallback={<div className="boot-screen" role="status" aria-live="polite"><div className="boot-mark">A</div><span>LOADING WORKSPACE</span><div className="boot-line"/></div>}><Routes>
     <Route path="/login" element={<AuthPage/>}/>
     <Route path="/change-password" element={<Protected><PasswordChangePage/></Protected>}/>
     <Route path="/" element={<Protected><Layout><DashboardPage/></Layout></Protected>}/>
@@ -60,5 +65,5 @@ export default function App() {
     <Route path="/users" element={<Protected><Layout><UsersPage/></Layout></Protected>}/>
     <Route path="/audit" element={<Protected><Layout><AuditPage/></Layout></Protected>}/>
     <Route path="*" element={<Navigate to="/" replace/>}/>
-  </Routes>
+  </Routes></Suspense>
 }

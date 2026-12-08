@@ -53,18 +53,19 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="brand"><div className="brand-mark"><Command size={19} /></div><div><b>ARGUS</b><span>INTELLIGENCE PLATFORM</span></div></div>
     <div className="workspace-switch"><div className="workspace-symbol">A</div><div className="workspace-meta"><b>Personal workspace</b><span>Local instance</span></div><ChevronDown size={14} /></div>
     <div className="nav-label">WORKSPACE</div>
-    <nav>{nav.map(({ label, path, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} /><span>{label}</span></NavLink>)}</nav>
+    <nav aria-label="Workspace navigation">{nav.map(({ label, path, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} /><span>{label}</span></NavLink>)}</nav>
     <div className="nav-label nav-label-spaced">MANAGE</div>
-    <nav>{systemNav.map(({ label, path, icon: Icon }) => <NavLink key={path} to={path} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} /><span>{label}</span></NavLink>)}</nav>
-    <div className="sidebar-bottom"><div className="system-status"><span className="status-dot" /><span>Core services online</span><small>LOCAL</small></div><button className="user-card" onClick={logout}><div className="avatar">{initials}</div><div className="user-meta"><b>{user?.display_name || 'Analyst'}</b><span>{user?.role || 'analyst'}</span></div><LogOut size={15} /></button></div>
+    <nav aria-label="Management navigation">{systemNav.map(({ label, path, icon: Icon }) => <NavLink key={path} to={path} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} /><span>{label}</span></NavLink>)}</nav>
+    <div className="sidebar-bottom"><div className="system-status"><span className="status-dot status-neutral" /><span>Local instance</span><small>LOCAL</small></div><button className="user-card" onClick={logout}><div className="avatar">{initials}</div><div className="user-meta"><b>{user?.display_name || 'Analyst'}</b><span>{user?.role || 'analyst'}</span></div><LogOut size={15} /></button></div>
   </>
   return <div className="app-shell">
+    <a className="skip-link" href="#main-content">Skip to main content</a>
     {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
     <aside id="primary-navigation" className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>{sidebar}</aside>
-    <main className="main-area">
-      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
+    <main className="main-area" id="main-content" tabIndex={-1}>
+      <header className="topbar"><div className="mobile-brand"><button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19}/></button><span>ARGUS</span></div><div className="breadcrumb"><span>Workspace</span><i>/</i><b>{activeRouteLabel}</b></div><div className="top-actions"><form className="global-search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(search)}`) }}><Search size={15}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..."/><kbd>↵</kbd></form><button className="icon-btn" title="Notifications" aria-label="Notifications"><Bell size={17}/></button><div className="top-avatar">{initials}</div></div></header>
       <div className="page-content">{children}</div>
-      <footer className="footer"><span>ARGUS v0.1.0</span><span>Evidence-first intelligence · Local instance</span><span>Local documentation included</span></footer>
+      <footer className="footer"><span>ARGUS · local instance</span><span>Evidence-first intelligence · Local instance</span><span>Local documentation included</span></footer>
     </main>
   </div>
 }
