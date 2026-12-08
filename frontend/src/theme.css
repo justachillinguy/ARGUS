@@ -1,0 +1,53 @@
+/* ARGUS charcoal / crimson / silver component tokens. Semantic states retain
+   distinct success and caution colors rather than relying on color alone. */
+:root {
+  color-scheme: dark;
+  --argus-black: #090909;
+  --argus-charcoal: #141416;
+  --argus-raised: #1c1c1f;
+  --argus-line: #343438;
+  --argus-silver: #e4e4e7;
+  --argus-muted-silver: #a2a2a8;
+  --argus-crimson: #e34b5b;
+  --argus-crimson-soft: #f08b95;
+}
+
+body, .app-shell { background-color: var(--argus-black); color: var(--argus-silver); }
+.app-shell { background-image: radial-gradient(ellipse at 78% 0%, #4e15191c, transparent 36%); }
+.sidebar { background: #101011; border-color: #29292c; }
+.topbar { background-color: #101012ed; border-color: #29292c; }
+.brand-mark { background: linear-gradient(145deg, #271417, #171719); border-color: #60353a; box-shadow: 0 5px 25px #a91f311a; }
+.brand-mark img { display: block; width: 29px; height: 29px; }
+.workspace-symbol, .stat-icon, .health-icon, .quick-icon, .empty-icon, .result-icon, .report-icon, .scope-icon {
+  color: var(--argus-crimson-soft);
+  border-color: #60353a;
+  background: #251719;
+}
+.nav-link { color: #c0c0c5; }
+.nav-link svg { color: #919198; }
+.nav-link:hover { background: #211619; color: #f1e9ea; }
+.nav-link.active { background: linear-gradient(90deg, #3a171b, #251517); box-shadow: inset 2px 0 var(--argus-crimson); color: #fff0f1; }
+.nav-link.active svg { color: var(--argus-crimson-soft); }
+.btn-primary { background: linear-gradient(135deg, #b9263b, var(--argus-crimson)); box-shadow: 0 5px 16px #a61e3033; }
+.btn-primary:hover { filter: brightness(1.09); }
+.btn-secondary { background: #242426; border-color: #444448; color: #e2e2e5; }
+.btn-secondary:hover { background: #2d2d30; }
+.btn-danger { background: #401b23; border-color: #753642; color: #ffc0c8; }
+.text-link, .mini-link, .pivot-btn, .table-title:hover, .auth-switch button { color: #f18a95; }
+.card { background: linear-gradient(155deg, #171719, #111113); border-color: #2e2e32; }
+.global-search, .input, input, select, textarea { border-color: #3a3a3f; }
+:focus-visible { outline: 3px solid #f17885; outline-offset: 3px; box-shadow: 0 0 0 2px #090909; }
+.status-running, .status-pending { background: #262629; border-color: #515157; color: #e1e1e4; }
+.status-running .badge-dot, .status-pending .badge-dot { background: #c4c4c9; box-shadow: none; }
+.status-failed { background: #3a2028; border-color: #693146; color: #ffc0c8; }
+.status-neutral { color: #b9b9bf; }
+
+@media (max-width: 760px) {
+  .page-content { padding-bottom: max(30px, env(safe-area-inset-bottom)); }
+  .nav-link { min-height: 44px; }
+  .icon-btn, .btn, .workspace-tabs button { min-height: 42px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

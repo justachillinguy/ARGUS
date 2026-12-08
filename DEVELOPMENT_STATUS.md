@@ -2,7 +2,17 @@
 
 Last updated: 2026-12-07
 
-## ARGUS 5.1 incremental work (active branch `arena/9dd2c347-argus`, 2026-12-07)
+> **Current first-release readiness work:** branch `arena/1a648af4-argus` is under active audit. This document includes older, dated delivery notes from prior branch snapshots; those branch names, test counts, and dependency states are historical unless repeated below. The source of truth for release gates is [`docs/FIRST_RELEASE_AUDIT.md`](docs/FIRST_RELEASE_AUDIT.md).
+
+## Current first-release follow-up — 2026-12-07
+
+- Removed active GitHub Actions workflow definitions and the unused workflow template. No GitHub Actions are used; `scripts/check.sh` is the local/manual verification path.
+- Added Vercel native-Git configuration for static frontend output only and documented the separate persistent API, database, media and single-process worker requirements. No preview, production URL, or deployment is claimed.
+- Added individual investigation export, SHA-256 bundle integrity metadata/verification, bounded import size/record counts, image content/dimension/checksum validation, ID and uploaded-media filename remapping, and regression tests. This is not a complete database or user-account backup.
+- Added a project SVG mark/favicon and consolidated the README/install/Vercel/Termux documentation. Desktop platform installs and accessibility/browser behavior remain unverified.
+- Final local verification: backend **139 passed, 1 Starlette/httpx deprecation warning**; frontend **15 passed**; production build passed; `npm audit --audit-level=moderate` found 0 vulnerabilities; `pip-audit -r backend/requirements.lock` found no known vulnerabilities. Docker, live Vercel, browser E2E, accessibility, backup/restore, and live-provider verification remain undone. Full release gates are in `docs/FIRST_RELEASE_AUDIT.md`.
+
+## ARGUS 5.1 incremental work (historical snapshot: branch `arena/9dd2c347-argus`, 2026-12-07)
 
 The current working branch was based on `2685fc814c785038e416e0bd064d2709627be6e9`, the `origin/main` head at the beginning of this work. Existing application services and modes were preserved; this is a phased implementation, not a declaration that all ARGUS 5.1 scope is complete.
 

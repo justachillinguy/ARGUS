@@ -10,7 +10,7 @@ import secrets
 from typing import Any
 import uuid
 
-from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
@@ -53,7 +53,7 @@ from app.schemas import (
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.palantir_fusion import build_palantir_fusion_dossier
-from app.services.portability import export_investigations_bundle, import_investigations_bundle
+from app.services.portability import MAX_BUNDLE_BYTES, export_investigations_bundle, import_investigations_bundle
 from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
 )
@@ -985,26 +985,65 @@ def list_investigations(
     }
 
 
+def _export_bundle_response(bundle: dict[str, Any], filename: str) -> Response:
+    content = json.dumps(bundle, ensure_ascii=False, indent=2)
+    if len(content.encode("utf-8")) > MAX_BUNDLE_BYTES:
+        raise HTTPException(status_code=413, detail="Export exceeds the 50 MiB portability size limit")
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
+
+
 @app.get("/api/v1/investigations/export")
 def export_all_investigations(
     include_hidden: bool = Query(True),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    bundle = export_investigations_bundle(db, user.id, include_hidden=include_hidden)
-    return Response(
-        content=json.dumps(bundle, ensure_ascii=False, indent=2),
-        media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="argus-investigations-export.json"'},
-    )
+    try:
+        bundle = export_investigations_bundle(db, user.id, include_hidden=include_hidden)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _export_bundle_response(bundle, "argus-investigations-export.json")
 
 
-@app.post("/api/v1/investigations/import", status_code=201)
-def import_all_investigations(
-    payload: dict[str, Any] | list[Any] = Body(...),
+@app.get("/api/v1/investigations/{investigation_id}/export")
+def export_one_investigation(
+    investigation_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    try:
+        bundle = export_investigations_bundle(db, user.id, investigation_id=investigation_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not bundle["investigations"]:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    return _export_bundle_response(bundle, f"argus-investigation-{investigation_id}.json")
+
+
+@app.post("/api/v1/investigations/import", status_code=201)
+async def import_all_investigations(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > MAX_BUNDLE_BYTES:
+        raise HTTPException(status_code=413, detail="Import exceeds the 50 MiB portability size limit")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BUNDLE_BYTES:
+            raise HTTPException(status_code=413, detail="Import exceeds the 50 MiB portability size limit")
+        chunks.append(chunk)
+    try:
+        payload = json.loads(b"".join(chunks))
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise HTTPException(status_code=422, detail="Import file must contain valid, bounded JSON") from exc
     try:
         return import_investigations_bundle(db, user.id, payload)
     except ValueError as exc:

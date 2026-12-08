@@ -1,17 +1,23 @@
 """Tests for owner-scoped Export All / Import All investigation bundles & prompt ID substitution."""
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
+from io import BytesIO
+
+from PIL import Image
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
+from app.core.security import create_access_token, hash_password
 from app.main import app
-from app.models import Entity, Evidence, Hypothesis, Investigation, Relationship, User
+from app.models import AnalystAnnotation, Entity, Evidence, Hypothesis, Investigation, Relationship, User
 from app.services.ai_mode import build_task_prompts
+from app.services import portability
 
 
 def _setup_test_db():
@@ -68,6 +74,10 @@ def test_export_all_and_import_bundle_with_id_remapping():
             )
             db.add(ev)
             db.flush()
+            db.add(AnalystAnnotation(
+                owner_id=user.id, investigation_id=inv.id, target_kind="evidence", target_id=ev.id,
+                note="Evidence annotation", tags_json='["reviewed"]',
+            ))
             rel = Relationship(
                 investigation_id=inv.id,
                 source_entity_id=e1.id,
@@ -99,6 +109,29 @@ def test_export_all_and_import_bundle_with_id_remapping():
         assert bundle["total_investigations"] == 1
         assert len(bundle["investigations"][0]["entities"]) == 2
         assert len(bundle["investigations"][0]["relationships"]) == 1
+        with Session() as db:
+            other_user = User(email="other@example.org", password_hash=hash_password("OtherStrongPassword123!"))
+            db.add(other_user)
+            db.commit()
+            db.refresh(other_user)
+            other_headers = {"Authorization": f"Bearer {create_access_token(other_user.id, other_user.auth_token_version)}"}
+        original_id = bundle["investigations"][0]["legacy_id"]
+        assert client.get(f"/api/v1/investigations/{original_id}/export", headers=other_headers).status_code == 404
+        assert client.get("/api/v1/investigations/export", headers=other_headers).json()["total_investigations"] == 0
+        unsigned = {key: value for key, value in bundle.items() if key != "integrity"}
+        canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        assert bundle["integrity"] == {"algorithm": "sha256", "digest": hashlib.sha256(canonical).hexdigest()}
+
+        single_export = client.get(f"/api/v1/investigations/{bundle['investigations'][0]['legacy_id']}/export", headers=headers)
+        assert single_export.status_code == 200
+        assert single_export.json()["total_investigations"] == 1
+        assert client.get("/api/v1/investigations/99999/export", headers=headers).status_code == 404
+
+        tampered = json.loads(json.dumps(bundle))
+        tampered["investigations"][0]["title"] = "modified after export"
+        rejected = client.post("/api/v1/investigations/import", headers=headers, json=tampered)
+        assert rejected.status_code == 422
+        assert "integrity check failed" in rejected.json()["detail"].lower()
 
         imp_resp = client.post("/api/v1/investigations/import", headers=headers, json=bundle)
         assert imp_resp.status_code == 201
@@ -114,5 +147,13 @@ def test_export_all_and_import_bundle_with_id_remapping():
         assert len(d["relationships"]) == 1
         assert len(d["evidence"]) == 1
         assert len(d["hypotheses"]) == 1
+        old_evidence_id = bundle["investigations"][0]["evidence"][0]["legacy_id"]
+        assert d["relationships"][0]["evidence_ids"] == [d["evidence"][0]["id"]]
+        assert d["relationships"][0]["evidence_ids"] != [old_evidence_id]
+        imported_annotation = next(a for a in d["annotations"] if a["note"] == "Evidence annotation")
+        assert imported_annotation["target_id"] == d["evidence"][0]["id"]
+        assert imported_annotation["target_id"] != old_evidence_id
+        assert imported_annotation["tags"] == ["reviewed"]
+        assert d["evidence"][0]["collected_at"] == bundle["investigations"][0]["evidence"][0]["collected_at"]
     finally:
         app.dependency_overrides.clear()

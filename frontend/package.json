@@ -34,7 +34,7 @@
     "vite": "^7.3.8",
     "vitest": "^4.1.12"
   },
-  "license": "MIT",
+  "license": "UNLICENSED",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   }
