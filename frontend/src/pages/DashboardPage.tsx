@@ -14,11 +14,11 @@ const statusClass: Record<string, string> = {
 }
 
 export function DashboardPage() {
-  const { data: stats, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: () => api<any>('/api/v1/dashboard'), refetchInterval: 8000 })
+  const { data: stats, isLoading, isError } = useQuery({ queryKey: ['dashboard'], queryFn: () => api<any>('/api/v1/dashboard'), refetchInterval: 8000 })
   const { data: investigations } = useQuery({ queryKey: ['investigations'], queryFn: () => api<{items: Investigation[]}>('/api/v1/investigations') })
   return <div className="page-stack">
     <div className="page-heading">
-      <div><div className="eyebrow">{new Date().toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'}).toUpperCase()}</div><h1>Intelligence overview</h1><p>Real-time operational telemetry across active investigations, evidence provenance, contradictions, and hypotheses.</p></div>
+      <div><div className="eyebrow">{new Date().toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'}).toUpperCase()}</div><h1>Intelligence overview</h1><p>A snapshot of investigation counts and recorded evidence. Provider health and execution delivery are shown only where observed.</p></div>
       <Link to="/investigations"><Button><Plus size={16}/> New investigation</Button></Link>
     </div>
     <div className="stats-grid">
@@ -36,18 +36,18 @@ export function DashboardPage() {
       </Card>
       <div className="right-stack">
         <Card className="health-card">
-          <div className="card-heading"><div><h2>System health</h2><p>Adaptive engine telemetry</p></div><Badge className="status-completed">Operational</Badge></div>
+          <div className="card-heading"><div><h2>System status</h2><p>Observed from this API response</p></div><Badge className={isError ? 'status-failed' : isLoading ? 'status-muted' : 'status-completed'}>{isError ? 'Unavailable' : isLoading ? 'Checking' : 'API responding'}</Badge></div>
           <div className="health-list">
-            <div><span className="health-icon"><Activity size={15}/></span><span><b>API & SSE engine</b><small>FastAPI · Live event streaming</small></span><i className="status-dot"/></div>
-            <div><span className="health-icon"><Boxes size={15}/></span><span><b>Collection runs</b><small>{stats?.module_runs?.completed ?? 0} completed · {stats?.module_runs?.failed ?? 0} failed</small></span><i className="status-dot"/></div>
-            <div><span className="health-icon"><GitCompare size={15}/></span><span><b>Temporal changes</b><small>{stats?.change_events ?? 0} change events tracked</small></span><i className="status-dot"/></div>
-            <div><span className="health-icon"><CircleDot size={15}/></span><span><b>Schema migrations</b><small>SQLite / PostgreSQL durable queue</small></span><i className="status-dot"/></div>
+            <div><span className="health-icon"><Activity size={15}/></span><span><b>API + database query</b><small>{isError ? 'Dashboard request failed' : isLoading ? 'Waiting for response' : 'Dashboard data returned successfully'}</small></span><i className={`status-dot ${isError ? 'status-failed' : isLoading ? 'status-neutral' : ''}`}/></div>
+            <div><span className="health-icon"><Boxes size={15}/></span><span><b>Recorded collection runs</b><small>{stats?.module_runs?.completed ?? 0} completed · {stats?.module_runs?.failed ?? 0} failed</small></span><Badge>Records</Badge></div>
+            <div><span className="health-icon"><GitCompare size={15}/></span><span><b>Temporal change records</b><small>{stats?.change_events ?? 0} persisted events</small></span><Badge>Records</Badge></div>
+            <div><span className="health-icon"><CircleDot size={15}/></span><span><b>Execution boundary</b><small>Sequential in-process runner · no distributed worker</small></span><Badge className="status-warning">Single process</Badge></div>
           </div>
-          <div className="health-note">Metrics are computed exclusively from live database records.</div>
+          <div className="health-note">Provider availability, SSE delivery, backup health and migration recovery are not probed here.</div>
         </Card>
         <Card className="quick-card">
           <div className="card-heading"><div><h2>Quick access</h2><p>Intelligence tools</p></div></div>
-          <Link to="/modules"><div className="quick-row"><span className="quick-icon"><Boxes size={16}/></span><span><b>Modules & Plugins</b><small>Reliability, rate limits & sandbox</small></span><ArrowRight size={15}/></div></Link>
+          <Link to="/modules"><div className="quick-row"><span className="quick-icon"><Boxes size={16}/></span><span><b>Modules & Plugins</b><small>Declared capabilities; health not probed</small></span><ArrowRight size={15}/></div></Link>
           <Link to="/search"><div className="quick-row"><span className="quick-icon"><Globe2 size={16}/></span><span><b>Intelligent search</b><small>NL queries & filtered index</small></span><ArrowRight size={15}/></div></Link>
         </Card>
       </div>

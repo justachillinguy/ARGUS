@@ -4,6 +4,14 @@ Last updated: 2026-12-07
 
 > **Current first-release readiness work:** branch `arena/1a648af4-argus` is under active audit. This document includes older, dated delivery notes from prior branch snapshots; those branch names, test counts, and dependency states are historical unless repeated below. The source of truth for release gates is [`docs/FIRST_RELEASE_AUDIT.md`](docs/FIRST_RELEASE_AUDIT.md).
 
+## ARGUS 7.0 capability audit and implementation slice — 2026-12-07
+
+- Added `docs/ARGUS_7_CAPABILITY_AUDIT.md`, classifying verified working, partial and missing capabilities with source/test references; reconciled Vercel config against the current main branch and preserved the NO-GO release state.
+- Security changes: server-side account-wide logout; first-admin registration arbitrated by a partial unique DB index with migration coverage; owner-scoped media records/import handling; authenticated media images and fetch-based SSE use Authorization headers, with query-token SSE compatibility removed.
+- Presentation: README now has original illustrative hero art and honest feature/security boundaries; theme uses crimson/silver over obsidian; dashboard status only reports observations instead of asserting unprobed system health; unused notifications control removed.
+- Current `PATH=backend/.venv/bin:$PATH ./scripts/release_check.sh`: backend full suite **143 passed, 1 warning**; focused suites **47 passed, 1 warning**; frontend **17 passed across 4 files**; TypeScript and Vite production build passed; `npm audit` found **0 vulnerabilities**; `pip-audit` found **no known vulnerabilities**. The only code-test warning is the existing Starlette/httpx TestClient deprecation; npm reported a deprecated `whatwg-encoding` package notice. Focused behavior covers auth, migration, ownership and credential-free media/SSE transport. No PostgreSQL concurrency, browser visual review, accessibility, Vercel deployment, Docker/runtime, or release verification is claimed.
+- Release remains **NO-GO**. Historical ARGUS 6 snapshot follows.
+
 ## ARGUS 6.0 final audit and implementation slice — 2026-12-07
 
 - Re-fetched/pruned repository refs and fast-forwarded the active `arena/1a648af4-argus` branch to latest `origin/main` (`115d32d`, merge of PR #12); no GitHub Actions workflow is present or used.

@@ -176,15 +176,92 @@ const TOKEN_KEY = 'argus_session_token'
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY)
 export const setToken = (token: string | null) => token ? sessionStorage.setItem(TOKEN_KEY, token) : sessionStorage.removeItem(TOKEN_KEY)
 
-export function mediaUrl(targetOrFilename: string): string {
+function uploadedMediaPath(targetOrFilename: string): string {
   const filename = targetOrFilename.replace(/^upload:\/\//, '').replace(/^\/api\/v1\/media\//, '')
-  const token = getToken() || ''
-  return `${API_BASE}/api/v1/media/${encodeURIComponent(filename)}?token=${encodeURIComponent(token)}`
+  if (!/^[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|gif|tif|tiff)$/.test(filename)) {
+    throw new Error('Invalid uploaded-media reference')
+  }
+  return `${API_BASE}/api/v1/media/${encodeURIComponent(filename)}`
 }
 
-export function investigationEventsUrl(id: number): string {
-  const token = getToken() || ''
-  return `${API_BASE}/api/v1/investigations/${id}/events?token=${encodeURIComponent(token)}`
+export async function fetchUploadedMedia(targetOrFilename: string, signal?: AbortSignal): Promise<Blob> {
+  const headers = new Headers()
+  headers.set('Accept', 'image/*')
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(uploadedMediaPath(targetOrFilename), { headers, signal })
+  if (!response.ok) throw new Error(`Unable to load private media (${response.status})`)
+  return response.blob()
+}
+
+function parseSseBlock(block: string): { id: string; event: string; data: string } | null {
+  let id = ''
+  let event = 'message'
+  const data: string[] = []
+  for (const line of block.split(/\r?\n/)) {
+    if (!line || line.startsWith(':')) continue
+    const separator = line.indexOf(':')
+    const field = separator < 0 ? line : line.slice(0, separator)
+    const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '')
+    if (field === 'id' && !value.includes('\0')) id = value
+    else if (field === 'event') event = value || 'message'
+    else if (field === 'data') data.push(value)
+  }
+  return data.length ? { id, event, data: data.join('\n') } : null
+}
+
+export function streamInvestigationEvents(
+  id: number,
+  onEvent: (event: string, data: string) => void,
+  signal: AbortSignal,
+): void {
+  const wait = (ms: number) => new Promise<void>((resolve) => {
+    let timer = 0
+    const finish = () => {
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    timer = window.setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
+  void (async () => {
+    let cursor = ''
+    let retry = 1000
+    while (!signal.aborted) {
+      try {
+        const headers = new Headers({ Accept: 'text/event-stream' })
+        const token = getToken()
+        if (token) headers.set('Authorization', `Bearer ${token}`)
+        if (cursor) headers.set('Last-Event-ID', cursor)
+        const response = await fetch(`${API_BASE}/api/v1/investigations/${id}/events`, { headers, signal })
+        if (response.status === 401 || response.status === 403) return
+        if (!response.ok || !response.body) throw new Error(`Event stream failed (${response.status})`)
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        while (!signal.aborted) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let boundary: RegExpExecArray | null
+          while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+            const block = buffer.slice(0, boundary.index)
+            buffer = buffer.slice(boundary.index + boundary[0].length)
+            const parsed = parseSseBlock(block)
+            if (!parsed) continue
+            if (parsed.id) cursor = parsed.id
+            onEvent(parsed.event, parsed.data)
+          }
+        }
+        retry = 1000
+      } catch {
+        if (signal.aborted) return
+      }
+      if (!signal.aborted) await wait(retry)
+      retry = Math.min(retry * 2, 15000)
+    }
+  })()
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {

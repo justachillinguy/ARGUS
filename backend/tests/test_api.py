@@ -65,6 +65,10 @@ def test_first_run_auth_and_investigation_flow():
             with TestingSession() as db:
                 investigation = db.query(Investigation).filter_by(id=investigation_id).one()
                 event_bus.publish(investigation_id, "test.replay", {"message": "persisted"}, db=db)
+            query_only_events = client.get(
+                f"/api/v1/investigations/{investigation_id}/events?token={token}"
+            )
+            assert query_only_events.status_code == 401
             with client.stream("GET", f"/api/v1/investigations/{investigation_id}/events", headers=headers) as response:
                 assert response.status_code == 200
                 lines = iter(response.iter_lines())
@@ -79,6 +83,11 @@ def test_first_run_auth_and_investigation_flow():
             assert b"/F1 3 0 R" in pdf and b"3 0 obj" in pdf and b"xref" in pdf
             assert client.get("/api/v1/audit-logs", headers=headers).status_code == 200
             assert client.get("/api/v1/investigations").status_code == 401
+            logout_response = client.post("/api/v1/auth/logout", headers=headers)
+            assert logout_response.status_code == 200
+            assert logout_response.json() == {"ok": True, "scope": "all_sessions"}
+            assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+            assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
     finally:
         app.dependency_overrides.clear()
         Base.metadata.drop_all(engine)

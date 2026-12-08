@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.services.targets import UPLOADS_DIR
 from app.models import (
     AITaskPrompt, AnalystAnnotation, Contradiction, Entity, Evidence,
-    Hypothesis, Investigation, InvestigationTarget, Relationship,
+    Hypothesis, Investigation, InvestigationTarget, Relationship, UploadedMedia,
 )
 
 MAX_BUNDLE_BYTES = 50 * 1024 * 1024
@@ -90,7 +90,7 @@ def _read_export_attachments(bundle: dict[str, Any]) -> tuple[list[dict[str, Any
     return attachments, missing
 
 
-def _validate_and_store_attachments(bundle: dict[str, Any]) -> tuple[dict[str, str], list[Path]]:
+def _validate_and_store_attachments(bundle: dict[str, Any], db: Session, owner_id: int) -> tuple[dict[str, str], list[Path]]:
     attachments = bundle.get("attachments", [])
     if not isinstance(attachments, list) or len(attachments) > 500:
         raise ValueError("Invalid attachments list")
@@ -145,6 +145,13 @@ def _validate_and_store_attachments(bundle: dict[str, Any]) -> tuple[dict[str, s
             with os.fdopen(fd, "wb") as stream:
                 stream.write(raw)
             written.append(path)
+    except Exception:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+    try:
+        db.add_all(UploadedMedia(filename=name, owner_id=owner_id) for name in remap.values())
+        db.flush()
     except Exception:
         for path in written:
             path.unlink(missing_ok=True)
@@ -715,7 +722,7 @@ def import_investigations_bundle(db: Session, owner_id: int, raw_bundle: dict[st
 
         remap: dict[str, str] = {}
         if isinstance(raw_bundle, dict):
-            remap, written = _validate_and_store_attachments(raw_bundle)
+            remap, written = _validate_and_store_attachments(raw_bundle, db, owner_id)
             if remap:
                 raw_bundle = {**raw_bundle, "investigations": _replace_upload_refs(items, remap)}
         elif any(UPLOAD_REF_RE.search(str(item)) for item in raw_bundle):

@@ -1,4 +1,6 @@
-# ARGUS 6.0 — final production-readiness audit (current-code snapshot)
+# ARGUS 6.0 — final production-readiness audit (historical baseline)
+
+> This audit records the 2026-12-07 source snapshot at `115d32d`. It is retained for release history; post-ARGUS 6 changes are tracked in [`ARGUS_7_CAPABILITY_AUDIT.md`](ARGUS_7_CAPABILITY_AUDIT.md) and the current [`FIRST_RELEASE_AUDIT.md`](FIRST_RELEASE_AUDIT.md).
 
 **Audit date:** 2026-12-07 UTC
 **Default-branch snapshot:** `origin/main` at `115d32d0ab0e2abaa63f22339a3b63c675ec916f`, merge of PR #12. The active branch was fast-forwarded to that commit before this audit; work remains on `arena/1a648af4-argus`.

@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
-from app.models import Entity, Investigation, User
+from app.models import Entity, Investigation, UploadedMedia, User
 from app.services import portability
 
 
@@ -64,5 +64,6 @@ def test_attachment_round_trip_rehomes_image_and_preserves_reference(tmp_path, m
             assert json.loads(new_entity.data_json)["preview"] == new_inv.target
             assert (tmp_path / new_name).read_bytes() == image_path.read_bytes()
             assert (tmp_path / new_name).stat().st_mode & 0o777 == 0o600
+            assert db.query(UploadedMedia).filter_by(filename=new_name, owner_id=user.id).one()
     finally:
         engine.dispose()
