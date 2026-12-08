@@ -202,6 +202,24 @@ class InvestigationEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class ProviderScoutCandidate(Base):
+    __tablename__ = "provider_scout_candidates"
+    __table_args__ = (UniqueConstraint("owner_id", "source", "candidate_key", name="uq_provider_scout_candidate"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    candidate_key: Mapped[str] = mapped_column(String(500))
+    title: Mapped[str] = mapped_column(String(500), default="")
+    url: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    assessment_json: Mapped[str] = mapped_column(Text, default="{}")
+    review_state: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ProviderCache(Base):
     __tablename__ = "provider_cache"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

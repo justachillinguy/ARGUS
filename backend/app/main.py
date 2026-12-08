@@ -37,7 +37,7 @@ from app.models import (
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
     InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
-    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent,
+    GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate,
 )
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
@@ -47,7 +47,7 @@ from app.schemas import (
     InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
     NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest,
     SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
-    UsernameVariantsRequest,
+    UsernameVariantsRequest, ProviderScoutSearchRequest, ProviderScoutReviewRequest,
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.palantir_fusion import build_palantir_fusion_dossier
@@ -78,6 +78,7 @@ from app.services.runner import (
 )
 from app.services.search_nl import filtered_search, natural_language_search
 from app.services.username_variants import generate_username_variants
+from app.services.provider_scout import discover as scout_discover, serialize_candidate as serialize_scout_candidate
 from app.services.targets import UPLOADS_DIR, detect_target_type, normalize_target, parse_universal_target, resolve_target_input
 from app.services.temporal import build_timeline, upsert_monitoring_schedule
 from app.services.google_owner import (
@@ -545,6 +546,43 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
         "recent_activity": activity,
         "module_runs": run_stats,
     }
+
+
+@app.get("/api/v1/provider-scout/status")
+def provider_scout_status(user: User = Depends(get_current_user)):
+    return {"sources": [{"id": "github", "search_supported": True, "configured": True,
+                          "runtime_health": "not_checked", "cost_note": "Public GitHub REST search; unauthenticated rate limits apply."},
+                         {"id": "web", "search_supported": True, "configured": bool(settings.brave_search_api_key),
+                          "runtime_health": "not_checked", "cost_note": "Brave Search API; may incur account usage charges."}],
+            "requires_confirmation": True, "candidate_execution_enabled": False}
+
+
+@app.post("/api/v1/provider-scout/search")
+def provider_scout_search(request: ProviderScoutSearchRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if not request.confirm_external_search:
+        raise HTTPException(status_code=400, detail="Confirm that the search phrase will be sent to the selected external search provider(s). Do not include investigation targets or personal data unless separately authorized.")
+    result = scout_discover(db, user.id, request.query.strip(), request.sources)
+    audit(db, user, "provider_scout_search", "provider_scout", details={"sources": request.sources, "candidates_upserted": result["candidates_upserted"]})
+    return result
+
+
+@app.get("/api/v1/provider-scout/candidates")
+def provider_scout_candidates(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rows = db.query(ProviderScoutCandidate).filter_by(owner_id=user.id).order_by(ProviderScoutCandidate.discovered_at.desc()).limit(300).all()
+    return {"items": [serialize_scout_candidate(row) for row in rows], "total": len(rows), "execution_enabled": False}
+
+
+@app.patch("/api/v1/provider-scout/candidates/{candidate_id}")
+def provider_scout_review(candidate_id: int, request: ProviderScoutReviewRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = db.query(ProviderScoutCandidate).filter_by(id=candidate_id, owner_id=user.id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Provider Scout candidate not found")
+    row.review_state = request.decision
+    row.review_note = request.note.strip()
+    row.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+    audit(db, user, "provider_scout_candidate_review", "provider_scout_candidate", str(row.id), {"decision": request.decision})
+    return serialize_scout_candidate(row)
 
 
 @app.get("/api/v1/modules")

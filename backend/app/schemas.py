@@ -232,6 +232,25 @@ class ContextualDorkRequest(BaseModel):
     after: str = Field(default="", max_length=10)
 
 
+class ProviderScoutSearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=160)
+    sources: list[Literal["github", "web"]] = Field(min_length=1, max_length=2)
+    confirm_external_search: bool = False
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Search phrase must contain at least two non-whitespace characters")
+        return cleaned
+
+
+class ProviderScoutReviewRequest(BaseModel):
+    decision: Literal["reviewed", "rejected"]
+    note: str = Field(default="", max_length=2000)
+
+
 class UsernameVariantsRequest(BaseModel):
     username: str = Field(min_length=1, max_length=100)
     limit: int = Field(default=60, ge=1, le=100)

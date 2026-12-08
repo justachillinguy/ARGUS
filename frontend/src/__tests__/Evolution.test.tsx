@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { SearchPage, ReportsPage } from '../pages/UtilityPages'
 import { AnalystPage } from '../pages/AnalystPage'
 import { ModulesPage } from '../pages/ModulesPage'
+import { ProviderScoutPage } from '../pages/ProviderScoutPage'
 import { FindingGuideModal } from '../components/FindingGuideModal'
 import { AIModePanel } from '../components/AIModePanel'
 import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
@@ -45,6 +46,29 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(menu).toHaveAttribute('aria-expanded', 'false')
     expect(sidebar).not.toHaveClass('mobile-open')
     expect(document.body.style.overflow).toBe('')
+  })
+
+  it('keeps Provider Scout opt-in until external query disclosure is confirmed', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => Promise.resolve({
+      ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => String(url).includes('/status')
+        ? { sources: [{ id: 'github', configured: true, runtime_health: 'not_checked' }, { id: 'web', configured: false, runtime_health: 'not_checked' }] }
+        : String(url).includes('/candidates') ? { items: [] }
+          : { outcomes: { github: { status: 'completed', candidates: 0 } }, candidates_upserted: 0, execution: 'none', note: 'recommendation only' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(wrap(<ProviderScoutPage />))
+    const searchButton = await screen.findByRole('button', { name: /Discover candidates/i })
+    expect(searchButton).toBeDisabled()
+    fireEvent.change(screen.getByPlaceholderText(/public social profile API client/i), { target: { value: 'generic provider query' } })
+    expect(searchButton).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /exact phrase and selected source names/i }))
+    expect(searchButton).toBeEnabled()
+    fireEvent.click(searchButton)
+    expect(await screen.findByText(/recommendation only/i)).toBeInTheDocument()
+    const sentBody = JSON.parse(fetchMock.mock.calls.find(([url]) => String(url).includes('/provider-scout/search'))?.[1]?.body as string)
+    expect(sentBody.query).toBe('generic provider query')
+    expect(sentBody.confirm_external_search).toBe(true)
   })
 
   it('renders SearchPage with NL Query mode switch and example prompts', () => {

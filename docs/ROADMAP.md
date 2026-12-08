@@ -96,6 +96,14 @@ This is a staged plan for improving the existing application without replacing w
 
 **Acceptance:** the documented test script passes from a clean install; workflows have browser coverage; every advertised format opens and preserves provenance.
 
+## Provider Scout slice (2026-12-07)
+
+- [x] Added consent-gated GitHub repository and optional Brave web-index discovery. Searches send only the entered phrase to explicitly selected services; the UI warns not to include targets or personal data. Brave requires a backend-only `BRAVE_SEARCH_API_KEY` and may incur usage charges.
+- [x] Persisted per-user candidate metadata and a transparent, bounded GitHub metadata signal score. This is not a trust, safety, policy, license-compatibility, or provider-health rating.
+- [x] Added analyst review/rejection records and visible limitations. Search results are untrusted; only HTTPS candidate links are retained, and candidate URLs are never fetched.
+- [x] Enforced recommendation-only behavior: there is no candidate execution, adapter installation, or runtime approval path. Manual review state does not authorize execution.
+- [ ] Add provider contract implementations, policy/licensing review workflow, and broader evaluation signals in separate tested slices; no social provider was approved or integrated here.
+
 ## Current implementation checkpoint
 
 - Audit, module inventory, architecture and current limitations are documented in `AUDIT.md`, `FEATURE_INVENTORY.md` and `ARCHITECTURE.md`.
