@@ -153,18 +153,18 @@ python3 argus_cli.py start
 
 ### Android (Termux)
 
-Install required packages first, then run `install.sh` (full Termux guidance is also in [docs/TERMUX.md](docs/TERMUX.md)):
+Install required Termux packages first (using Termux's native `python-cryptography` package so pip never compiles Rust/C cryptography extensions), then run `install.sh` (full Termux guidance is in [docs/TERMUX.md](docs/TERMUX.md)):
 
 ```bash
-pkg update && pkg upgrade -y
-pkg install -y python nodejs git rust binutils clang make libffi openssl
+pkg install -y python python-cryptography nodejs-lts git
 git clone https://github.com/justachillinguy/ARGUS.git
 cd ARGUS
 bash install.sh
+argus
 ```
 
 > [!TIP]
-> On Termux, OpenMP/Rust/C extensions (`cryptography`, `Pillow`) may require `clang` and `rust` installed via `pkg` before `pip install -r backend/requirements.txt`. Running `python argus_cli.py start` binds `127.0.0.1:8000` by default for local mobile browser access.
+> `install.sh` automatically detects Termux, installs/validates native `python-cryptography`, builds `backend/.venv` with `--system-site-packages`, configures `ENVIRONMENT=development` + `TRUSTED_HOSTS=127.0.0.1,localhost` (or safely backs up and migrates legacy Termux `.env` files), and binds `127.0.0.1:8000` by default. Use `argus doctor` to diagnose any setup issue.
 
 ---
 
@@ -226,6 +226,7 @@ The matrix below reflects what is **actually implemented and verified in this re
 | **Google Owner OAuth Telemetry** | `Opt-In` | Strict PKCE + email-verified owner-only OAuth (`Play Games me`, primary Calendar, Workspace `my_customer` with explicit consent). Bare GAIA IDs marked shape-only/unverified |
 | **AI Correlation & Analyst Mode** | `Optional` | Local deterministic correlated analyst always works offline; optional external OpenAI, Anthropic, or local Ollama integration |
 | **Knowledge Graph 2.0 & Resolution** | `Implemented` | Interactive React Flow graph (5 modes, shortest path, neighborhood depth, SVG export) + human-in-the-loop entity merge/split |
+| **Map Intelligence (GeoINT)** | `Implemented` | Interactive Leaflet world map with OpenStreetMap/GeoJSON boundaries, Canvas heatmap, precision/admin-aware clustering, heuristic 0–100 independent-source corroboration, contradiction penalties, temporal shifts, unmapped/Nominatim cache, and separate phone numbering context (see [docs/MAP_INTELLIGENCE.md](docs/MAP_INTELLIGENCE.md)) |
 | **Background Scaling & Live SSE** | `Single-Node` | In-process sequential `BackgroundTasks` runner (`runner.py`) with DB task leases & process-local SSE (`events.py`); multi-worker Celery/Redis broker is not built |
 
 > [!IMPORTANT]
@@ -283,11 +284,11 @@ Settings live in `backend/.env` (created automatically by `install.ps1` / `insta
 
 | Symptom | Likely Cause & Fix |
 |---|---|
-| **Backend fails at boot with `Production requires...` validator error** | `ENVIRONMENT=production` requires HTTPS `CORS_ORIGINS`, explicit `TRUSTED_HOSTS`, non-default `SECRET_KEY`, and `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=false`. For local workstation use, set `ENVIRONMENT=development`. |
-| **Port `8000` already in use** | Run `cd backend && uvicorn app.main:app --host 127.0.0.1 --port 8080` or stop the previous instance (`python argus_cli.py stop`). |
+| **Backend fails at boot with `Production requires...` validator error** | `ENVIRONMENT=production` requires HTTPS `CORS_ORIGINS`, explicit `TRUSTED_HOSTS`, non-default `SECRET_KEY`, and `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=false`. On Termux, run `argus repair` (or `bash install.sh`) to back up `.env` and migrate legacy loopback configs safely, or run `argus doctor`. |
+| **Port `8000` already in use** | Run `cd backend && uvicorn app.main:app --host 127.0.0.1 --port 8080` or stop the previous instance (`argus stop`). |
 | **Frontend assets return 404 when opening `http://127.0.0.1:8000`** | Build the production UI bundle first (`cd frontend && npm run build`) so `frontend/dist` exists for FastAPI to serve. |
 | **SSE live updates disconnect behind a reverse proxy** | Ensure proxy buffering is disabled (`X-Accel-Buffering: no`) and read timeouts allow long-lived `text/event-stream` responses. |
-| **`pip install` fails on Termux / ARM** | Install Termux build dependencies first: `pkg install -y python rust clang make libffi openssl`. |
+| **Cryptography / `pip install` fails on Termux / ARM** | Install Termux's native package `pkg install -y python-cryptography` and re-run `bash install.sh` (do not compile cryptography via pip on Termux). Run `argus doctor` to verify `.venv` has `--system-site-packages`. |
 | **AI Analyst shows "Local Correlated Mode"** | This is expected when no external LLM key is configured — ARGUS uses its built-in deterministic synthesis without sending data externally. |
 
 ---
