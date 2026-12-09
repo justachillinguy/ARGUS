@@ -49,12 +49,17 @@ from app.schemas import (
     AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest, CustomDorkBuildRequest,
     ContextualDorkRequest, DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
     IntelligenceCorrelateRequest, IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate,
-    InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MonitoringScheduleRequest,
+    InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MapGeocodeRequest, MonitoringScheduleRequest,
     NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest, PasswordChangeRequest,
     SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
     UsernameVariantsRequest, ProviderScoutSearchRequest, ProviderScoutReviewRequest, SearchFabricRequest,
 )
 from app.services.image_geolocation import analyze_image2location
+from app.services.map_intelligence import (
+    build_investigation_map_intelligence,
+    generate_ai_geo_summary,
+    geocode_unresolved_investigation_locations,
+)
 from app.services.palantir_fusion import build_palantir_fusion_dossier
 from app.services.portability import MAX_BUNDLE_BYTES, export_investigations_bundle, import_investigations_bundle
 from app.services.ai_mode import (
@@ -1104,6 +1109,74 @@ def investigation_palantir_fusion(
 ):
     inv = owned_investigation(db, user, investigation_id)
     return build_palantir_fusion_dossier(db, inv)
+
+
+@app.get("/api/v1/investigations/{investigation_id}/map")
+def investigation_map_intelligence(
+    investigation_id: int,
+    min_score: int = Query(0, ge=0, le=100),
+    confidence_level: str | None = Query(None),
+    source_module: str | None = Query(None),
+    entity_id: int | None = Query(None),
+    precision_level: str | None = Query(None),
+    verification: str | None = Query(None),
+    location_role: str | None = Query(None),
+    time_from: str | None = Query(None),
+    time_to: str | None = Query(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    return build_investigation_map_intelligence(
+        db,
+        inv,
+        min_score=min_score,
+        confidence_level=confidence_level,
+        source_module=source_module,
+        entity_id=entity_id,
+        precision_level=precision_level,
+        verification=verification,
+        location_role=location_role,
+        time_from=time_from,
+        time_to=time_to,
+    )
+
+
+@app.post("/api/v1/investigations/{investigation_id}/map/geocode")
+def investigation_map_geocode(
+    investigation_id: int,
+    payload: MapGeocodeRequest = Body(default=MapGeocodeRequest()),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    result = geocode_unresolved_investigation_locations(
+        db,
+        inv,
+        max_lookups=payload.max_lookups,
+        provider=payload.provider or None,
+    )
+    audit(
+        db,
+        user,
+        "map.geocode",
+        "investigation",
+        inv.id,
+        {"attempted": result["attempted"], "resolved_count": result["resolved_count"]},
+    )
+    return result
+
+
+@app.post("/api/v1/investigations/{investigation_id}/map/summary")
+def investigation_map_ai_summary(
+    investigation_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    inv = owned_investigation(db, user, investigation_id)
+    result = generate_ai_geo_summary(db, inv)
+    audit(db, user, "map.ai_summary", "investigation", inv.id, {"provider": result.get("provider")})
+    return result
 
 
 @app.get("/api/v1/targets/detect")

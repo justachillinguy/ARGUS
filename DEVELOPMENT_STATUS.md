@@ -1,6 +1,22 @@
 # ARGUS Development Status
 
-Last updated: 2026-12-07
+Last updated: 2026-12-09
+
+## Termux Reliability, Native Cryptography & Map Intelligence — 2026-12-09
+
+- **Termux Startup & Native Cryptography Fix (`install.sh`, `argus_cli.py`, `backend/app/core/env_migration.py`, `backend/app/core/config.py`, `backend/requirements.txt`):**
+  - Updated `cryptography` constraint to `>=50.0.0,<52.0` so Termux's native `python-cryptography` (`51.0.1`) is accepted without pip source builds.
+  - `install.sh` reliably detects Termux, installs/validates native `python-cryptography`, builds or repairs `backend/.venv` with `--system-site-packages` (preserving DBs and `.env`), verifies `Fernet` inside `.venv`, and runs idempotent upgrades with clear progress output.
+  - Added `env_migration.py` to detect legacy local Termux `.env` files (`ENVIRONMENT=production` with SQLite + loopback CORS + missing/wildcard `TRUSTED_HOSTS`) and migrate them safely to `ENVIRONMENT=development` + `TRUSTED_HOSTS=127.0.0.1,localhost` after creating a timestamped `.env.bak.*` backup, while never weakening genuine remote production configs.
+  - Added readable startup `ValidationError` formatting in `config.py` plus `argus doctor` and `argus repair` commands in `argus_cli.py`.
+- **Map Intelligence (`backend/app/services/map_intelligence.py`, `frontend/src/pages/MapPage.tsx`, `frontend/src/components/MapIntelligenceWorkspace.tsx`, `frontend/src/components/ArgusWorldMap.tsx`):**
+  - Implemented unified geographic extraction from existing immutable `Evidence`, `Entity`, `IntelligenceRecord`/`ExtractedAttribute`, and `Hypothesis` records, keeping phone numbering-plan metadata separated in `telecom_context`.
+  - Implemented transparent heuristic `0–100` `GeoScoringConfig` corroboration with independent-source grouping (collapsing same-provider duplicates), diminishing returns, contradiction penalties, temporal shift separation, and entity isolation.
+  - Implemented authenticated, owner-scoped `/api/v1/investigations/{id}/map`, `/map/geocode` (rate-limited, `ProviderCache`-backed Nominatim), and `/map/summary` endpoints.
+  - Built lazy-loaded Leaflet Map Intelligence workspace with configurable OSM tiles, bundled Natural Earth 110m GeoJSON country boundaries, Canvas heatmap overlay, zoom-dependent admin/precision-aware clustering, filters, timeline, unmapped findings, and direct evidence navigation.
+- **Verification:** `backend/.venv/bin/python -m pytest -q`: **166 passed**; `frontend`: `npm test` **25 passed across 6 files**, `npm run build` passed, `npm audit --audit-level=moderate` **0 vulnerabilities**.
+
+---
 
 > **Current first-release readiness work:** branch `arena/1a648af4-argus` is under active audit. This document includes older, dated delivery notes from prior branch snapshots; those branch names, test counts, and dependency states are historical unless repeated below. The source of truth for release gates is [`docs/FIRST_RELEASE_AUDIT.md`](docs/FIRST_RELEASE_AUDIT.md).
 

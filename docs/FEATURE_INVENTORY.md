@@ -62,6 +62,7 @@ Exact module IDs from `collectors/registry.py`; target associations are collecto
 | Entity resolution and analyst decisions | Implemented | `resolution.py`; proposals/decisions exist, but no match solely by similar identifier should be accepted automatically. |
 | Contradiction detection and hypotheses | Implemented / Partial | `contradictions.py`, `analysis.py`; heuristic/model hypotheses remain analysis, not source evidence. |
 | Graph metrics, layouts, filtering and path | Implemented / Partial | `graph_engine.py`, `GraphPage.tsx`; UI covers graph workflows, not a distributed live graph stream. |
+| Map Intelligence & geospatial corroboration | Implemented | `services/map_intelligence.py`, `MapPage.tsx`, `ArgusWorldMap.tsx`; extracts direct/network/social/image geo evidence with provenance, collapses same-provider duplicates, applies heuristic 0–100 independent-source scoring & contradiction penalties, separates phone numbering-plan context, supports Leaflet clustering/heatmap/GeoJSON boundaries/filters/timeline, and provides bounded cached Nominatim geocoding. |
 | Historical snapshots/timeline | Implemented / Partial | `temporal.py`; retention policy and robust source change monitoring remain incomplete. |
 | JSON / CSV / HTML / Markdown / PDF report endpoints | Implemented / Partial | `reporting.py` and API; PDF is a minimal custom text renderer, not premium paginated report layout. Verify redaction and spreadsheet/HTML safety per format. |
 | AI analyst and task prompt approvals | Partial / Gated | Configured model required for external LLM use; no autonomous specialized-agent orchestration. |
@@ -77,7 +78,7 @@ Exact module IDs from `collectors/registry.py`; target associations are collecto
 | Dashboard | Implemented | Real DB investigation/evidence/run metrics; no real provider-health dashboard. |
 | Investigations and workspace | Implemented | Targets, collection controls, evidence, entities, reports, app and breach panels. |
 | Entity explorer/search | Implemented / Partial | Search and entity listings; pagination and end-to-end workflow coverage can improve. |
-| Social/email/phone/domain/web/media/geo | Partial | Existing capabilities are distributed across workspace tabs/modules, not separate mature workspaces for every category. The new username workbench is a generation/review surface, not a platform-lookup executor. |
+| Social/email/phone/domain/web/media/geo | Implemented / Partial | Dedicated Map Intelligence workspace (`/map`, `/investigations/:id/map`, workspace `Map Intelligence` tab) plus Image2Location workbench (`PalantirImageGeoPanel.tsx`). Social/email/phone capabilities remain distributed across workspace tabs/modules; username workbench is generation/review only. |
 | Graph | Implemented / Partial | React Flow exploration, layouts/filters; node actions and live updates remain incomplete. |
 | AI analyst/intelligence/dorks | Implemented / Gated | UI surfaces work with available server features; AI depends on model config. |
 | Module marketplace/data sources | Partial | Lists static collectors/plugins/integration summaries; no config, health test, priority or real fallback manager. |

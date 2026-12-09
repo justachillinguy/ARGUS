@@ -82,7 +82,9 @@ The production graph was collected from the npm lock using `license-checker --pr
 | d3-zoom | 3.0.1 | ISC |
 | js-tokens | 4.0.0 | MIT |
 | loose-envify | 1.4.0 | MIT |
+| leaflet | 1.9.4 | BSD-2-Clause |
 | lucide-react | 0.468.0 | ISC |
+| Natural Earth 110m countries GeoJSON (`frontend/src/data/worldCountries.json`, derived from `world-atlas`) | 2.0.2 | Public Domain / ISC |
 | react | 18.3.1 | MIT |
 | react-dom | 18.3.1 | MIT |
 | react-router | 7.18.7 | MIT |

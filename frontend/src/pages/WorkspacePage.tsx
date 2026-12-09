@@ -1,4 +1,4 @@
-import { FormEvent, Fragment, useEffect, useState } from 'react'
+import { FormEvent, Fragment, lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowUp, ArrowUpRight, AtSign, BrainCircuit, Building2, CalendarDays, Check,
@@ -24,7 +24,11 @@ import { AIModePanel } from '../components/AIModePanel'
 import { IntelligenceEnginePanel } from '../components/IntelligenceEnginePanel'
 import { PalantirImageGeoPanel } from '../components/PalantirImageGeoPanel'
 
-type WorkspaceTab = 'overview' | 'ai_mode' | 'intel_engine' | 'intelligence' | 'timeline' | 'apps' | 'pictures' | 'entities' | 'evidence'
+const MapIntelligenceWorkspace = lazy(() =>
+  import('../components/MapIntelligenceWorkspace').then((m) => ({ default: m.MapIntelligenceWorkspace })),
+)
+
+type WorkspaceTab = 'overview' | 'ai_mode' | 'intel_engine' | 'intelligence' | 'map' | 'timeline' | 'apps' | 'pictures' | 'entities' | 'evidence'
 
 const statusClass: Record<string, string> = {
   running: 'status-running',
@@ -136,10 +140,20 @@ export function WorkspacePage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const requestedTab = searchParams.get('tab') as WorkspaceTab | null
+  const requestedEvidenceId = searchParams.get('evidenceId')
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
   const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
   const [copiedInvId, setCopiedInvId] = useState(false)
-  const [expandedEvidence, setExpandedEvidence] = useState<number | null>(null)
+  const [expandedEvidence, setExpandedEvidence] = useState<number | null>(
+    requestedEvidenceId && /^\d+$/.test(requestedEvidenceId) ? Number(requestedEvidenceId) : null,
+  )
+
+  useEffect(() => {
+    if (requestedTab) setActiveTab(requestedTab)
+    if (requestedEvidenceId && /^\d+$/.test(requestedEvidenceId)) {
+      setExpandedEvidence(Number(requestedEvidenceId))
+    }
+  }, [requestedEvidenceId, requestedTab])
   const [entityFilter, setEntityFilter] = useState<string>('all')
   const [runMode, setRunMode] = useState<InvestigationMode>('standard')
   const [aiQuestion, setAiQuestion] = useState('')
@@ -416,6 +430,7 @@ export function WorkspacePage() {
           <option value="manual">Manual</option>
         </select>
         <Link className="btn btn-secondary" to={`/investigations/${id}/graph`}><GitFork size={15}/> Graph 2.0</Link>
+        <Link className="btn btn-secondary" to={`/investigations/${id}/map`}><MapPin size={15}/> Map Intelligence</Link>
         <Button variant="secondary" disabled={exportingBundle} onClick={async () => {
           setExportingBundle(true)
           setBundleExportError('')
@@ -548,6 +563,7 @@ export function WorkspacePage() {
       <button className={activeTab === 'ai_mode' ? 'active' : ''} onClick={() => setActiveTab('ai_mode')}>AI Mode & Agents</button>
       <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>
       <button className={activeTab === 'intelligence' ? 'active' : ''} onClick={() => setActiveTab('intelligence')}>Hypotheses, Conflicts & Matches ({hypotheses.length + contradictions.length + resolutions.length})</button>
+      <button className={activeTab === 'map' ? 'active' : ''} onClick={() => setActiveTab('map')}>Map Intelligence ({discoveredLocations.length})</button>
       <button className={activeTab === 'timeline' ? 'active' : ''} onClick={() => setActiveTab('timeline')}>Timeline & Monitoring ({timeline.length})</button>
       <button className={activeTab === 'apps' ? 'active' : ''} onClick={() => setActiveTab('apps')}>Apps, Play Games & GitHub ({appMatrix.length})</button>
       <button className={activeTab === 'pictures' ? 'active' : ''} onClick={() => setActiveTab('pictures')}>Pictures ({galleryImages.length})</button>
@@ -561,6 +577,12 @@ export function WorkspacePage() {
 
     {activeTab === 'intel_engine' && (
       <IntelligenceEnginePanel investigationId={id}/>
+    )}
+
+    {activeTab === 'map' && (
+      <Suspense fallback={<Card><div className="empty-inline">Loading Map Intelligence...</div></Card>}>
+        <MapIntelligenceWorkspace investigationId={id}/>
+      </Suspense>
     )}
 
     {activeTab === 'overview' && <>

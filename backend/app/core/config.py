@@ -1,6 +1,11 @@
-from pydantic import model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+import sys
+from pathlib import Path
 from urllib.parse import urlsplit
+
+from pydantic import ValidationError, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.env_migration import inspect_env_config, is_termux_environment
 
 
 class Settings(BaseSettings):
@@ -17,6 +22,11 @@ class Settings(BaseSettings):
     max_http_response_bytes: int = 2_500_000
     max_image_upload_bytes: int = 12_000_000
     enable_active_port_checks: bool = False
+    map_tile_url: str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    map_tile_attribution: str = "© OpenStreetMap contributors"
+    map_tile_max_zoom: int = 19
+    geocoding_provider: str = "nominatim"
+    nominatim_base_url: str = "https://nominatim.openstreetmap.org"
     hibp_api_key: str = ""
     nvd_api_key: str = ""
     otx_api_key: str = ""
@@ -88,4 +98,56 @@ class Settings(BaseSettings):
         )
 
 
-settings = Settings()
+def format_configuration_error(exc: ValidationError, *, env_path: Path | None = None, termux: bool | None = None) -> str:
+    """Format Pydantic configuration errors into a concise, actionable operator message."""
+    running_termux = is_termux_environment() if termux is None else termux
+    reasons = [str(err.get("msg", "")).replace("Value error, ", "") for err in exc.errors()]
+    target_env = env_path or Path(".env")
+    status = inspect_env_config(target_env, termux=running_termux) if target_env.exists() else {}
+
+    lines = [
+        "",
+        "[ARGUS] Configuration error: backend settings failed validation.",
+        *[f"  - {reason}" for reason in reasons],
+    ]
+    if status.get("is_local_termux_legacy"):
+        lines.extend([
+            "",
+            "Detected a legacy local/Termux .env using ENVIRONMENT=production with loopback settings.",
+            "Fix automatically (preserving SECRET_KEY, database, and API keys) with:",
+            "  argus repair",
+            "Or run diagnostics with:",
+            "  argus doctor",
+        ])
+    elif running_termux:
+        lines.extend([
+            "",
+            "For local Termux operation, backend/.env should use:",
+            "  ENVIRONMENT=development",
+            "  TRUSTED_HOSTS=127.0.0.1,localhost",
+            "  CORS_ORIGINS=http://127.0.0.1:8000,http://localhost:8000",
+            "Run `argus doctor` or `argus repair` to inspect and repair local settings.",
+        ])
+    else:
+        lines.extend([
+            "",
+            "For production deployments, set explicit non-wildcard values in .env:",
+            "  TRUSTED_HOSTS=your.domain.example",
+            "  CORS_ORIGINS=https://your.domain.example",
+            "  SECRET_KEY=<unique >= 32 character random secret>",
+            "  ARGUS_BOOTSTRAP_DEFAULT_ADMIN=false",
+            "For local development, set ENVIRONMENT=development and TRUSTED_HOSTS=127.0.0.1,localhost.",
+        ])
+    return "\n".join(lines) + "\n"
+
+
+def load_settings() -> Settings:
+    """Load Settings with readable, actionable error reporting on invalid startup config."""
+    try:
+        return Settings()
+    except ValidationError as exc:
+        print(format_configuration_error(exc), file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+settings = load_settings()
