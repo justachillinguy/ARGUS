@@ -190,11 +190,12 @@ ARGUS delivers one shared frontend (`frontend/src/`) and FastAPI contract across
 | Platform | Deliverable & Mode | Notes |
 |---|---|---|
 | **Web / PWA** | Installable via Chrome/Edge (`manifest.webmanifest`, service worker `sw.js`, honest `offline.html` fallback) | Short-lived in-memory JWT + `HttpOnly` rotating refresh cookie + CSRF protection |
-| **Android APK** | Capacitor 6 APK (`scripts/build_android.ps1` → `mobile/android/app/build/outputs/apk/debug/app-debug.apk`, debug-signed) | Mobile-first bottom navigation bar, mobile evidence cards, graph **List view** & drag lock, native camera/photo picker, AndroidKeyStore AES-GCM token storage; connects to HTTPS remote server or Termux local node |
+| **Android APK** | Capacitor 6. The published v0.2.0 app connects to a server. The [standalone Android source build](docs/ANDROID_STANDALONE.md) embeds the local backend. | The standalone APK's Local Workspace needs neither Termux nor a remote server; live collection is not part of offline mode. |
 | **Windows Desktop** | Tauri 2 + PyInstaller NSIS installer (`scripts/build_windows.ps1` → `desktop/dist/ARGUS-Setup-x64.exe`, unsigned) | **Zero Python/Node setup required**: bundles `argus-backend.exe`, spawns it on an ephemeral loopback port (`127.0.0.1`) with shutdown handshake, stores user data in `%APPDATA%\org.argus.osint.desktop\data` and credentials via Windows DPAPI |
 
 #### Local Workspace vs. Connected Server
 - **Local Workspace:** Data lives exclusively on the current machine (`%APPDATA%\org.argus.osint.desktop\data\argus.db` on Windows Desktop, `backend/data/argus.db` via CLI/Termux). Accounts and guest sessions are local to that database.
+- **Standalone Android build:** Local workspaces and accounts stay in app-private storage. Use a portable bundle to move investigations from a previous Termux installation or another server.
 - **Connected Server:** Configure a self-hosted HTTPS ARGUS server in **Settings** (or on the Auth screen) with a live health check. Accounts belong to the backend instance where they are registered; multi-device access works when devices connect to the same server. Switching servers does not migrate data between servers automatically.
 
 ---

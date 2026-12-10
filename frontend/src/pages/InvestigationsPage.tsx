@@ -1,3 +1,4 @@
+import { isAndroidOfflineWorkspace } from '../lib/platform'
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Camera, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Image as ImageIcon, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
@@ -63,7 +64,7 @@ export function InvestigationsPage() {
   const create = useMutation({
     mutationFn: async (body: any) => {
       const created = await api<Investigation>('/api/v1/investigations', { method: 'POST', body: JSON.stringify(body) })
-      if (body._autoRun) {
+      if (body._autoRun && !isAndroidOfflineWorkspace()) {
         await api(`/api/v1/investigations/${created.id}/run`, { method: 'POST', body: JSON.stringify({ mode: body.mode || 'standard' }) })
       }
       return created
@@ -214,7 +215,7 @@ export function InvestigationsPage() {
         <Sparkles size={16}/>
         <Input value={omniInput} onChange={(e) => { setOmniInput(e.target.value); setOmniDetected(null) }} placeholder="Paste any indicator: domain, IP, URL, AS13335, SHA-256 hash/cert, Organization, Name, @username, email, +phone, crypto, or image URL..."/>
         <Button type="submit" disabled={create.isPending || omniInput.trim().length < 2}>
-          <Radar size={15}/> {create.isPending ? 'Launching...' : 'Auto-investigate'}
+          <Radar size={15}/> {create.isPending ? 'Creating...' : isAndroidOfflineWorkspace() ? 'Create workspace' : 'Auto-investigate'}
         </Button>
       </form>
       {omniDetected && (
@@ -413,7 +414,7 @@ function CreateModal({
   const [maxHops, setMaxHops] = useState(2)
   const [secondaryRaw, setSecondaryRaw] = useState('')
   const [authorized, setAuthorized] = useState(false)
-  const [autoRun, setAutoRun] = useState(true)
+  const [autoRun, setAutoRun] = useState(() => !isAndroidOfflineWorkspace())
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [uploaded, setUploaded] = useState<UploadedImage | null>(null)
@@ -553,7 +554,7 @@ function CreateModal({
       <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
       <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
       {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own this email address or have explicit authorization to assess its public exposure and registered platforms.</span></label>}
-      <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>
+      {!isAndroidOfflineWorkspace() && <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>}
       <div className="scope-note"><span>COLLECTION SCOPE</span><p>{SCOPE_DESCRIPTIONS[targetType]}</p></div>
       {error && <div className="error-message">{error}</div>}
       <div className="modal-actions"><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" disabled={loading || uploading || (targetType === 'email' && !authorized)}>{loading ? 'Creating...' : autoRun ? 'Create & run' : 'Create workspace'}<ArrowRight size={15}/></Button></div>

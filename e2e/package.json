@@ -3,7 +3,8 @@
   "private": true,
   "version": "0.2.0",
   "scripts": {
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:preview": "playwright test --config playwright.preview.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.59.0"

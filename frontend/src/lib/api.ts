@@ -1,6 +1,7 @@
 import {
   downloadOrShareFile,
   getApiBase,
+  isAndroidOfflineWorkspace,
   getCsrfToken,
   getPlatformKind,
   loadNativeRefreshToken,
@@ -549,7 +550,10 @@ export function streamInvestigationEvents(
         if (token) headers.set('Authorization', `Bearer ${token}`)
         if (cursor) headers.set('Last-Event-ID', cursor)
         const sseFetch = (typeof window !== 'undefined' && (window as any).CapacitorWebFetch) || fetch
-        const response = await sseFetch(apiUrl(`/api/v1/investigations/${id}/events`), { headers, signal })
+        const endpoint = apiUrl(`/api/v1/investigations/${id}/events`)
+        const response = isAndroidOfflineWorkspace()
+          ? await platformFetch(endpoint, { headers, signal })
+          : await sseFetch(endpoint, { headers, signal })
         if (response.status === 401 || response.status === 403) return
         if (!response.ok || !response.body) throw new Error(`Event stream failed (${response.status})`)
         const reader = response.body.getReader()

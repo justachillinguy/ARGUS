@@ -165,7 +165,7 @@ app.add_middleware(
     allow_origins=_effective_cors_origins,
     allow_credentials="*" not in _effective_cors_origins,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Last-Event-ID", "X-ARGUS-CSRF", "X-ARGUS-Client"],
+    allow_headers=["Authorization", "Content-Type", "Last-Event-ID", "X-ARGUS-CSRF", "X-ARGUS-Client", "X-Argus-Local-Key"],
 )
 if "*" not in settings.trusted_host_list:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list)

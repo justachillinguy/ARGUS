@@ -1,4 +1,30 @@
 apply plugin: 'com.android.application'
+apply plugin: 'com.chaquo.python'
+
+def repoRoot = rootProject.file('../..')
+def localAbis = providers.gradleProperty('argusAndroidAbis').orElse('arm64-v8a').get().split(',')
+if (!localAbis.every { it == 'arm64-v8a' || it == 'x86_64' }) {
+    throw new GradleException('ARGUS Android requires arm64-v8a and/or x86_64.')
+}
+def argusWheels = providers.environmentVariable('ARGUS_ANDROID_WHEELS').orNull
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        def pythonBin = providers.environmentVariable('ARGUS_ANDROID_PYTHON').orNull
+        if (pythonBin) buildPython(pythonBin)
+        pip {
+            install '-r', new File(repoRoot, 'mobile/android/requirements-embedded.txt').absolutePath
+            if (argusWheels) options '--find-links', file(argusWheels).absolutePath
+            options '--only-binary=:all:'
+        }
+    }
+    sourceSets {
+        getByName('main') {
+            srcDir new File(repoRoot, 'backend')
+            include 'android_entry.py', 'app/**/*.py'
+        }
+    }
+}
 
 android {
     namespace "org.argus.osint"
@@ -7,8 +33,11 @@ android {
         applicationId "org.argus.osint"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "0.2.0"
+        versionCode 3
+        versionName "0.2.1"
+        ndk {
+            abiFilters(*localAbis)
+        }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

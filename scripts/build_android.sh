@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+variant="${1:-debug}"
+case "$variant" in debug) task=assembleDebug;; release) task=assembleRelease;; *) echo "Use debug or release" >&2; exit 2;; esac
+: "${ANDROID_HOME:?Point ANDROID_HOME at an Android SDK with platform 34 and build-tools installed.}"
+: "${ARGUS_ANDROID_WHEELS:?Point ARGUS_ANDROID_WHEELS at a verified Android wheelhouse. See docs/ANDROID_STANDALONE.md.}"
+[[ -d "$ARGUS_ANDROID_WHEELS" ]] || { echo "Android wheelhouse directory not found." >&2; exit 2; }
+export ARGUS_ANDROID_WHEELS="$(cd -- "$ARGUS_ANDROID_WHEELS" && pwd)"
+export ARGUS_ANDROID_PYTHON="${ARGUS_ANDROID_PYTHON:-python3.13}"
+"$ARGUS_ANDROID_PYTHON" -c 'import sys; assert sys.version_info[:2] == (3, 13)'
+java -version 2>&1 | grep -Eq 'version "17[."]' || { echo "Use JDK 17." >&2; exit 2; }
+(cd "$root/frontend" && npm ci && npm run build)
+(cd "$root/mobile" && npm ci && npx --no-install cap sync android)
+(cd "$root/mobile/android" && bash gradlew "$task" --no-daemon "-PargusAndroidAbis=${ARGUS_ANDROID_ABIS:-arm64-v8a}")
+if [[ "$variant" == release ]]; then
+    apk="$root/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+else
+    apk="$root/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+fi
+test -s "$apk"
+printf '%s\n' "$apk"

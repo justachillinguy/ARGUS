@@ -9,6 +9,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $env:ARGUS_ANDROID_WHEELS -or -not (Test-Path -LiteralPath $env:ARGUS_ANDROID_WHEELS -PathType Container)) {
+  throw 'Set ARGUS_ANDROID_WHEELS to a trusted Android wheelhouse. See docs/ANDROID_STANDALONE.md.'
+}
+$env:ARGUS_ANDROID_WHEELS = (Resolve-Path -LiteralPath $env:ARGUS_ANDROID_WHEELS).Path
+if ($env:ARGUS_ANDROID_PYTHON) {
+  & $env:ARGUS_ANDROID_PYTHON -c 'import sys; assert sys.version_info[:2] == (3, 13)'
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
 if (-not $env:ANDROID_HOME -and (Test-Path 'C:\Android\android-sdk')) {
@@ -24,6 +33,8 @@ $env:JAVA_HOME = $javacDir
 Write-Host "== 1/3 Building ARGUS React frontend =="
 Push-Location (Join-Path $Root 'frontend')
 try {
+  npm ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   npm run build
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
@@ -46,7 +57,8 @@ Write-Host "== 3/3 Building Android APK ($Variant) =="
 Push-Location (Join-Path $Root 'mobile\android')
 try {
   $task = if ($Variant -eq 'release') { 'assembleRelease' } else { 'assembleDebug' }
-  & .\gradlew.bat $task --no-daemon
+  $abis = if ($env:ARGUS_ANDROID_ABIS) { $env:ARGUS_ANDROID_ABIS } else { 'arm64-v8a' }
+  & .\gradlew.bat $task --no-daemon "-PargusAndroidAbis=$abis"
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   Pop-Location
@@ -61,5 +73,5 @@ $apkPath = Join-Path $Root $apkRel
 if (Test-Path $apkPath) {
   Write-Host "`nAPK generated: $apkPath" -ForegroundColor Green
 } else {
-  Write-Warning "Build finished; inspect mobile\android\app\build\outputs\apk for output files."
+  throw "Build finished without the expected APK: $apkPath"
 }
