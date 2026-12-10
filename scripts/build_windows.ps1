@@ -7,6 +7,10 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$env:VITE_APP_VERSION = (Get-Content -Raw -LiteralPath (Join-Path $Root 'VERSION')).Trim()
+$env:VITE_BUILD_COMMIT = (& git -C $Root rev-parse --verify HEAD)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the build commit.' }
+
 $BackendDir = Join-Path $Root 'backend'
 $FrontendDir = Join-Path $Root 'frontend'
 $DesktopDir = Join-Path $Root 'desktop'
@@ -15,6 +19,8 @@ $TauriResBackend = Join-Path $DesktopDir 'src-tauri\resources\backend'
 Write-Host "== 1/4 Building ARGUS React frontend =="
 Push-Location $FrontendDir
 try {
+  npm ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   npm run build
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
@@ -45,9 +51,10 @@ Copy-Item -Recurse -Force (Join-Path $BackendDir 'dist\argus-backend\*') $TauriR
 Write-Host "== 4/4 Building Tauri 2 Windows installer =="
 Push-Location $DesktopDir
 try {
-  if (-not (Test-Path 'node_modules')) {
-    npm install --no-audit --no-fund
-  }
+  npm ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $nsisDir = Join-Path $DesktopDir 'src-tauri\target\release\bundle\nsis'
+  if (Test-Path -LiteralPath $nsisDir) { Remove-Item -LiteralPath $nsisDir -Recurse -Force }
   npm run build
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
@@ -55,12 +62,13 @@ try {
 }
 
 $nsisDir = Join-Path $DesktopDir 'src-tauri\target\release\bundle\nsis'
-$exe = Get-ChildItem -Path $nsisDir -Filter '*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($exe) {
-  $namedCopy = Join-Path $DesktopDir 'dist\ARGUS-Setup-x64.exe'
+$executables = @(Get-ChildItem -LiteralPath $nsisDir -Filter '*x64-setup.exe' -File -ErrorAction SilentlyContinue)
+if ($executables.Count -eq 1) {
+  $exe = $executables[0]
+  $namedCopy = Join-Path $DesktopDir 'dist\ARGUS-Windows-x64-Setup.exe'
   New-Item -ItemType Directory -Force -Path (Join-Path $DesktopDir 'dist') | Out-Null
   Copy-Item -Force $exe.FullName $namedCopy
   Write-Host "`nWindows installer ready: $namedCopy" -ForegroundColor Green
 } else {
-  Write-Warning "Installer .exe not found under $nsisDir"
+  throw "Expected one new x64 NSIS installer beneath $nsisDir"
 }

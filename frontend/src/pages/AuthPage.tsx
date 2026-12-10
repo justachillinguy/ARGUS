@@ -10,7 +10,8 @@ import {
   registerAccount,
   startGuestSession,
 } from '../lib/api'
-import { getApiBase, getPlatformKind, getServerConfig } from '../lib/platform'
+import { getServerConfig } from '../lib/platform'
+import { useConnectivity, useWorkspaceStatusLabel } from '../lib/connectivity'
 import { useAuth } from '../store/auth'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -39,7 +40,8 @@ export function AuthPage() {
     ? rawFrom
     : '/'
 
-  const platform = getPlatformKind()
+  const activeBackendStatus = useConnectivity((s) => s.backendStatus)
+  const modeLabel = useWorkspaceStatusLabel().toUpperCase()
   const serverConfig = getServerConfig()
 
   const loadStatus = useCallback(() => {
@@ -58,7 +60,7 @@ export function AuthPage() {
 
   useEffect(() => {
     loadStatus()
-  }, [loadStatus])
+  }, [loadStatus, activeBackendStatus === 'ready'])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -104,13 +106,7 @@ export function AuthPage() {
   const registrationAllowed = status?.registration_open ?? true
   const guestAllowed = status?.guest_enabled ?? true
   const initialSetup = Boolean(status && !status.initialized)
-  const modeLabel = serverConfig.mode === 'server'
-    ? `CONNECTED SERVER · ${getApiBase() || 'UNCONFIGURED'}`
-    : platform === 'windows'
-      ? 'LOCAL DESKTOP NODE'
-      : platform === 'android'
-        ? 'ANDROID WORKSTATION'
-        : 'SECURE LOCAL WORKSPACE'
+
 
   return (
     <div className="auth-screen">

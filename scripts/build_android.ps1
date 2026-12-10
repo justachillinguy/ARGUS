@@ -24,6 +24,10 @@ if ($Standalone) {
   $gradleMode = @('-PargusAndroidStandalone=true', "-PargusAndroidAbis=$abis")
 }
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$env:VITE_APP_VERSION = (Get-Content -Raw -LiteralPath (Join-Path $Root 'VERSION')).Trim()
+$env:VITE_BUILD_COMMIT = (& git -C $Root rev-parse --verify HEAD)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the build commit.' }
+
 
 if (-not $env:ANDROID_HOME -and (Test-Path 'C:\Android\android-sdk')) {
   $env:ANDROID_HOME = 'C:\Android\android-sdk'
@@ -49,10 +53,9 @@ try {
 Write-Host "== 2/3 Syncing Capacitor Android assets =="
 Push-Location (Join-Path $Root 'mobile')
 try {
-  if (-not (Test-Path 'node_modules')) {
-    npm ci --no-audit --no-fund
-  }
-  npx cap sync android
+  npm ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  npx --no-install cap sync android
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   Pop-Location
@@ -62,6 +65,8 @@ Write-Host "== 3/3 Building Android APK ($Variant) =="
 Push-Location (Join-Path $Root 'mobile\android')
 try {
   $task = if ($Variant -eq 'release') { 'assembleRelease' } else { 'assembleDebug' }
+  & .\gradlew.bat :app:clean --no-daemon @gradleMode
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   & .\gradlew.bat $task --no-daemon @gradleMode
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
@@ -76,7 +81,14 @@ $apkRel = if ($Variant -eq 'release') {
 $apkPath = Join-Path $Root $apkRel
 if (Test-Path $apkPath) {
   $mode = if ($Standalone) { 'standalone' } else { 'connected' }
-  Write-Host "`n$mode APK generated: $apkPath" -ForegroundColor Green
+  $Version = $env:VITE_APP_VERSION
+  $Out = if ($env:ARGUS_ANDROID_OUTPUT_DIR) { $env:ARGUS_ANDROID_OUTPUT_DIR } else { Join-Path $Root 'mobile\dist' }
+  New-Item -ItemType Directory -Force -Path $Out | Out-Null
+  $abiSuffix = if ($Standalone) { "-$abis" } else { "" }
+  $signing = if ($Variant -eq 'release') { 'unsigned' } else { 'debug' }
+  $Asset = Join-Path $Out "ARGUS-Android-$mode$abiSuffix-v$Version-$signing.apk"
+  Copy-Item -LiteralPath $apkPath -Destination $Asset -Force
+  Write-Host "`n$mode APK generated: $Asset" -ForegroundColor Green
 } else {
   throw "Build finished without the expected APK: $apkPath"
 }

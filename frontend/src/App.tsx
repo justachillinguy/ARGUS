@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import './username-workbench.css'
 import './contextual-dorks.css'
 import './map-intelligence.css'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, getToken, refreshAuthSession, setToken, User } from './lib/api'
-import { initConnectivityAndPwa } from './lib/connectivity'
+import { initConnectivityAndPwa, probeBackendHealth, useConnectivity, useWorkspaceStatusLabel } from './lib/connectivity'
 import {
   ensureDesktopLocalBackend,
   ensureAndroidLocalBackend,
@@ -57,6 +58,8 @@ function Protected({ children }: { children: JSX.Element }) {
 
 export default function App() {
   const [checking, setChecking] = useState(true)
+  const queryClient = useQueryClient()
+  const workspaceStatus = useWorkspaceStatusLabel()
   const [bootError, setBootError] = useState('')
   const setUser = useAuth((state) => state.setUser)
   const navigate = useNavigate()
@@ -120,12 +123,24 @@ export default function App() {
   const bootstrapSession = useCallback(async () => {
     setChecking(true)
     setBootError('')
+    const status = useConnectivity.getState()
+    status.setBackendStatus('starting')
+    const cfg = getServerConfig()
+    const embedded = cfg.mode === 'local' && (isTauriRuntime() || isCapacitorNative())
     try {
-      const cfg = getServerConfig()
-      if (isTauriRuntime() && cfg.mode === 'local') {
-        await ensureDesktopLocalBackend()
-      } else if (isCapacitorNative() && cfg.mode === 'local') {
-        await ensureAndroidLocalBackend()
+      if (embedded) {
+        if (isTauriRuntime()) await ensureDesktopLocalBackend()
+        else await ensureAndroidLocalBackend()
+      }
+      try {
+        const { version } = await probeBackendHealth()
+        status.setBackendStatus('ready', '', version)
+      } catch {
+        if (embedded) throw new Error('The local engine did not answer its readiness check.')
+        status.setBackendStatus('unavailable', 'Check the ARGUS server endpoint and try again.')
+        // A connected-only install can reach the connection controls without
+        // sending credentials to an absent/unhealthy or incorrect endpoint.
+        return
       }
 
       const token = getToken()
@@ -146,6 +161,7 @@ export default function App() {
         setUser(null)
       }
     } catch (err) {
+      status.setBackendStatus('error', 'The local engine could not initialize.')
       setBootError(err instanceof Error ? err.message : 'Unable to start local ARGUS backend')
       setUser(null)
     } finally {
@@ -157,7 +173,81 @@ export default function App() {
     void bootstrapSession()
   }, [bootstrapSession])
 
-  if (checking) return <ArgusBootScreen label="INITIALIZING ARGUS" />
+  useEffect(() => {
+    if (checking) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    let inFlight = false
+    let attempt = 0
+    const localNative = getServerConfig().mode === 'local' && (isTauriRuntime() || isCapacitorNative())
+    const queue = (delay: number) => {
+      if (controller.signal.aborted || inFlight || timer !== undefined || document.hidden) return
+      timer = window.setTimeout(() => {
+        timer = undefined
+        void checkAndRecover()
+      }, delay)
+    }
+    const checkAndRecover = async () => {
+      if (controller.signal.aborted || inFlight) return
+      const status = useConnectivity.getState()
+      if (status.backendStatus === 'recovering') return // Manual restart owns readiness until reload.
+      if (!localNative && status.networkStatus === 'offline') return
+      inFlight = true
+      try {
+        let version: string | undefined
+        try {
+          ({ version } = await probeBackendHealth(controller.signal))
+        } catch (error) {
+          if (!localNative || controller.signal.aborted) throw error
+          status.setBackendStatus('recovering')
+          if (isTauriRuntime()) await ensureDesktopLocalBackend()
+          else await ensureAndroidLocalBackend()
+          if (controller.signal.aborted) return
+          ;({ version } = await probeBackendHealth(controller.signal))
+        }
+        if (controller.signal.aborted) return
+        const regained = useConnectivity.getState().backendStatus !== 'ready'
+        status.setBackendStatus('ready', '', version)
+        attempt = 0
+        if (bootError) {
+          void bootstrapSession()
+        } else if (regained) {
+          if (!useAuth.getState().user && !useAuth.getState().manualLogout) {
+            const session = await refreshAuthSession()
+            if (!controller.signal.aborted && session?.user && !useAuth.getState().manualLogout) setUser(session.user)
+          }
+          if (!controller.signal.aborted) void queryClient.invalidateQueries()
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          status.setBackendStatus('unavailable', localNative
+            ? 'The local engine did not respond. Retry or restart it from Settings.'
+            : 'The configured server did not respond.')
+          attempt += 1
+        }
+      } finally {
+        inFlight = false
+        if (attempt > 0 && attempt <= 4) queue(Math.min(30_000, 1000 * 2 ** attempt))
+      }
+    }
+    const onResume = () => { attempt = 0; queue(300) }
+    const unsubscribe = useConnectivity.subscribe((next, prev) => {
+      if ((next.networkStatus === 'online' && prev.networkStatus !== 'online')
+          || (next.backendStatus === 'unavailable' && prev.backendStatus === 'ready')) onResume()
+    })
+    window.addEventListener('focus', onResume)
+    window.addEventListener('argus-native-resume', onResume)
+    if (useConnectivity.getState().backendStatus === 'unavailable' && localNative) queue(1000)
+    return () => {
+      controller.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
+      unsubscribe()
+      window.removeEventListener('focus', onResume)
+      window.removeEventListener('argus-native-resume', onResume)
+    }
+  }, [checking, bootError, bootstrapSession, queryClient, setUser])
+
+  if (checking) return <ArgusBootScreen label={workspaceStatus.toUpperCase()} />
   if (bootError) {
     return (
       <div className="boot-screen">

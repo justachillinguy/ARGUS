@@ -1,4 +1,4 @@
-import { isAndroidOfflineWorkspace } from '../lib/platform'
+import { canRunExistingInvestigation } from '../lib/runtimeCapabilities'
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Camera, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Image as ImageIcon, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
@@ -22,6 +22,7 @@ type Candidate = { target_type: TargetType; normalized: string; confidence: numb
 type DetectedTarget = { target_type: TargetType; normalized: string; ambiguous?: boolean; interpretation?: string; candidates?: Candidate[] }
 
 export function InvestigationsPage() {
+  const canRunInvestigation = canRunExistingInvestigation()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const prefillType = (params.get('targetType') as TargetType) || 'domain'
@@ -64,7 +65,7 @@ export function InvestigationsPage() {
   const create = useMutation({
     mutationFn: async (body: any) => {
       const created = await api<Investigation>('/api/v1/investigations', { method: 'POST', body: JSON.stringify(body) })
-      if (body._autoRun && !isAndroidOfflineWorkspace()) {
+      if (body._autoRun && canRunInvestigation) {
         await api(`/api/v1/investigations/${created.id}/run`, { method: 'POST', body: JSON.stringify({ mode: body.mode || 'standard' }) })
       }
       return created
@@ -215,7 +216,7 @@ export function InvestigationsPage() {
         <Sparkles size={16}/>
         <Input value={omniInput} onChange={(e) => { setOmniInput(e.target.value); setOmniDetected(null) }} placeholder="Paste any indicator: domain, IP, URL, AS13335, SHA-256 hash/cert, Organization, Name, @username, email, +phone, crypto, or image URL..."/>
         <Button type="submit" disabled={create.isPending || omniInput.trim().length < 2}>
-          <Radar size={15}/> {create.isPending ? 'Creating...' : isAndroidOfflineWorkspace() ? 'Create workspace' : 'Auto-investigate'}
+          <Radar size={15}/> {create.isPending ? 'Creating...' : canRunInvestigation ? 'Auto-investigate' : 'Create workspace'}
         </Button>
       </form>
       {omniDetected && (
@@ -405,16 +406,17 @@ function CreateModal({
   initialType?: TargetType; initialTarget?: string; initialTitle?: string;
   onClose: () => void; onSubmit: (body: any) => void; loading: boolean; error?: string
 }) {
+  const canRunInvestigation = canRunExistingInvestigation()
   const [title, setTitle] = useState(initialTitle)
   const [description, setDescription] = useState('')
   const [targetType, setTargetType] = useState<TargetType>(initialType)
   const [target, setTarget] = useState(initialTarget)
-  const [mode, setMode] = useState<InvestigationMode>('standard')
-  const [aiMode, setAiMode] = useState<AIInteractionMode>('hybrid')
+  const [mode, setMode] = useState<InvestigationMode>(canRunInvestigation ? 'standard' : 'manual')
+  const [aiMode, setAiMode] = useState<AIInteractionMode>(canRunInvestigation ? 'hybrid' : 'manual')
   const [maxHops, setMaxHops] = useState(2)
   const [secondaryRaw, setSecondaryRaw] = useState('')
   const [authorized, setAuthorized] = useState(false)
-  const [autoRun, setAutoRun] = useState(() => !isAndroidOfflineWorkspace())
+  const [autoRun, setAutoRun] = useState(canRunInvestigation)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [uploaded, setUploaded] = useState<UploadedImage | null>(null)
@@ -472,7 +474,7 @@ function CreateModal({
     }
     onSubmit({
       title, description, target_type: targetType, target, mode, ai_mode: aiMode, max_hops: maxHops,
-      secondary_targets, authorization_confirmed: authorized, _autoRun: autoRun,
+      secondary_targets, authorization_confirmed: authorized, _autoRun: canRunInvestigation && autoRun,
     })
   }
 
@@ -509,7 +511,7 @@ function CreateModal({
           </p>
         </div>
       )}
-      <div className="form-two">
+      {canRunInvestigation && <div className="form-two">
         <label>Investigation mode
           <select className="input" value={mode} onChange={(e) => setMode(e.target.value as InvestigationMode)}>
             <option value="quick">Quick Scan (Hop 0, fast)</option>
@@ -527,8 +529,8 @@ function CreateModal({
             <option value="manual">Manual (Human Analyst Only)</option>
           </select>
         </label>
-      </div>
-      {aiMode === 'ai_only' && (
+      </div>}
+      {canRunInvestigation && aiMode === 'ai_only' && (
         <div className="ai-setup-card">
           <div className="ai-setup-card-head">
             <b>Full AI Mode — Agent Setup Prompt &amp; Anti-Drift Guide</b>
@@ -554,7 +556,7 @@ function CreateModal({
       <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
       <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
       {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own this email address or have explicit authorization to assess its public exposure and registered platforms.</span></label>}
-      {!isAndroidOfflineWorkspace() && <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>}
+      {canRunInvestigation && <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>}
       <div className="scope-note"><span>COLLECTION SCOPE</span><p>{SCOPE_DESCRIPTIONS[targetType]}</p></div>
       {error && <div className="error-message">{error}</div>}
       <div className="modal-actions"><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" disabled={loading || uploading || (targetType === 'email' && !authorized)}>{loading ? 'Creating...' : autoRun ? 'Create & run' : 'Create workspace'}<ArrowRight size={15}/></Button></div>

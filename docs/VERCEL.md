@@ -1,10 +1,10 @@
 # Vercel frontend deployment (native Git integration)
 
-ARGUS supports Vercel as a **static frontend host** using Vercel's native Git integration. This repository intentionally has no active GitHub Actions workflows. A successful Vercel frontend build does not deploy or verify the ARGUS API, database, upload storage, or task execution.
+ARGUS supports Vercel as a **static frontend host** using Vercel's native Git integration. GitHub Actions runs independent source verification; it neither deploys Vercel nor publishes releases. A successful Vercel frontend build does not deploy or verify the ARGUS API, database, upload storage, or task execution.
 
 ## Configure a Vercel project
 
-1. Import this Git repository through Vercel's native Git integration. In the Vercel project Git settings, set `main` as the production branch and enable Preview deployments for pull requests/feature branches. Keep deployment promotion manual; do not add a GitHub Actions workflow. These project settings require operator access and are not verifiable from this repository.
+1. Import this Git repository through Vercel's native Git integration. In the Vercel project Git settings, set `main` as the production branch and enable Preview deployments for pull requests/feature branches. Keep deployment promotion manual. The independent verification workflow must not carry Vercel deployment credentials. These project settings require operator access and are not verifiable from this repository.
 2. Set **Root Directory** to `frontend` and leave “include files outside the root directory” disabled. The frontend build is self-contained.
 3. Use the Vite framework preset, Node.js `22.x` (enforced by `frontend/package.json` `engines.node: ^22.12.0`), install command `npm ci`, build command `npm test && npm run build`, and output directory `dist`. `frontend/vercel.json` records the locked install, test-gated build/output and SPA route fallback. Vercel therefore fails the frontend deployment if Vitest, TypeScript, or the Vite build fails.
 4. Set `VITE_API_BASE` in Vercel's project environment variables to the HTTPS origin of the separately operated ARGUS API, with no trailing slash. Use the API hostname you actually configured; no production address is supplied by this repository. Set it for Preview and Production separately as needed. This value is public browser configuration, **not a secret**.
@@ -12,7 +12,7 @@ ARGUS supports Vercel as a **static frontend host** using Vercel's native Git in
 
 Without `VITE_API_BASE`, frontend requests use same-origin relative `/api` paths. That is suitable for the bundled local application and Vite development proxy, but not for a static Vercel frontend unless an API proxy is separately configured. Never set a browser-facing API URL to `localhost` or `127.0.0.1`.
 
-## Preview authentication check (no GitHub Actions)
+## Isolated Preview authentication check
 
 Vercel's build still runs Vitest and the production frontend build for every native Git Preview. The Playwright check below runs **after** the Preview is available; a green Vercel build alone is not a green authentication check. Run it on each pull request before merging, or run the same command from a trusted runner listening to Vercel deployment-ready events. Neither this command nor the Vercel configuration promotes or publishes anything.
 

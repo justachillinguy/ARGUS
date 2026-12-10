@@ -9,11 +9,12 @@ import {
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/auth'
 import { api, downloadInvestigationBundle, Investigation, logoutSession } from '../lib/api'
-import { applyPwaUpdate, useConnectivity } from '../lib/connectivity'
+import { applyPwaUpdate, useConnectivity, useWorkspaceStatusLabel } from '../lib/connectivity'
 import {
   getAppFullscreenState,
   getPlatformKind,
   getServerConfig,
+  usesEmbeddedAndroidBackend,
   minimizeDesktopWindow,
   toggleAppFullscreen,
   toggleDesktopMaximize,
@@ -51,8 +52,12 @@ export function Layout({ children }: { children: ReactNode }) {
   const clear = useAuth((state) => state.clear)
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const connectivity = useConnectivity((s) => s.status)
-  const connectivityDetail = useConnectivity((s) => s.detail)
+  const workspaceStatus = useWorkspaceStatusLabel()
+  const networkStatus = useConnectivity((s) => s.networkStatus)
+  const backendStatus = useConnectivity((s) => s.backendStatus)
+  const backendDetail = useConnectivity((s) => s.backendDetail)
+  const hasNetworkWarning = networkStatus === 'offline' || networkStatus === 'limited'
+  const hasBackendWarning = backendStatus === 'unavailable' || backendStatus === 'error' || backendStatus === 'recovering'
   const updateAvailable = useConnectivity((s) => s.updateAvailable)
   const installPromptEvent = useConnectivity((s) => s.installPromptEvent)
   const setInstallPromptEvent = useConnectivity((s) => s.setInstallPromptEvent)
@@ -136,7 +141,8 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [mobileOpen])
 
   const alertCount = (dash?.unresolved_contradictions || 0) + (dash?.pending_resolutions || 0) + (dash?.recent_failed_runs?.length || 0)
-  const registeredCount = dash?.source_summary?.registered_collectors ?? 38
+  const registeredCount = dash?.source_summary?.registered_collectors
+  const embeddedAndroid = usesEmbeddedAndroidBackend()
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
   const serverCfg = getServerConfig()
   const platform = getPlatformKind()
@@ -194,7 +200,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <div className="workspace-symbol"><Radar size={14} /></div>
         <div className="workspace-meta">
           <b>{isGuest ? 'Guest workspace' : 'Personal workspace'}</b>
-          <span>{registeredCount} collectors · {isRemote ? 'Remote server' : 'Local node'}</span>
+          <span>{embeddedAndroid ? 'On-device engine' : `${registeredCount ? `${registeredCount} registered · ` : ''}${isRemote ? 'Remote server' : 'Local node'}`}</span>
         </div>
         <ChevronDown size={14} />
       </button>
@@ -260,11 +266,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="system-status" title="Backend operational status">
         <span className={`status-dot ${(dash?.task_queue?.running || 0) > 0 ? '' : 'status-neutral'}`} />
         <span>
-          {connectivity !== 'online'
-            ? connectivity.replace('_', ' ')
-            : (dash?.task_queue?.running || 0) > 0
-              ? `${dash.task_queue.running} task(s) running`
-              : (isRemote ? 'Connected server' : 'Local instance')}
+          {workspaceStatus}
         </span>
         <small>{platform.toUpperCase()}</small>
       </div>
@@ -398,14 +400,21 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      {(connectivity !== 'online' || updateAvailable || isGuest) && (
+      {(hasNetworkWarning || hasBackendWarning || updateAvailable || isGuest) && (
         <div className="status-banner-stack">
-          {connectivity !== 'online' && (
+          {hasBackendWarning && (
+            <div className="status-banner status-banner-warn" role="status">
+              <Activity size={14} />
+              <span><b>{workspaceStatus}:</b>{' '}{backendDetail || 'ARGUS is checking the backend connection.'}</span>
+            </div>
+          )}
+          {hasNetworkWarning && (
             <div className="status-banner status-banner-warn" role="status">
               <WifiOff size={14} />
               <span>
-                <b>{connectivity === 'offline' ? 'Offline' : 'Server unavailable'}:</b>{' '}
-                {connectivityDetail || 'Live OSINT collectors and server sync require an active backend connection.'}
+                <b>{networkStatus === 'offline' ? 'Device is offline' : 'Limited connectivity'}:</b>{' '}
+                {isRemote ? 'Internet access and remote server health are checked separately.'
+                  : 'Local accounts and saved cases are still available while the local engine is ready.'}
               </span>
             </div>
           )}
@@ -420,7 +429,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <div className="status-banner status-banner-guest" role="status">
               <span>
                 <b>Guest workspace</b>
-                {guestDaysLeft !== null ? ` · expires in ${guestDaysLeft} day(s)` : ''} · Passive OSINT active. Create an account or sign in to keep work permanently.
+                {guestDaysLeft !== null ? ` · expires in ${guestDaysLeft} day(s)` : ''} · Create an account or sign in to keep work permanently.
               </span>
               <div className="row-actions">
                 <Button size="sm" variant="secondary" onClick={() => void downloadInvestigationBundle()}>

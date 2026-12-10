@@ -1,12 +1,11 @@
 use rand::RngCore;
 use serde::Serialize;
 use std::fs;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{AppHandle, Manager, RunEvent};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -21,12 +20,14 @@ pub struct LocalBackendInfo {
     pub port: u16,
     pub data_dir: String,
     pub status: String,
+    pub access_key: String,
 }
 
 struct BackendState {
     child: Option<Child>,
     port: u16,
     handshake: String,
+    access_key: String,
     #[cfg(windows)]
     job_handle: isize,
 }
@@ -128,7 +129,8 @@ fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     if ok == 0 {
         return Err("Windows DPAPI encryption failed".to_string());
     }
-    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    let bytes =
+        unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
     unsafe {
         LocalFree(output.pbData as _);
     }
@@ -164,7 +166,8 @@ fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
     if ok == 0 {
         return Err("Windows DPAPI decryption failed".to_string());
     }
-    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    let bytes =
+        unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
     unsafe {
         LocalFree(output.pbData as _);
     }
@@ -192,7 +195,23 @@ fn secret_path(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
 fn store_secure_secret(app: AppHandle, key: String, value: String) -> Result<(), String> {
     let path = secret_path(&app, &key)?;
     let encrypted = dpapi_protect(value.as_bytes())?;
-    fs::write(path, encrypted).map_err(|e| format!("Failed writing protected credential: {e}"))
+    let pending = path.with_extension(format!("tmp-{}", random_hex(16)));
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&pending)?;
+        file.write_all(&encrypted)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&pending, &path)
+    };
+    let result = write().map_err(|e| format!("Failed writing protected credential: {e}"));
+    if result.is_err() {
+        let _ = fs::remove_file(pending);
+    }
+    result
 }
 
 #[tauri::command]
@@ -201,7 +220,8 @@ fn load_secure_secret(app: AppHandle, key: String) -> Result<Option<String>, Str
     if !path.exists() {
         return Ok(None);
     }
-    let encrypted = fs::read(&path).map_err(|e| format!("Failed reading protected credential: {e}"))?;
+    let encrypted =
+        fs::read(&path).map_err(|e| format!("Failed reading protected credential: {e}"))?;
     match dpapi_unprotect(&encrypted) {
         Ok(plain) => Ok(Some(String::from_utf8_lossy(&plain).to_string())),
         Err(_) => Ok(None),
@@ -227,19 +247,45 @@ fn get_or_create_jwt_secret(app: &AppHandle) -> Result<String, String> {
     let config_dir = app_root_dir(app)?.join("config");
     fs::create_dir_all(&config_dir).map_err(|e| format!("Failed creating config dir: {e}"))?;
     let key_file = config_dir.join("jwt_secret.dpapi");
-    if key_file.exists() {
-        if let Ok(raw) = fs::read(&key_file) {
-            if let Ok(plain) = dpapi_unprotect(&raw) {
-                let s = String::from_utf8_lossy(&plain).trim().to_string();
-                if s.len() >= 32 {
-                    return Ok(s);
-                }
+    match fs::read(&key_file) {
+        Ok(raw) => {
+            let plain = dpapi_unprotect(&raw).map_err(|_| {
+                "Existing backend signing key cannot be decrypted; workspace was left unchanged"
+                    .to_string()
+            })?;
+            let secret = String::from_utf8(plain).map_err(|_| {
+                "Existing backend signing key is invalid; workspace was left unchanged".to_string()
+            })?;
+            let secret = secret.trim();
+            if secret.len() < 32 {
+                return Err(
+                    "Existing backend signing key is invalid; workspace was left unchanged"
+                        .to_string(),
+                );
             }
+            return Ok(secret.to_string());
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(format!(
+                "Failed reading existing backend signing key: {err}"
+            ))
         }
     }
     let fresh = random_hex(32);
     let protected = dpapi_protect(fresh.as_bytes())?;
-    fs::write(&key_file, protected).map_err(|e| format!("Failed storing backend signing key: {e}"))?;
+    // Refuse to overwrite another instance's key. Never silently rotate a
+    // previously persisted secret and invalidate users' sessions.
+    use std::io::Write;
+    let mut created = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&key_file)
+        .map_err(|e| format!("Failed creating backend signing key: {e}"))?;
+    created
+        .write_all(&protected)
+        .and_then(|_| created.sync_all())
+        .map_err(|e| format!("Failed storing backend signing key: {e}"))?;
     Ok(fresh)
 }
 
@@ -266,6 +312,7 @@ fn resolve_backend_executable(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     // Development fallback when running `tauri dev` from desktop/src-tauri
+    #[cfg(debug_assertions)]
     let dev_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -273,51 +320,66 @@ fn resolve_backend_executable(app: &AppHandle) -> Option<PathBuf> {
         .join("dist")
         .join("argus-backend")
         .join("argus-backend.exe");
+    #[cfg(debug_assertions)]
     if dev_path.is_file() {
         return Some(dev_path);
     }
     None
 }
 
-fn allocate_loopback_port() -> Result<u16, String> {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|e| format!("Failed allocating loopback port: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed reading allocated port: {e}"))?
-        .port();
-    drop(listener);
-    Ok(port)
+fn local_agent(timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .redirects(0)
+        .timeout(timeout)
+        .build()
 }
 
-fn check_health(port: u16) -> bool {
-    let url = format!("http://127.0.0.1:{port}/api/health");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_millis(900))
-        .build();
-    match agent.get(&url).call() {
-        Ok(resp) => resp.status() == 200,
-        Err(_) => false,
+fn check_health(port: u16, handshake: &str) -> bool {
+    if port == 0 || handshake.is_empty() {
+        return false;
+    }
+    let url = format!("http://127.0.0.1:{port}/api/v1/internal/desktop-ready");
+    matches!(
+        local_agent(Duration::from_millis(900))
+            .get(&url)
+            .set("X-ARGUS-Handshake", handshake)
+            .call(),
+        Ok(response) if response.status() == 204,
+    )
+}
+
+fn local_backend_info(
+    port: u16,
+    data_dir: &Path,
+    recovered: bool,
+    access_key: &str,
+) -> LocalBackendInfo {
+    LocalBackendInfo {
+        base_url: format!("http://127.0.0.1:{port}"),
+        port,
+        data_dir: data_dir.to_string_lossy().to_string(),
+        status: if recovered { "recovered" } else { "running" }.into(),
+        access_key: access_key.into(),
     }
 }
 
-fn read_tail(path: &Path, max_chars: usize) -> String {
-    match fs::read_to_string(path) {
-        Ok(content) => {
-            let len = content.len();
-            if len <= max_chars {
-                content
-            } else {
-                content[len - max_chars..].to_string()
-            }
-        }
-        Err(_) => String::new(),
+struct ReadinessFile(PathBuf);
+
+impl Drop for ReadinessFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
 
-#[tauri::command]
-fn ensure_local_backend(app: AppHandle, state: State<'_, ManagedBackend>) -> Result<LocalBackendInfo, String> {
-    let root = app_root_dir(&app)?;
+fn published_port(path: &Path) -> Option<u16> {
+    let value = fs::read_to_string(path).ok()?;
+    let port: u16 = value.trim().parse().ok()?;
+    (port != 0).then_some(port)
+}
+
+fn start_or_recover(app: &AppHandle, force_restart: bool) -> Result<LocalBackendInfo, String> {
+    let root = app_root_dir(app)?;
     let data_dir = root.join("data");
     let logs_dir = root.join("logs");
     let exports_dir = root.join("exports");
@@ -326,35 +388,34 @@ fn ensure_local_backend(app: AppHandle, state: State<'_, ManagedBackend>) -> Res
         fs::create_dir_all(d).map_err(|e| format!("Failed creating {}: {e}", d.display()))?;
     }
 
+    let state = app.state::<ManagedBackend>();
     let mut guard = state
         .0
         .lock()
         .map_err(|_| "Backend state lock poisoned".to_string())?;
-
-    if let Some(child) = guard.child.as_mut() {
-        match child.try_wait() {
-            Ok(None) => {
-                if check_health(guard.port) {
-                    return Ok(LocalBackendInfo {
-                        base_url: format!("http://127.0.0.1:{}", guard.port),
-                        port: guard.port,
-                        data_dir: data_dir.to_string_lossy().to_string(),
-                        status: "running".to_string(),
-                    });
-                }
-            }
-            _ => {
-                guard.child = None;
-            }
-        }
+    let is_running = guard
+        .child
+        .as_mut()
+        .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+    if !force_restart && is_running && check_health(guard.port, &guard.handshake) {
+        return Ok(local_backend_info(
+            guard.port,
+            &data_dir,
+            false,
+            &guard.access_key,
+        ));
     }
+    let recovered = guard.child.is_some();
+    // Never start a replacement until the previous process has been reaped.
+    shutdown_backend_state(&mut guard);
 
-    let exe = resolve_backend_executable(&app).ok_or_else(|| {
+    let exe = resolve_backend_executable(app).ok_or_else(|| {
         "Bundled ARGUS backend executable was not found. Reinstall ARGUS or switch to Connected Server mode.".to_string()
     })?;
-    let port = allocate_loopback_port()?;
-    let handshake = random_hex(24);
-    let jwt_secret = get_or_create_jwt_secret(&app)?;
+    let handshake = random_hex(32);
+    let access_key = random_hex(32);
+    let readiness = ReadinessFile(temp_dir.join(format!("backend-{}.port", random_hex(16))));
+    let jwt_secret = get_or_create_jwt_secret(app)?;
     let db_path = data_dir.join("argus.db");
     let db_url = format!("sqlite:///{}", db_path.to_string_lossy().replace('\\', "/"));
     let log_file = logs_dir.join("backend.log");
@@ -374,16 +435,21 @@ fn ensure_local_backend(app: AppHandle, state: State<'_, ManagedBackend>) -> Res
 
     let mut cmd = Command::new(&exe);
     cmd.env("ARGUS_HOST", "127.0.0.1")
-        .env("ARGUS_PORT", port.to_string())
+        .env("ARGUS_PORT", "0")
+        .env("ARGUS_DESKTOP_READY_FILE", &readiness.0)
+        .env("ARGUS_IGNORE_DOTENV", "1")
+        .env_remove("ARGUS_EMBEDDED_ANDROID")
         .env("ARGUS_DATA_DIR", &data_dir)
         .env("ARGUS_LOG_FILE", &log_file)
         .env("ARGUS_LOCAL_HANDSHAKE", &handshake)
+        .env("ARGUS_DESKTOP_ACCESS_KEY", &access_key)
         .env("ENVIRONMENT", "development")
         .env("SECRET_KEY", &jwt_secret)
         .env("DATABASE_URL", &db_url)
         .env("ARGUS_BOOTSTRAP_DEFAULT_ADMIN", "false")
         .env("ALLOW_PUBLIC_REGISTRATION", "true")
         .env("GUEST_ENABLED", "true")
+        .env("ENABLE_ACTIVE_PORT_CHECKS", "false")
         .env("TRUSTED_HOSTS", "127.0.0.1,localhost")
         .env(
             "CORS_ORIGINS",
@@ -398,62 +464,84 @@ fn ensure_local_backend(app: AppHandle, state: State<'_, ManagedBackend>) -> Res
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let mut child = cmd
+    let child = cmd
         .spawn()
         .map_err(|e| format!("Failed starting local backend ({}): {e}", exe.display()))?;
+    #[cfg(windows)]
+    {
+        guard.job_handle = attach_kill_on_close_job(&child);
+    }
+    guard.child = Some(child);
+    guard.handshake = handshake;
+    guard.access_key = access_key;
 
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            let excerpt = read_tail(&log_file, 600);
-            return Err(format!(
-                "Local backend exited prematurely with status {status}. Check {}: {excerpt}",
-                log_file.display()
-            ));
-        }
-        if check_health(port) {
-            #[cfg(windows)]
-            let job = attach_kill_on_close_job(&child);
-            guard.child = Some(child);
-            guard.port = port;
-            guard.handshake = handshake;
-            #[cfg(windows)]
-            {
-                if guard.job_handle != 0 {
-                    unsafe {
-                        windows_sys::Win32::Foundation::CloseHandle(guard.job_handle as _);
-                    }
-                }
-                guard.job_handle = job;
+        match guard
+            .child
+            .as_mut()
+            .expect("child registered immediately after spawn")
+            .try_wait()
+        {
+            Ok(Some(status)) => {
+                shutdown_backend_state(&mut guard);
+                return Err(format!(
+                    "Local backend exited with status {status}. Check the local backend log at {}.",
+                    log_file.display()
+                ));
             }
-            return Ok(LocalBackendInfo {
-                base_url: format!("http://127.0.0.1:{port}"),
-                port,
-                data_dir: data_dir.to_string_lossy().to_string(),
-                status: "running".to_string(),
-            });
+            Ok(None) => {}
+            Err(err) => {
+                shutdown_backend_state(&mut guard);
+                return Err(format!("Could not monitor local backend: {err}"));
+            }
         }
-        std::thread::sleep(Duration::from_millis(250));
+        if let Some(port) = published_port(&readiness.0) {
+            guard.port = port;
+            if check_health(port, &guard.handshake) {
+                return Ok(local_backend_info(
+                    port,
+                    &data_dir,
+                    recovered,
+                    &guard.access_key,
+                ));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
 
-    let _ = child.kill();
-    let _ = child.wait();
-    let excerpt = read_tail(&log_file, 600);
+    shutdown_backend_state(&mut guard);
     Err(format!(
-        "Timed out waiting for local ARGUS backend health check on 127.0.0.1:{port}. Log: {excerpt}"
+        "Local backend did not become ready in 30 seconds. Check its local log at {}.",
+        log_file.display()
     ))
+}
+
+#[tauri::command]
+async fn ensure_local_backend(app: AppHandle) -> Result<LocalBackendInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || start_or_recover(&app, false))
+        .await
+        .map_err(|e| format!("Could not start local backend: {e}"))?
+}
+
+#[tauri::command]
+async fn restart_local_backend(app: AppHandle) -> Result<LocalBackendInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || start_or_recover(&app, true))
+        .await
+        .map_err(|e| format!("Could not restart local backend: {e}"))?
 }
 
 fn shutdown_backend_state(guard: &mut BackendState) {
     let port = guard.port;
-    let handshake = guard.handshake.clone();
+    let handshake = std::mem::take(&mut guard.handshake);
+    guard.port = 0;
+    guard.access_key.clear();
     if let Some(mut child) = guard.child.take() {
-        if port > 0 && !handshake.is_empty() {
+        // Do not wait on HTTP when the child already exited or another local
+        // process has inherited the port.
+        if matches!(child.try_wait(), Ok(None)) && check_health(port, &handshake) {
             let url = format!("http://127.0.0.1:{port}/api/v1/internal/shutdown");
-            let agent = ureq::AgentBuilder::new()
-                .timeout(Duration::from_millis(1200))
-                .build();
-            let _ = agent
+            let _ = local_agent(Duration::from_millis(1200))
                 .post(&url)
                 .set("X-ARGUS-Handshake", &handshake)
                 .call();
@@ -514,23 +602,57 @@ fn window_is_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
     window.is_fullscreen().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err("Only http:// or https:// external URLs are permitted".to_string());
-    }
-    if trimmed.contains(['\r', '\n', '\0']) {
+fn validated_external_url(raw: &str) -> Result<tauri::Url, String> {
+    let candidate = raw.trim();
+    if candidate.chars().any(|c| c.is_control()) {
         return Err("Invalid characters in URL".to_string());
     }
+    let url = tauri::Url::parse(candidate).map_err(|_| "Invalid external URL".to_string())?;
+    if !matches!(url.scheme(), "https" | "http") || url.host_str().is_none() {
+        return Err("Only HTTP or HTTPS external URLs are permitted".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("External URLs cannot contain credentials".to_string());
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let url = validated_external_url(&url)?;
+    let trimmed = url.as_str();
     #[cfg(windows)]
     {
-        Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", trimmed])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed opening external URL: {e}"))?;
-        return Ok(());
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                operation: *const u16,
+                file: *const u16,
+                parameters: *const u16,
+                directory: *const u16,
+                show_command: i32,
+            ) -> isize;
+        }
+        let verb = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+        let target: Vec<u16> = trimmed.encode_utf16().chain(Some(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        return if result > 32 {
+            Ok(())
+        } else {
+            Err(format!(
+                "Windows could not open the URL (shell status {result})"
+            ))
+        };
     }
     #[cfg(target_os = "macos")]
     {
@@ -557,11 +679,13 @@ pub fn run() {
             child: None,
             port: 0,
             handshake: String::new(),
+            access_key: String::new(),
             #[cfg(windows)]
             job_handle: 0,
         })))
         .invoke_handler(tauri::generate_handler![
             ensure_local_backend,
+            restart_local_backend,
             store_secure_secret,
             load_secure_secret,
             delete_secure_secret,
@@ -575,15 +699,22 @@ pub fn run() {
         .expect("error while building ARGUS desktop shell");
 
     app.run(|app_handle, event| {
-        if matches!(
-            event,
-            RunEvent::WindowEvent {
-                event: tauri::WindowEvent::CloseRequested { .. },
-                ..
-            } | RunEvent::ExitRequested { .. }
-                | RunEvent::Exit
-        ) {
+        if matches!(event, RunEvent::Exit) {
             shutdown_local_backend(app_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validated_external_url;
+
+    #[test]
+    fn opens_only_http_urls_without_credentials() {
+        assert!(validated_external_url("https://example.com/callback?state=test").is_ok());
+        assert!(validated_external_url("http://127.0.0.1:8000/").is_ok());
+        assert!(validated_external_url("file:///C:/Windows/notepad.exe").is_err());
+        assert!(validated_external_url("https://user:password@example.com/").is_err());
+        assert!(validated_external_url("https://example.com/\nother").is_err());
+    }
 }

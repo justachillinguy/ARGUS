@@ -1,71 +1,55 @@
-﻿<#
+<#
 .SYNOPSIS
-  Upload verified local Windows (.exe) and Android (.apk) release binaries plus SHA-256 checksums to GitHub Releases.
-  Requires GitHub CLI (`gh`) authenticated for the repository (no GitHub Actions involved).
+  Stage matching ARGUS artifacts and optionally create a NEW private GitHub draft pre-release.
+  No stable promotion, tag creation, clobbering, or automatic publishing.
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = '0.2.0',
-  [string]$Target = 'main'
+  [Parameter(Mandatory)][string]$Provenance,
+  [Parameter(Mandatory)][string]$StageDir,
+  [string]$WindowsExe,
+  [string]$StandaloneApk,
+  [string]$ConnectedApk,
+  [string]$Aapt = 'aapt',
+  [string]$Apksigner = 'apksigner',
+  [string]$Python = 'python',
+  [switch]$CreateDraft
 )
-
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$WinExe = Join-Path $Root 'desktop\dist\ARGUS-Setup-x64.exe'
-$AndroidApk = Join-Path $Root 'mobile\android\app\build\outputs\apk\debug\app-debug.apk'
+$Root = Split-Path -Parent $PSScriptRoot
+$Repo = 'justachillinguy/ARGUS'
+$Prepare = Join-Path $PSScriptRoot 'prepare_release.py'
+$stageArgs = @($Prepare, 'stage', '--provenance', $Provenance, '--output', $StageDir, '--aapt', $Aapt, '--apksigner', $Apksigner)
+if ($WindowsExe) { $stageArgs += @('--windows', $WindowsExe) }
+if ($StandaloneApk) { $stageArgs += @('--standalone', $StandaloneApk) }
+if ($ConnectedApk) { $stageArgs += @('--connected', $ConnectedApk) }
+& $Python @stageArgs
+if ($LASTEXITCODE -ne 0) { throw 'Release staging failed.' }
+if (-not $CreateDraft) { return }
 
-if (-not (Test-Path $WinExe)) {
-  Write-Error "Windows installer not found: $WinExe. Run scripts\build_windows.ps1 first."
-  exit 1
+$BuildInfo = Get-Content -Raw -LiteralPath (Join-Path $StageDir 'BUILDINFO.json') | ConvertFrom-Json
+$Tag = 'v' + $BuildInfo.version
+$Remote = "https://github.com/$Repo.git"
+$TagRef = "refs/tags/$Tag"
+$refs = & git -C $Root ls-remote $Remote $TagRef ('{0}^{{}}' -f $TagRef)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the remote tag.' }
+$Resolved = $null
+foreach ($line in $refs) {
+  $fields = $line -split "\s+"
+  if ($fields.Length -ne 2) { continue }
+  if ($fields[1] -eq $TagRef -and -not $Resolved) { $Resolved = $fields[0] }
+  if ($fields[1] -eq ('{0}^{{}}' -f $TagRef)) { $Resolved = $fields[0] }
 }
-if (-not (Test-Path $AndroidApk)) {
-  Write-Error "Android APK not found: $AndroidApk. Run scripts\build_android.ps1 first."
-  exit 1
+if ($Resolved -ne $BuildInfo.git_commit) {
+  throw "The pre-existing remote tag $Tag must resolve to the exact staged commit."
 }
 
-$StageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("argus-release-" + $Version)
-if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
-New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+$Notes = @"
+Preview build from commit $($BuildInfo.git_commit).
 
-try {
-  $WinAsset = Join-Path $StageDir 'ARGUS-Setup-x64.exe'
-  $ApkAsset = Join-Path $StageDir "ARGUS-Android-v$Version-debug.apk"
-  $SumsFile = Join-Path $StageDir 'SHA256SUMS.txt'
-
-  Copy-Item -Force $WinExe $WinAsset
-  Copy-Item -Force $AndroidApk $ApkAsset
-
-  $hWin = (Get-FileHash -Algorithm SHA256 $WinAsset).Hash.ToLowerInvariant()
-  $hApk = (Get-FileHash -Algorithm SHA256 $ApkAsset).Hash.ToLowerInvariant()
-  @(
-    "$hWin  ARGUS-Setup-x64.exe"
-    "$hApk  ARGUS-Android-v$Version-debug.apk"
-  ) | Set-Content -Path $SumsFile -Encoding ASCII
-
-  $Tag = "v$Version"
-  $Notes = @"
-## ARGUS $Tag — Multi-Platform Release
-
-### Downloads
-- **Windows Desktop Installer (x64, unsigned):** ``ARGUS-Setup-x64.exe`` — Tauri 2 desktop app with bundled Python FastAPI backend (zero Python/Node installation required; stores local data in ``%APPDATA%\org.argus.osint.desktop\data``).
-- **Android APK (debug-signed):** ``ARGUS-Android-v$Version-debug.apk`` — Capacitor 6 Android app connecting to a self-hosted ARGUS server or local Termux node.
-- **Checksums:** Verify downloads with ``SHA256SUMS.txt``.
-
-> Note: The Windows installer is unsigned (Windows SmartScreen may prompt for confirmation) and the Android APK is debug-signed (``CN=Android Debug``). Built locally via ``scripts/build_windows.ps1`` and ``scripts/build_android.ps1``.
+Consult BUILDINFO.json for each attached artifact's backend mode, signing and verification status. Verify downloads against SHA256SUMS.txt. Do not treat this draft as a production release.
 "@
-
-  $prevEap = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  gh release view $Tag *> $null
-  $exists = ($LASTEXITCODE -eq 0)
-  $ErrorActionPreference = $prevEap
-
-  if ($exists) {
-    gh release upload $Tag $WinAsset $ApkAsset $SumsFile --clobber
-  } else {
-    gh release create $Tag $WinAsset $ApkAsset $SumsFile --target $Target --title "ARGUS $Tag (Windows + Android)" --notes $Notes
-  }
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-} finally {
-  Remove-Item -Recurse -Force $StageDir -ErrorAction SilentlyContinue
-}
+$files = @(Get-ChildItem -LiteralPath $StageDir -File | ForEach-Object { $_.FullName })
+# gh refuses creation if a release for this tag already exists; never edit or overwrite it.
+& gh release create $Tag @files --repo $Repo --verify-tag --draft --prerelease --latest=false --title "ARGUS $Tag — Standalone Intelligence Engine" --notes $Notes
+if ($LASTEXITCODE -ne 0) { throw 'Draft creation failed; staging files were retained.' }

@@ -7,6 +7,8 @@ mode="${2:-connected}"
 case "$variant" in debug) task=assembleDebug;; release) task=assembleRelease;; *) echo "Use debug or release" >&2; exit 2;; esac
 : "${ANDROID_HOME:?Point ANDROID_HOME at an Android SDK with platform 34 and build-tools installed.}"
 java -version 2>&1 | grep -Eq 'version "17[."]' || { echo "Use JDK 17." >&2; exit 2; }
+export VITE_APP_VERSION="$(tr -d '\r\n' < "$root/VERSION")"
+export VITE_BUILD_COMMIT="$(git -C "$root" rev-parse --verify HEAD)"
 options=()
 case "$mode" in
   connected) ;;
@@ -22,11 +24,20 @@ case "$mode" in
 esac
 (cd "$root/frontend" && npm ci && npm run build)
 (cd "$root/mobile" && npm ci && npx --no-install cap sync android)
-(cd "$root/mobile/android" && bash gradlew "$task" --no-daemon "${options[@]}")
+(cd "$root/mobile/android" && bash gradlew :app:clean --no-daemon "${options[@]}" && bash gradlew "$task" --no-daemon "${options[@]}")
 if [[ "$variant" == release ]]; then
     apk="$root/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+    signing=unsigned
 else
     apk="$root/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+    signing=debug
 fi
 test -s "$apk"
-printf '%s APK: %s\n' "$mode" "$apk"
+version="$VITE_APP_VERSION"
+out="${ARGUS_ANDROID_OUTPUT_DIR:-$root/mobile/dist}"
+mkdir -p "$out"
+abis=''
+if [[ "$mode" == standalone ]]; then abis="-${ARGUS_ANDROID_ABIS:-arm64-v8a}"; fi
+asset="$out/ARGUS-Android-$mode$abis-v$version-$signing.apk"
+cp -- "$apk" "$asset"
+printf '%s APK: %s\n' "$mode" "$asset"
