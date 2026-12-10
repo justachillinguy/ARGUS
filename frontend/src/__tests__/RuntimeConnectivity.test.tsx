@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { initConnectivityAndPwa, probeBackendHealth, useConnectivity, workspaceStatusLabel } from '../lib/connectivity'
 import { ManualDnsLookup } from '../components/ManualDnsLookup'
-import { ensureAndroidLocalBackend, ensureDesktopLocalBackend, platformFetch, saveNativeRefreshToken, loadNativeRefreshToken, setServerConfig } from '../lib/platform'
+import { ensureAndroidLocalBackend, ensureDesktopLocalBackend, getApiBase, platformFetch, saveNativeRefreshToken, loadNativeRefreshToken, setServerConfig } from '../lib/platform'
 import { useAuth } from '../store/auth'
 
 const local = 'http://127.0.0.1:31025'
@@ -88,6 +88,19 @@ describe('independent runtime status and scope', () => {
     await expect(probeBackendHealth()).resolves.toEqual({ version: '0.2.2' })
     expect(useConnectivity.getState().networkStatus).toBe('limited')
     expect(new Headers(fetch.mock.calls[0][1].headers).get('X-Argus-Local-Key')).toBe(key)
+  })
+
+  it('rejects a Windows startup response missing the per-process key', async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(localInfo)
+      .mockResolvedValueOnce({ ...localInfo, accessKey: undefined })
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    await ensureDesktopLocalBackend()
+    await expect(ensureDesktopLocalBackend()).rejects.toThrow('Invalid response')
+    expect(getApiBase()).toBe('')
+    await expect(platformFetch(local + '/api/health')).rejects.toThrow('unexpected request destination')
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('scopes the Windows process credential and keeps the local refresh token across port changes', async () => {
