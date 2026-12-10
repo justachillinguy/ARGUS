@@ -4,6 +4,7 @@ import {
   getApiBase,
   getPlatformKind,
   getServerConfig,
+  isLoopbackHost,
   OperatingMode,
   setServerConfig,
   testServerConnection,
@@ -54,8 +55,13 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
   const saveConfig = () => {
     setValidationError('')
     setSavedNotice('')
+    let nextMode: OperatingMode = mode
     let normalizedUrl = serverUrl.trim()
-    if (mode === 'server' || (platform === 'android' && normalizedUrl)) {
+    if (nextMode === 'local' && platform === 'android' && !normalizedUrl) {
+      normalizedUrl = 'http://127.0.0.1:8000'
+      setServerUrl(normalizedUrl)
+    }
+    if (nextMode === 'server' || (platform === 'android' && normalizedUrl)) {
       const check = validateServerUrl(normalizedUrl, allowInsecureLan)
       if (!check.valid) {
         setValidationError(check.error || 'Invalid server URL')
@@ -63,10 +69,20 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
       }
       normalizedUrl = check.normalized
       setServerUrl(normalizedUrl)
+      if (nextMode === 'local' && platform === 'android') {
+        try {
+          if (!isLoopbackHost(new URL(normalizedUrl).hostname)) {
+            nextMode = 'server'
+            setMode('server')
+          }
+        } catch {
+          // Keep local mode if URL parsing fails
+        }
+      }
     }
-    setServerConfig({ mode, serverUrl: normalizedUrl, allowInsecureLan })
+    setServerConfig({ mode: nextMode, serverUrl: normalizedUrl, allowInsecureLan })
     setSavedNotice(
-      mode === 'server'
+      nextMode === 'server'
         ? 'Connected server endpoint saved. Accounts and investigations belong to that backend instance.'
         : 'Local workspace mode saved.',
     )
@@ -79,14 +95,34 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
         <button
           type="button"
           className={mode === 'local' ? 'active' : ''}
-          onClick={() => { setMode('local'); setValidationError(''); setTestResult(null) }}
+          onClick={() => {
+            setMode('local')
+            if (platform === 'android') {
+              try {
+                if (!serverUrl.trim() || !isLoopbackHost(new URL(serverUrl.trim()).hostname)) {
+                  setServerUrl('http://127.0.0.1:8000')
+                }
+              } catch {
+                setServerUrl('http://127.0.0.1:8000')
+              }
+            }
+            setValidationError('')
+            setTestResult(null)
+          }}
         >
           <Laptop size={14} /> Local workspace
         </button>
         <button
           type="button"
           className={mode === 'server' ? 'active' : ''}
-          onClick={() => { setMode('server'); setValidationError(''); setTestResult(null) }}
+          onClick={() => {
+            setMode('server')
+            if (serverUrl.trim() === 'http://127.0.0.1:8000') {
+              setServerUrl('')
+            }
+            setValidationError('')
+            setTestResult(null)
+          }}
         >
           <Server size={14} /> Connected server
         </button>

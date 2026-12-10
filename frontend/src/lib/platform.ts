@@ -116,7 +116,18 @@ export function getApiBase(): string {
     return activeLocalBaseUrl || 'http://127.0.0.1:8000'
   }
   if (platform === 'android') {
-    return (cfg.serverUrl || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+    const candidate = cfg.serverUrl.trim().replace(/\/+$/, '')
+    if (candidate) {
+      try {
+        const parsed = new URL(candidate)
+        if (isLoopbackHost(parsed.hostname)) {
+          return `${parsed.origin}${parsed.pathname === '/' ? '' : parsed.pathname}`
+        }
+      } catch {
+        // Fall back to default Termux loopback endpoint
+      }
+    }
+    return 'http://127.0.0.1:8000'
   }
   return (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 }
@@ -207,6 +218,165 @@ export async function loadNativeRefreshToken(): Promise<string | null> {
   return null
 }
 
+function headersToRecord(headersInit?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!headersInit) return out
+  const h = new Headers(headersInit)
+  h.forEach((value, key) => {
+    out[key] = value
+  })
+  return out
+}
+
+export function formatConnectionError(err: unknown, targetUrl: string): Error {
+  if (err instanceof Error && err.name === 'AbortError') {
+    const timeoutErr = new Error(`Connection timed out reaching ${targetUrl}`)
+    timeoutErr.name = 'AbortError'
+    return timeoutErr
+  }
+  const raw = err instanceof Error ? err.message : String(err || 'Unable to reach ARGUS backend')
+  const lower = raw.toLowerCase()
+  let targetOrigin = targetUrl
+  let isLoopback = false
+  try {
+    const parsed = new URL(targetUrl)
+    targetOrigin = parsed.origin
+    isLoopback = isLoopbackHost(parsed.hostname)
+  } catch {
+    // Keep targetUrl as-is if relative
+  }
+
+  if (lower.includes('cleartext')) {
+    return new Error(
+      `Cleartext HTTP to ${targetOrigin} was blocked by Android network policy. Enable "Allow HTTP on a trusted local network" or use HTTPS.`,
+    )
+  }
+  if (lower.includes('ssl') || lower.includes('cert') || lower.includes('trust anchor') || lower.includes('handshake')) {
+    return new Error(`TLS/SSL certificate check failed for ${targetOrigin}: ${raw}`)
+  }
+  if (lower.includes('unable to resolve host') || lower.includes('unknownhost') || lower.includes('enotfound')) {
+    return new Error(`Could not resolve server host at ${targetOrigin}. Check the server URL and network connection.`)
+  }
+  if (
+    lower.includes('failed to fetch')
+    || lower.includes('load failed')
+    || lower.includes('networkerror')
+    || lower.includes('failed to connect')
+    || lower.includes('econnrefused')
+    || lower.includes('connection refused')
+    || lower.includes('timed out')
+    || lower.includes('timeout')
+  ) {
+    if (getPlatformKind() === 'android' && isLoopback) {
+      return new Error(
+        `Cannot reach local Termux backend at ${targetOrigin}. Start ARGUS in Termux (\`argus\`), or switch to Connected server above.`,
+      )
+    }
+    return new Error(`Cannot reach ARGUS backend at ${targetOrigin} (${raw}).`)
+  }
+  return err instanceof Error ? err : new Error(raw)
+}
+
+export async function platformFetch(
+  url: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<Response> {
+  const { timeoutMs, ...fetchInit } = init
+  const platform = getPlatformKind()
+  if (platform !== 'web' && /^https?:\/\//i.test(url)) {
+    const cfg = getServerConfig()
+    const check = validateServerUrl(url, cfg.allowInsecureLan)
+    if (!check.valid) {
+      throw new Error(check.error || 'Invalid ARGUS server URL')
+    }
+  }
+
+  const capHttp = isCapacitorNative() ? getCapacitorPlugin<any>('CapacitorHttp') : null
+  if (capHttp?.request && !(fetchInit.body instanceof FormData) && /^https?:\/\//i.test(url)) {
+    if (fetchInit.signal?.aborted) {
+      const abortErr = new Error('The operation was aborted.')
+      abortErr.name = 'AbortError'
+      throw abortErr
+    }
+    const method = (fetchInit.method || 'GET').toUpperCase()
+    const headers = headersToRecord(fetchInit.headers)
+    const contentType = headers['content-type'] || headers['Content-Type'] || ''
+    let data: unknown
+    let dataType: string | undefined
+    if (typeof fetchInit.body === 'string' && method !== 'GET' && method !== 'HEAD') {
+      if (contentType.includes('application/json')) {
+        try {
+          data = JSON.parse(fetchInit.body)
+        } catch {
+          data = fetchInit.body
+        }
+        dataType = 'json'
+      } else {
+        data = fetchInit.body
+        dataType = 'text'
+      }
+    }
+
+    const requestOptions: Record<string, unknown> = {
+      url,
+      method,
+      headers,
+      connectTimeout: timeoutMs ?? 15000,
+      readTimeout: timeoutMs ?? 30000,
+    }
+    if (data !== undefined) {
+      requestOptions.data = data
+      requestOptions.dataType = dataType
+    }
+
+    try {
+      const nativeRes = await new Promise<any>((resolve, reject) => {
+        const signal = fetchInit.signal
+        const onAbort = () => {
+          const abortErr = new Error('The operation was aborted.')
+          abortErr.name = 'AbortError'
+          reject(abortErr)
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+        Promise.resolve(capHttp.request(requestOptions))
+          .then((res) => {
+            signal?.removeEventListener('abort', onAbort)
+            resolve(res)
+          })
+          .catch((err) => {
+            signal?.removeEventListener('abort', onAbort)
+            reject(err)
+          })
+      })
+
+      const resHeaders = new Headers(nativeRes?.headers || {})
+      const status = Number(nativeRes?.status || 200)
+      const nullBody = status === 204 || status === 205 || status === 304
+      let bodyText: string | null = null
+      if (!nullBody && nativeRes?.data !== undefined && nativeRes?.data !== null) {
+        bodyText = typeof nativeRes.data === 'string' ? nativeRes.data : JSON.stringify(nativeRes.data)
+      }
+      const response = new Response(bodyText, { status, headers: resHeaders })
+      if (nativeRes?.url) {
+        try {
+          Object.defineProperty(response, 'url', { value: String(nativeRes.url) })
+        } catch {
+          // Ignore non-configurable url in older WebViews
+        }
+      }
+      return response
+    } catch (err) {
+      throw formatConnectionError(err, url)
+    }
+  }
+
+  try {
+    return await fetch(url, fetchInit)
+  } catch (err) {
+    throw formatConnectionError(err, url)
+  }
+}
+
 export async function testServerConnection(targetUrl: string): Promise<{
   ok: boolean
   url: string
@@ -219,12 +389,20 @@ export async function testServerConnection(targetUrl: string): Promise<{
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), 7000)
   try {
-    const healthRes = await fetch(`${base}/api/health`, { signal: controller.signal, cache: 'no-store' })
+    const healthRes = await platformFetch(`${base}/api/health`, {
+      signal: controller.signal,
+      cache: 'no-store',
+      timeoutMs: 7000,
+    })
     if (!healthRes.ok) {
       return { ok: false, url: base, statusText: `Server responded with HTTP ${healthRes.status}` }
     }
     const healthJson = await healthRes.json()
-    const statusRes = await fetch(`${base}/api/v1/auth/status`, { signal: controller.signal, cache: 'no-store' })
+    const statusRes = await platformFetch(`${base}/api/v1/auth/status`, {
+      signal: controller.signal,
+      cache: 'no-store',
+      timeoutMs: 7000,
+    })
     const statusJson = statusRes.ok ? await statusRes.json() : {}
     return {
       ok: true,
@@ -235,10 +413,8 @@ export async function testServerConnection(targetUrl: string): Promise<{
       registrationOpen: Boolean(statusJson?.registration_open),
     }
   } catch (err) {
-    const msg = err instanceof Error && err.name === 'AbortError'
-      ? 'Connection timed out after 7 seconds'
-      : (err instanceof Error ? err.message : 'Unable to reach ARGUS backend')
-    return { ok: false, url: base, statusText: msg }
+    const formatted = formatConnectionError(err, base)
+    return { ok: false, url: base, statusText: formatted.message }
   } finally {
     window.clearTimeout(timer)
   }

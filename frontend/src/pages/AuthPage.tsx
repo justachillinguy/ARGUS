@@ -46,6 +46,7 @@ export function AuthPage() {
       })
       .catch((err) => {
         setStatus(null)
+        setShowServerConfig(true)
         setStatusError(err instanceof Error ? err.message : 'Unable to reach ARGUS backend')
       })
   }, [])
@@ -150,7 +151,12 @@ export function AuthPage() {
           )}
           {statusError && (
             <div className="error-message" role="alert">
-              Backend unavailable: {statusError}. Check your server connection settings above.
+              <div>Backend unavailable: {statusError}. Check your server connection settings above.</div>
+              <div className="row-actions" style={{ marginTop: 8 }}>
+                <Button type="button" size="sm" variant="secondary" onClick={loadStatus}>
+                  Retry connection
+                </Button>
+              </div>
             </div>
           )}
         </div>
