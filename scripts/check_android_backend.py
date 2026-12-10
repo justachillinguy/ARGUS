@@ -34,7 +34,7 @@ def main():
 
         request("/api/health", status=403, key=False)
         request("/api/health", status=403, extra={"X-Argus-Local-Key": "wrong"})
-        request("/api/health")
+        assert request("/api/health")["version"] == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
         request("/api/v1/auth/status", key=False, method="OPTIONS", extra={
             "Origin": "https://localhost",
             "Access-Control-Request-Method": "GET",
@@ -42,6 +42,17 @@ def main():
         })
         guest = request("/api/v1/auth/guest", {"client_type": "android"}, status=200)
         guest_token = guest["access_token"]
+        request("/api/v1/runtime/capabilities", status=401)
+        caps = request("/api/v1/runtime/capabilities", token=guest_token)["capabilities"]
+        assert caps["domain_dns"]["status"] == "available"
+        assert caps["investigation_execution"]["status"] == "unsupported_platform"
+        # Test route/auth wiring without making real provider calls.
+        from app.services import android_runtime
+        from unittest.mock import patch
+        with patch.object(android_runtime, "_query", return_value=[]):
+            dns = request("/api/v1/runtime/dns-lookup", {"domain": "example.com"}, token=guest_token)
+        assert dns["domain"] == "example.com" and dns["records"] == [] and dns["errors"] == {}
+
         inv = request("/api/v1/investigations", {
             "title": "Offline sample", "target_type": "domain", "target": "example.com",
         }, status=201, token=guest_token)
