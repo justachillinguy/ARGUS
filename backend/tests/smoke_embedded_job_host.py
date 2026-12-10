@@ -42,6 +42,9 @@ with TemporaryDirectory() as workspace:
         from app.services import android_runtime
 
         android_runtime._query = fixture_dns
+        android_runtime._provider_json = lambda endpoint, params, accept: {
+            "url": "https://example.com/", "archived_snapshots": {},
+        }
         assert session.get(base + "/api/health", timeout=5).status_code == 403
         assert session.get(base + "/api/health", headers=headers, timeout=5).status_code == 200
         guest = call("POST", "auth/guest", json={"client_type": "android"})
@@ -54,9 +57,9 @@ with TemporaryDirectory() as workspace:
         assert call("GET", path)["status"] == "created"
         assert call("POST", path, 202, json={"include_public_sources": True})["status"] == "queued"
         job = settle(path)
-        assert job["status"] == "completed" and job["saved_steps"] == 2, job
+        assert job["status"] == "completed" and job["saved_steps"] == 3, job
         saved = call("GET", f"investigations/{case_id}")
-        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns"}
+        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive"}
         assert any(edge["type"] == "resolves_to" for edge in saved["relationships"])
         exported = call("GET", f"investigations/{case_id}/export")
     finally:
@@ -69,7 +72,7 @@ with TemporaryDirectory() as workspace:
         refreshed = call("POST", "auth/refresh", json={"refresh_token": guest["refresh_token"], "client_type": "android"})
         headers["Authorization"] = "Bearer " + refreshed["access_token"]
         assert call("GET", path)["status"] == "completed"
-        assert len(call("GET", f"investigations/{case_id}")["evidence"]) == 2
+        assert len(call("GET", f"investigations/{case_id}")["evidence"]) == 3
         second = call("POST", "auth/guest", json={"client_type": "android"})
         headers["Authorization"] = "Bearer " + second["access_token"]
         call("GET", path, 404)

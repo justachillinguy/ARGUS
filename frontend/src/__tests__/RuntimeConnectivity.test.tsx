@@ -197,11 +197,11 @@ describe('independent runtime status and scope', () => {
       if (init?.method === 'POST') {
         expect(JSON.parse(String(init.body))).toEqual({ include_public_sources: true })
         queued = true
-        return response({ status: 'queued', reason: 'waiting_for_worker', completed_steps: 0, total_steps: 2,
+        return response({ status: 'queued', reason: 'waiting_for_worker', completed_steps: 0, total_steps: 3,
           saved_steps: 0, step: 'Local case review', can_cancel: true }, 202)
       }
       return response(queued
-        ? { status: 'completed', reason: '', completed_steps: 2, total_steps: 2, saved_steps: 2, can_cancel: false }
+        ? { status: 'completed', reason: '', completed_steps: 3, total_steps: 3, saved_steps: 3, can_cancel: false }
         : { status: 'created', reason: 'not_started', total_steps: 0, completed_steps: 0, saved_steps: 0, can_cancel: false })
     })
     vi.stubGlobal('CapacitorWebFetch', fetch)
@@ -210,9 +210,9 @@ describe('independent runtime status and scope', () => {
     render(<QueryClientProvider client={queryClient}>
       <EmbeddedInvestigation caseId={19} targetType="domain" target="example.com" onViewEvidence={openEvidence} />
     </QueryClientProvider>)
-    const button = screen.getByRole('button', { name: 'Start investigation' })
+    const button = await screen.findByRole('button', { name: 'Run all supported steps' })
     await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(screen.getByRole('checkbox', { name: /include public lookup/i }))
+    expect(screen.getByRole('button', { name: 'Review offline only' })).toBeEnabled()
     fireEvent.click(button)
     expect(await screen.findByText('Queued')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel run' })).toBeEnabled()

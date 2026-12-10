@@ -9,6 +9,7 @@ export type EmbeddedJob = {
   completed_steps: number
   total_steps: number
   saved_steps: number
+  includes_public_sources?: boolean
   step: string | null
   reason: string
   can_cancel: boolean
@@ -44,8 +45,8 @@ export const startEmbeddedJob = (id: number, publicSources: boolean) => api<Embe
 
 export function publicSourceDescription(type: string, target: string) {
   switch (type) {
-    case 'domain': return 'Cloudflare receives the domain to look up A, AAAA, MX and TXT records.'
-    case 'url': return 'Cloudflare receives only the hostname. ARGUS does not open the URL or share its path or query.'
+    case 'domain': return 'Cloudflare and the Internet Archive receive the domain for DNS records and a public homepage capture check.'
+    case 'url': return 'Cloudflare and the Internet Archive receive only the hostname. ARGUS does not open the URL or share its path or query.'
     case 'ip': case 'asn': return 'RIPEstat receives the public IP address or ASN. ARGUS does not contact the target.'
     case 'organization': return target.trim().toLowerCase().startsWith('github:')
       ? 'GitHub receives the organization slug. Only organization metadata is saved.'

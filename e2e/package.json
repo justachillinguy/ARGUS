@@ -1,7 +1,7 @@
 {
   "name": "argus-e2e",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.6",
   "scripts": {
     "test": "playwright test",
     "test:preview": "playwright test --config playwright.preview.config.ts"

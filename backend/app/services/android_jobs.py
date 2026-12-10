@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
 from threading import Event, Lock, Thread
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -23,12 +24,13 @@ from app.services import android_runtime as runtime
 from app.services.public_organization import OrganizationLookupError, lookup_public_organization
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
-_LIVE_STEPS = {"domain": ("dns",), "url": ("dns",), "ip": ("routing",), "asn": ("routing",),
+_LIVE_STEPS = {"domain": ("dns", "archive"), "url": ("dns", "archive"), "ip": ("routing",), "asn": ("routing",),
                "organization": ("organization",)}
 _ACTION_NAMES = {"review": "Local case review", "dns": "Public DNS", "routing": "Public routing",
-                 "organization": "Public organization record"}
+                 "organization": "Public organization record", "archive": "Wayback homepage capture"}
 _ACTIVE = ("queued", "running", "recovering")
 _MAX_ACTIVE = 8
+_ARCHIVE_API = "https://archive.org/wayback/available"
 _STATE_LOCK = Lock()
 
 
@@ -48,12 +50,13 @@ def _identity(item: Investigation) -> str:
 def _job_status(job: EmbeddedCaseJob | None) -> dict:
     if job is None:
         return {"status": "created", "completed_steps": 0, "total_steps": 0,
-                "saved_steps": 0, "step": None, "reason": "not_started", "can_cancel": False}
+                "saved_steps": 0, "step": None, "reason": "not_started", "can_cancel": False, "includes_public_sources": False}
     plan = json.loads(job.plan_json)
     active = job.status in _ACTIVE
     step = plan[job.cursor] if active and job.cursor < len(plan) else None
     return {"status": job.status, "completed_steps": job.cursor, "total_steps": len(plan),
             "saved_steps": job.saved_steps, "step": _ACTION_NAMES.get(step),
+            "includes_public_sources": any(action != "review" for action in plan),
             "reason": "cancelling" if active and job.cancel_requested else job.reason,
             "can_cancel": active and not job.cancel_requested}
 
@@ -113,6 +116,62 @@ def _organization(db: Session, item: Investigation) -> dict:
     return {"status": "completed"}
 
 
+def _archive(db: Session, item: Investigation) -> dict:
+    """Check for an existing public capture; never visit or archive the website."""
+    case_id, owner, identity = item.id, item.owner_id, _identity(item)
+    hostname = runtime._dns_case_domain(item, item.target_type)
+    homepage = f"https://{hostname}/"
+    enforce_rate_limit("android_archive", str(owner), max_requests=4)
+    db.rollback()
+    started = _now()
+    reply = runtime._provider_json(_ARCHIVE_API, {"url": homepage}, "application/json")
+    entries = reply.get("archived_snapshots") if isinstance(reply, dict) and reply.get("url") == homepage else None
+    if not isinstance(entries, dict):
+        raise runtime.ProviderUnavailable("invalid_provider_response")
+    closest = entries.get("closest")
+    source_url = _ARCHIVE_API
+    if closest is None and not entries:
+        found = {"Homepage": homepage, "Capture reported": False}
+    elif isinstance(closest, dict) and closest.get("available") is True and str(closest.get("status")) == "200":
+        stamp = closest.get("timestamp")
+        if not isinstance(stamp, str) or not re.fullmatch(r"[0-9]{14}", stamp):
+            raise runtime.ProviderUnavailable("invalid_provider_response")
+        # Accept only replay metadata for this exact public homepage. The
+        # provider's URLs are never fetched; keep a canonical HTTPS source link.
+        offered = closest.get("url")
+        prefixes = (f"http://web.archive.org/web/{stamp}/", f"https://web.archive.org/web/{stamp}/")
+        if not isinstance(offered, str) or offered not in {
+            prefix + scheme + "://" + hostname + "/" for prefix in prefixes for scheme in ("http", "https")
+        }:
+            raise runtime.ProviderUnavailable("invalid_provider_response")
+        try:
+            captured = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise runtime.ProviderUnavailable("invalid_provider_response") from None
+        replayed_homepage = offered.split(f"/web/{stamp}/", 1)[1]
+        source_url = f"https://web.archive.org/web/{stamp}/{replayed_homepage}"
+        found = {"Homepage": homepage, "Capture reported": True, "Capture time": captured.isoformat()}
+    else:
+        raise runtime.ProviderUnavailable("invalid_provider_response")
+    current = runtime._owned_case(db, owner, case_id)
+    if _identity(current) != identity:
+        raise HTTPException(409, "The target changed during collection.")
+    encoded = json.dumps(found, sort_keys=True, ensure_ascii=True)
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
+    module = "local.homepage_archive"
+    existing = db.query(Evidence.id).filter_by(investigation_id=case_id, module_id=module, evidence_hash=digest).first()
+    observed = _now()
+    if existing is None:
+        seed = db.query(Entity.id).filter_by(investigation_id=case_id, is_primary_target=True).first()
+        db.add(Evidence(investigation_id=case_id, entity_id=seed.id if seed else None,
+                        module_id=module, source_id="wayback_availability", source_name="Internet Archive",
+                        source_url=source_url, collected_at=observed, retrieved_at=observed,
+                        normalized_json=encoded, evidence_hash=digest))
+    db.add(ModuleRun(investigation_id=case_id, module_id=module, started_at=started, finished_at=observed,
+                     status="completed", found_count=int(found["Capture reported"])))
+    return {"status": "completed"}
+
+
 def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User) -> dict:
     if step == "review":
         return runtime._review_case(case_id, Response(), user, db, commit=False)
@@ -121,6 +180,8 @@ def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User
     approved = runtime.CaseRunRequest(authorized=True)
     if step == "dns":
         return runtime._run_dns_case(case_id, item.target_type, approved, Response(), user, db, commit=False)
+    if step == "archive":
+        return _archive(db, item)
     if step == "routing":
         return runtime._public_routing(case_id, approved, Response(), user, db, commit=False)
     if step == "organization":
@@ -217,6 +278,10 @@ class AndroidWorker:
                     "target_unavailable"
                 )
                 retryable = error.status_code in {503, 409}
+            except runtime.ProviderUnavailable as error:
+                db.rollback()
+                detail = error.reason
+                retryable = detail in {"provider_unavailable", "provider_timeout"}
             except OrganizationLookupError as error:
                 db.rollback()
                 detail = error.code

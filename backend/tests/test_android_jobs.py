@@ -83,7 +83,20 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         dns_calls.append((domain, record_type))
         return [{"type": "A", "value": "93.184.216.34"}] if record_type == "A" else []
 
+    archive_requests = []
+
+    def fixture_archive(endpoint, params, accept):
+        archive_requests.append((endpoint, params, accept))
+        assert endpoint == "https://archive.org/wayback/available"
+        assert params == {"url": "https://example.com/"}
+        assert accept == "application/json"
+        return {"url": params["url"], "archived_snapshots": {"closest": {
+            "status": "200", "timestamp": "20261210005146", "available": True,
+            "url": "http://web.archive.org/web/20261210005146/https://example.com/",
+        }}}
+
     monkeypatch.setattr(android_runtime, "_query", fixture_dns)
+    monkeypatch.setattr(android_runtime, "_provider_json", fixture_archive)
     assert client.get(job_path(case)).json()["status"] == "created"
     assert client.post(job_path(case), json={}).status_code == 503
     worker.start()
@@ -101,12 +114,19 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         result = client.get(job_path(case)).json()
         return result if result["status"] == "completed" else None
 
-    assert eventually(completed)["saved_steps"] == 2
+    finished = eventually(completed)
+    assert finished["saved_steps"] == finished["total_steps"] == 3
+    assert finished["includes_public_sources"] is True
+    assert len(archive_requests) == 1
     assert set(dns_calls) == {("example.com", kind) for kind in ("A", "AAAA", "MX", "TXT")}
     with sessions() as db:
         assert db.get(Investigation, case).status == "completed"
-        assert db.query(ModuleRun).count() == 2
-        assert {e.module_id for e in db.query(Evidence).all()} == {"local.case_review", "local.domain_dns"}
+        assert db.query(ModuleRun).count() == 3
+        assert {e.module_id for e in db.query(Evidence).all()} == {
+            "local.case_review", "local.domain_dns", "local.homepage_archive",
+        }
+        archive = db.query(Evidence).filter_by(module_id="local.homepage_archive").one()
+        assert "2026-12-10T00:51:46" in archive.normalized_json
         addresses = db.query(Entity).filter_by(investigation_id=case, entity_type="ip").all()
         assert [row.value for row in addresses] == ["93.184.216.34"]
         assert db.query(Relationship).one().relationship_type == "resolves_to"
@@ -184,7 +204,9 @@ def test_offline_job_without_live_capability(local_engine, monkeypatch):
     monkeypatch.setattr(android_jobs, "lookup_public_organization", lambda *_: pytest.fail("Offline review must not use a provider"))
     worker.start()
     assert client.post(job_path(case), json={"include_public_sources": True}).status_code == 422
-    assert client.post(job_path(case), json={}).status_code == 202
+    response = client.post(job_path(case), json={})
+    assert response.status_code == 202
+    assert response.json()["includes_public_sources"] is False
     eventually(lambda: client.get(job_path(case)).json()["status"] == "completed")
     with sessions() as db:
         assert db.query(Evidence).count() == 1
@@ -208,3 +230,26 @@ def test_migration_adds_job_table_without_rewriting_cases(tmp_path):
         assert db.query(Investigation).one().title == "Existing"
         assert db.query(EmbeddedCaseJob).count() == 0
     engine.dispose()
+
+
+def test_url_archive_omits_path_query_and_rejects_mismatched_captures(local_engine, monkeypatch):
+    client, worker, sessions, create, _ = local_engine
+    case = create("url", "https://example.com/document?key=fixture#fragment")
+    monkeypatch.setattr(android_runtime, "_query", lambda *_: [])
+    requests = []
+
+    def mismatch(endpoint, params, accept):
+        requests.append(params)
+        return {"url": params["url"], "archived_snapshots": {"closest": {
+            "status": "200", "timestamp": "20261210005146", "available": True,
+            "url": "https://web.archive.org/web/20261210005146/https://unrelated.example/",
+        }}}
+
+    monkeypatch.setattr(android_runtime, "_provider_json", mismatch)
+    worker.start()
+    assert client.post(job_path(case), json={"include_public_sources": True}).status_code == 202
+    eventually(lambda: client.get(job_path(case)).json()["status"] == "partially_completed")
+    assert requests == [{"url": "https://example.com/"}]
+    with sessions() as db:
+        assert db.query(Evidence).filter_by(module_id="local.homepage_archive").count() == 0
+        assert db.query(ModuleRun).filter_by(module_id="local.job.archive").one().error_message == "invalid_provider_response"

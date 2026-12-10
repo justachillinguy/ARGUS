@@ -21,6 +21,8 @@ const reasonLabels: Record<string, string> = {
   cancelled: 'No more steps will run. Saved evidence stays in this case.',
   partial_source: 'The public source returned only part of the requested data.',
   rate_limited: 'The source or local request limit was reached. Try again later.',
+  provider_rate_limited: 'The public source rate limit was reached. Try again later.',
+  invalid_provider_response: 'The public source returned data ARGUS could not verify.',
   invalid_target: 'That input is not valid for this source.',
   not_found: 'No organization was found at this source.',
   no_exact_match: 'No uniquely matched public organization record was returned.',
@@ -46,7 +48,6 @@ export function EmbeddedInvestigation({ caseId, target, targetType, autoStartErr
   const network = useConnectivity((s) => s.networkStatus)
   const queryClient = useQueryClient()
   const key = ['embedded-job', account, caseId] as const
-  const [includeSources, setIncludeSources] = useState(false)
   const [launchError, setLaunchError] = useState(autoStartError || '')
 
   const job = useQuery({
@@ -67,7 +68,7 @@ export function EmbeddedInvestigation({ caseId, target, targetType, autoStartErr
   }, [status, steps, queryClient, caseId])
 
   const start = useMutation({
-    mutationFn: () => startEmbeddedJob(caseId, network === 'online' && includeSources),
+    mutationFn: (publicSources: boolean) => startEmbeddedJob(caseId, publicSources),
     networkMode: 'always',
     onSuccess: (value) => { setLaunchError(''); queryClient.setQueryData(key, value) },
   })
@@ -78,33 +79,39 @@ export function EmbeddedInvestigation({ caseId, target, targetType, autoStartErr
   })
   const sources = worker.data?.public_targets.includes(targetType) ? publicSourceDescription(targetType, target) : ''
   const active = activeEmbeddedJob(status)
+  const unavailable = worker.data?.worker !== 'ready' || worker.data?.database !== 'ready'
+    || backend !== 'ready' || job.isError || !job.data || start.isPending
   const reason = job.data?.reason ? reasonLabels[job.data.reason] || 'This run needs attention.' : ''
 
   return <Card className="settings-section-card">
     <div className="card-heading">
       <div>
         <h2>Local investigation</h2>
-        <p>ARGUS reviews the case first and saves each result to Evidence. {sources ? 'You can include the public lookup below.' : 'This target has on-device review only.'}</p>
+        <p>{sources || (worker.isSuccess
+          ? 'No live lookup is available for this target type. Offline review checks the supplied target and saved evidence.'
+          : 'Checking which steps the local engine can run.')}</p>
       </div>
-      {!active && <Button variant="secondary" disabled={worker.data?.worker !== 'ready' || worker.data?.database !== 'ready'
-        || backend !== 'ready' || job.isError || !job.data || start.isPending} onClick={() => start.mutate()}>
-        {start.isPending ? 'Queuing…' : 'Start investigation'}
+      {!active && sources && <Button disabled={unavailable || network === 'offline'} onClick={() => start.mutate(true)}>
+        {start.isPending && start.variables ? 'Queuing…' : 'Run all supported steps'}
+      </Button>}
+      {!active && <Button variant="secondary" disabled={unavailable} onClick={() => start.mutate(false)}>
+        {start.isPending && !start.variables ? 'Queuing…' : 'Review offline only'}
       </Button>}
       {active && <Button variant="danger" disabled={!job.data?.can_cancel || backend !== 'ready' || cancel.isPending}
         onClick={() => cancel.mutate()}>Cancel run</Button>}
     </div>
-    {sources && !active && <label className="row-actions">
-      <input type="checkbox" checked={includeSources && network === 'online'} disabled={network !== 'online'}
-        onChange={(event) => setIncludeSources(event.target.checked)} />
-      Include public lookup. {sources}
-    </label>}
-    {sources && !active && network !== 'online' && <p>Connect to the internet to include the public lookup. Local review still works.</p>}
+    {sources && !active && network === 'offline' &&
+      <p>Connect to the internet to run the public lookups. Offline review does not collect new data.</p>}
+    {sources && !active && (network === 'limited' || network === 'checking') &&
+      <p>Internet access is not confirmed. You can try the public lookups; any failures will appear in the run.</p>}
     {worker.data?.worker === 'recovering' && <p role="status">The investigation worker is recovering its database connection.</p>}
     {worker.data?.worker === 'unavailable' && <p role="alert">The investigation worker is unavailable. Restart the local engine in Settings.</p>}
     {(worker.isError || job.isError) && <p role="alert">The app could not read local investigation status. Check the engine in Settings.</p>}
     {(start.error || cancel.error || launchError) && <p className="form-error" role="alert">{start.error?.message || cancel.error?.message || launchError}</p>}
     {job.data && status && <div role="status">
       <strong>{statusLabels[status]}</strong>{job.data.step && <> · {job.data.step}</>}
+      {job.data.total_steps > 0 && <p>{(job.data.includes_public_sources ?? job.data.total_steps > 1)
+        ? 'Local review and public lookups' : 'Offline review only. No public lookup was queued.'}</p>}
       {job.data.total_steps > 0 && <p>{job.data.completed_steps} of {job.data.total_steps} steps processed · {job.data.saved_steps} saved to Evidence</p>}
       {reason && <p>{reason}{status === 'recovering' && job.data.reason !== 'interrupted' && ' One retry is scheduled.'}</p>}
     </div>}
