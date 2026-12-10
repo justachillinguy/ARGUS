@@ -525,7 +525,7 @@ function CreateModal({
             <option value="image">{canRunInvestigation ? 'Image (EXIF + GPS + Hashes)' : 'Image (File Properties + SHA-256)'}</option>
           </select>
         </label>
-        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={targetType === 'image' && !canRunInvestigation ? 'Upload an image below' : targetType === 'organization' && localReady ? 'Exact registry name or github:org-slug' : TARGET_PLACEHOLDERS[targetType]}/></label>
+        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={targetType === 'image' && !canRunInvestigation ? 'Upload an image below' : targetType === 'organization' && localReady ? 'Exact registry name, github:org or github:owner/repo' : TARGET_PLACEHOLDERS[targetType]}/></label>
       </div>
       {targetType === 'domain' && /[/:@#]/.test(target) && (
         <div className="scope-note">
@@ -592,7 +592,7 @@ function CreateModal({
             : targetType === 'email' || targetType === 'hash' || targetType === 'crypto'
               ? (sourceNotice || 'This format has no embedded live lookup. You can still review the case offline.')
               : targetType === 'organization'
-              ? 'The local engine can look up an exact ROR organization name or an explicit GitHub organization slug.'
+              ? 'The local engine can look up an exact ROR organization name or an explicit GitHub organization or repository.'
               : targetType === 'image'
             ? 'The local engine reads the properties and SHA-256 of an image you upload. It does not identify a location or source.'
             : 'Review the supplied target and saved evidence on-device. No external lookup runs for this target type.'}</p></div>

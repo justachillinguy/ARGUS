@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import ipaddress
 import json
+import os
 from urllib.parse import urlsplit
 from sqlalchemy.orm import Session
 
@@ -975,6 +976,8 @@ def _call_configured_llm(prompt: str) -> tuple[str, str] | None:
 
 
 def _owner_allows_external_llm(db: Session, investigation: Investigation) -> bool:
+    if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
+        return False
     owner = db.query(User).filter_by(id=investigation.owner_id).first()
     return not (owner and owner.is_guest)
 

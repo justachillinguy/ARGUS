@@ -1,7 +1,7 @@
 {
   "name": "argus-desktop",
   "private": true,
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "ARGUS Windows Desktop Application (Tauri 2)",
   "scripts": {
     "dev": "tauri dev",

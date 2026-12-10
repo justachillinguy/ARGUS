@@ -42,9 +42,12 @@ with TemporaryDirectory() as workspace:
         from app.services import android_runtime
 
         android_runtime._query = fixture_dns
-        android_runtime._provider_json = lambda endpoint, params, accept: {
-            "url": "https://example.com/", "archived_snapshots": {},
-        }
+        def fixture_source(endpoint, params, accept, **kwargs):
+            if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
+                return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM"}
+            assert endpoint == "https://archive.org/wayback/available"
+            return {"url": "https://example.com/", "archived_snapshots": {}}
+        android_runtime._provider_json = fixture_source
         assert session.get(base + "/api/health", timeout=5).status_code == 403
         assert session.get(base + "/api/health", headers=headers, timeout=5).status_code == 200
         guest = call("POST", "auth/guest", json={"client_type": "android"})
@@ -57,10 +60,29 @@ with TemporaryDirectory() as workspace:
         assert call("GET", path)["status"] == "created"
         assert call("POST", path, 202, json={"include_public_sources": True})["status"] == "queued"
         job = settle(path)
-        assert job["status"] == "completed" and job["saved_steps"] == 3, job
+        assert job["status"] == "completed" and job["saved_steps"] == 4, job
         saved = call("GET", f"investigations/{case_id}")
-        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive"}
+        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap"}
         assert any(edge["type"] == "resolves_to" for edge in saved["relationships"])
+        # Test the shared desktop evidence panel's API without allowing
+        # network enrichment or any external model to see the case text.
+        from app.services import intelligence_engine
+        def forbid_url(*args, **kwargs):
+            raise AssertionError("Embedded evidence intake must not request source URLs.")
+        intelligence_engine.safely_enrich_url_reference = forbid_url
+        import_text = '{"name":"Example public fixture","url":"https://example.test/record","note":"cHVibGljIGZpeHR1cmU="}'
+        preview = call("POST", "intelligence/analyze", json={"content": import_text, "content_format": "json"})
+        assert preview["content_format"] == "json"
+        call("POST", "intelligence/ingest", 422, json={"raw_content": import_text})
+        rec = call("POST", "intelligence/ingest", 201, json={"investigation_id": case_id, "raw_content": import_text})
+        record_id = rec["id"]
+        assert call("GET", f"intelligence/{record_id}")["id"] == record_id
+        blocked = call("POST", "intelligence/correlate", 422, json={
+            "investigation_id": case_id, "record_ids": [record_id], "enrich_urls": True,
+        })
+        assert "does not fetch" in blocked["detail"]
+        call("POST", "intelligence/correlate", json={"investigation_id": case_id, "record_ids": [record_id]})
+        assert call("GET", f"intelligence/{record_id}/relationships") is not None
         exported = call("GET", f"investigations/{case_id}/export")
     finally:
         android_entry.stop()
@@ -72,13 +94,15 @@ with TemporaryDirectory() as workspace:
         refreshed = call("POST", "auth/refresh", json={"refresh_token": guest["refresh_token"], "client_type": "android"})
         headers["Authorization"] = "Bearer " + refreshed["access_token"]
         assert call("GET", path)["status"] == "completed"
-        assert len(call("GET", f"investigations/{case_id}")["evidence"]) == 3
+        assert len(call("GET", f"investigations/{case_id}")["evidence"]) >= 5
+        assert call("GET", f"intelligence/{record_id}")["id"] == record_id
         second = call("POST", "auth/guest", json={"client_type": "android"})
         headers["Authorization"] = "Bearer " + second["access_token"]
         call("GET", path, 404)
+        call("GET", f"intelligence/{record_id}", 404)
         imported = call("POST", "investigations/import", 201, json=exported)
         assert imported
     finally:
         android_entry.stop()
 session.close()
-print("Host standalone smoke: guest login, fixture collection, graph and evidence, restart, isolation, export/import passed")
+print("Host standalone smoke: guest login, fixture collection, graph, desktop evidence intake, restart, isolation, export/import passed")

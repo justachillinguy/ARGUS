@@ -72,7 +72,8 @@ class ProviderUnavailable(Exception):
         self.reason = reason
 
 
-def _provider_json(endpoint: str, params: dict[str, str], accept: str, *, allow_not_found: bool = False):
+def _provider_json(endpoint: str, params: dict[str, str], accept: str, *,
+                   allow_not_found: bool = False, max_body: int = _MAX_BODY):
     # Only callers with fixed provider endpoints may use this helper.
     try:
         with requests.Session() as session:
@@ -91,7 +92,7 @@ def _provider_json(endpoint: str, params: dict[str, str], accept: str, *, allow_
                 bounded = bytearray()
                 for part in response.iter_content(chunk_size=1024):
                     bounded.extend(part)
-                    if len(bounded) > _MAX_BODY:
+                    if len(bounded) > max_body:
                         raise ProviderUnavailable("invalid_provider_response")
                     if monotonic() > deadline:
                         raise ProviderUnavailable("provider_timeout")

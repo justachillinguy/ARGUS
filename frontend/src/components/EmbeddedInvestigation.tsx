@@ -21,6 +21,7 @@ const reasonLabels: Record<string, string> = {
   cancelled: 'No more steps will run. Saved evidence stays in this case.',
   partial_source: 'The public source returned only part of the requested data.',
   rate_limited: 'The source or local request limit was reached. Try again later.',
+  registry_unavailable: 'The address has no supported public registry endpoint in the IANA directory.',
   provider_rate_limited: 'The public source rate limit was reached. Try again later.',
   invalid_provider_response: 'The public source returned data ARGUS could not verify.',
   invalid_target: 'That input is not valid for this source.',

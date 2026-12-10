@@ -148,7 +148,7 @@ export function WorkspacePage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const tabParam = searchParams.get('tab') as WorkspaceTab | null
-  const requestedTab = !canRunInvestigation && (tabParam === 'ai_mode' || tabParam === 'intel_engine') ? null : tabParam
+  const requestedTab = !canRunInvestigation && tabParam === 'ai_mode' ? null : tabParam
   const requestedEvidenceId = searchParams.get('evidenceId')
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
   const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
@@ -572,7 +572,7 @@ export function WorkspacePage() {
       <div className="brief-cell">
         <span>2. Engine &amp; Agents</span>
         <b>{running ? 'Collection running' : paused ? 'Paused' : caseStatus}</b>
-        <small>{localAndroid ? 'On-device · no background queue' : `${tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: ${item.ai_mode || 'hybrid'}`}</small>
+        <small>{localAndroid ? 'On-device · local queue' : `${tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: ${item.ai_mode || 'hybrid'}`}</small>
       </div>
       <div className="brief-cell">
         <span>3. Sources Consulted</span>
@@ -598,7 +598,7 @@ export function WorkspacePage() {
     <div className="workspace-tabs">
       <button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>{canRunInvestigation ? 'Overview & AI' : 'Overview'}</button>
       {canRunInvestigation && <button className={activeTab === 'ai_mode' ? 'active' : ''} onClick={() => setActiveTab('ai_mode')}>AI Mode & Agents</button>}
-      {canRunInvestigation && <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>}
+      <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>
       <button className={activeTab === 'intelligence' ? 'active' : ''} onClick={() => setActiveTab('intelligence')}>Hypotheses, Conflicts & Matches ({hypotheses.length + contradictions.length + resolutions.length})</button>
       <button className={activeTab === 'map' ? 'active' : ''} onClick={() => setActiveTab('map')}>Map Intelligence ({discoveredLocations.length})</button>
       <button className={activeTab === 'timeline' ? 'active' : ''} onClick={() => setActiveTab('timeline')}>Timeline & Monitoring ({timeline.length})</button>
@@ -612,7 +612,7 @@ export function WorkspacePage() {
       <AIModePanel key={`aimode-${id}-${aiTargetApp}`} investigationId={id} initialTargetApp={aiTargetApp} target={item.target} targetType={item.target_type}/>
     )}
 
-    {canRunInvestigation && activeTab === 'intel_engine' && (
+    {activeTab === 'intel_engine' && (
       <IntelligenceEnginePanel investigationId={id}/>
     )}
 

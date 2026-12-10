@@ -85,7 +85,10 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
 
     archive_requests = []
 
-    def fixture_archive(endpoint, params, accept):
+    def fixture_archive(endpoint, params, accept, **kwargs):
+        if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
+            return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM",
+                    "events": [{"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"}]}
         archive_requests.append((endpoint, params, accept))
         assert endpoint == "https://archive.org/wayback/available"
         assert params == {"url": "https://example.com/"}
@@ -115,15 +118,15 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         return result if result["status"] == "completed" else None
 
     finished = eventually(completed)
-    assert finished["saved_steps"] == finished["total_steps"] == 3
+    assert finished["saved_steps"] == finished["total_steps"] == 4
     assert finished["includes_public_sources"] is True
     assert len(archive_requests) == 1
     assert set(dns_calls) == {("example.com", kind) for kind in ("A", "AAAA", "MX", "TXT")}
     with sessions() as db:
         assert db.get(Investigation, case).status == "completed"
-        assert db.query(ModuleRun).count() == 3
+        assert db.query(ModuleRun).count() == 4
         assert {e.module_id for e in db.query(Evidence).all()} == {
-            "local.case_review", "local.domain_dns", "local.homepage_archive",
+            "local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap",
         }
         archive = db.query(Evidence).filter_by(module_id="local.homepage_archive").one()
         assert "2026-12-10T00:51:46" in archive.normalized_json
@@ -238,7 +241,9 @@ def test_url_archive_omits_path_query_and_rejects_mismatched_captures(local_engi
     monkeypatch.setattr(android_runtime, "_query", lambda *_: [])
     requests = []
 
-    def mismatch(endpoint, params, accept):
+    def mismatch(endpoint, params, accept, **kwargs):
+        if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
+            return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM"}
         requests.append(params)
         return {"url": params["url"], "archived_snapshots": {"closest": {
             "status": "200", "timestamp": "20261210005146", "available": True,

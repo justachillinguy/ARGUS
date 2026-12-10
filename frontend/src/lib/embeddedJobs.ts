@@ -45,9 +45,10 @@ export const startEmbeddedJob = (id: number, publicSources: boolean) => api<Embe
 
 export function publicSourceDescription(type: string, target: string) {
   switch (type) {
-    case 'domain': return 'Cloudflare and the Internet Archive receive the domain for DNS records and a public homepage capture check.'
-    case 'url': return 'Cloudflare and the Internet Archive receive only the hostname. ARGUS does not open the URL or share its path or query.'
-    case 'ip': case 'asn': return 'RIPEstat receives the public IP address or ASN. ARGUS does not contact the target.'
+    case 'domain': return 'Cloudflare and the Internet Archive receive the hostname for DNS and archive availability. For .com, .net and .org, the registry also receives the registered domain.'
+    case 'url': return 'Cloudflare and the Internet Archive receive only the hostname; for .com, .net and .org the registry gets the registered domain. ARGUS never opens the URL or sends its path or query.'
+    case 'ip': return 'RIPEstat and the relevant public IP registry receive the address. ARGUS does not contact the target.'
+    case 'asn': return 'RIPEstat receives the public ASN. ARGUS does not contact the target.'
     case 'email': return 'Cloudflare receives the domain only to check MX, SPF and DMARC. The mailbox is not sent.'
     case 'hash': return /^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40})$/.test(target.trim())
       ? 'CIRCL receives the MD5 or SHA-1 hash only. No file is sent and matches are not safety verdicts.' : ''
@@ -59,7 +60,7 @@ export function publicSourceDescription(type: string, target: string) {
       return valid ? 'Blockstream receives the Bitcoin mainnet address for public confirmed totals. No counterparty lookup.' : ''
     }
     case 'organization': return target.trim().toLowerCase().startsWith('github:')
-      ? 'GitHub receives the organization slug. Only organization metadata is saved.'
+      ? 'GitHub receives the explicit organization slug or owner/repository. Only public metadata is saved.'
       : 'The Research Organization Registry receives the organization name. ARGUS saves only a unique exact match.'
     default: return ''
   }

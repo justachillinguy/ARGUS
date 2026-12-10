@@ -53,11 +53,11 @@ On Windows use the same tool versions and set `ARGUS_ANDROID_WHEELS` and `ARGUS_
 
 | Target type | Offline work | Optional live source |
 | --- | --- | --- |
-| Domain | Input structure and case review | Cloudflare DNS and observed public IP graph; Wayback homepage capture availability |
-| URL | Hostname, scheme and query/fragment presence; no navigation | Cloudflare DNS and Wayback homepage capture availability for hostname only |
-| IP | IP family and routing scope classification | RIPEstat covering prefix and origin ASNs |
+| Domain | Input structure and case review | Cloudflare DNS and observed public IP graph; Wayback homepage capture availability; public RDAP for registered .com/.net/.org domains |
+| URL | Hostname, scheme and query/fragment presence; no navigation | Cloudflare DNS and Wayback homepage capture availability for hostname only; public RDAP for the registered .com/.net/.org domain |
+| IP | IP family and routing scope classification | RIPEstat covering prefix and origin ASNs; public IP registry allocation metadata |
 | ASN | Numeric range classification | RIPEstat registry holder and RIS observation |
-| Organization | Provided target and case review | ROR unique exact name, or explicit GitHub organization slug |
+| Organization | Provided target and case review | ROR unique exact name, or explicit GitHub organization or public repository via github:owner/repo |
 | Image | Owned upload dimensions, format, size and SHA-256 | None; no image upload to external providers |
 | File hash | Format and length checks | CIRCL known-file lookup for MD5 and SHA-1; no file upload or safety verdict |
 | Certificate fingerprint | Format and length checks | None; no fingerprint transparency lookup in this build |
@@ -70,3 +70,7 @@ On Windows use the same tool versions and set `ARGUS_ANDROID_WHEELS` and `ARGUS_
 Standalone device verification requires an ARM64 Android device/API 24 or higher. Compare clean install and same-signing-key upgrade; test both guest and regular account, offline review, public lookups, restart during a run, cancellation, graph evidence and export/import. The connected APK does not contain the worker. Windows installation and startup are gated by the separate Windows workflow; running the Python backend source on Linux does not validate the Windows installer.
 
 **Data sources** lists all entries in the server catalog (38 at this revision) and labels their actual Android status: Live, Limited scope, Offline, or Unavailable. An unavailable catalog entry is not added to the queue. A limited adapter is not equivalent to the full server implementation. Known-file data is attributed to [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/). The Bitcoin lookup uses the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress); it never fetches individual transactions or follows counterparties.
+
+Public domain RDAP lookup is limited to the registered .com, .net or .org domain and does not send paths or subdomain labels to the registry. Public IP RDAP uses [IANA's RDAP bootstrap directory](https://www.iana.org/assignments/rdap-ipv4/rdap-ipv4.xhtml), then calls a pinned RIR HTTPS endpoint. It never follows RDAP referral URLs and never saves contact cards. GitHub repository lookup reads a specific public repository's metadata through the official API, without reading code, commits or contributors.
+
+The desktop **Intelligence Engine** and **Extraction & Decoding** case tab are also available on-device. Pasted and uploaded text can be previewed, extracted, stored and correlated in an owned case. Embedded ingestion is limited to 256 KiB per record; the app never fetches discovered URLs or sends cases to a model for this workflow. The generic desktop collector/agent runner is not exposed by the mobile runtime.

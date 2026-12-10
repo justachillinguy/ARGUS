@@ -3,9 +3,12 @@ from app.collectors.registry import public_module_catalog
 
 _PARITY = {
     "domain.dns": ("live", "Public A, AAAA, MX and TXT; no host is contacted."),
+    "domain.rdap": ("limited", "Public .com, .net and .org registration metadata only; no contact records."),
+    "network.rdap": ("limited", "Public IP registry status and allocation label; no contact records."),
+    "github.deep": ("limited", "Public metadata for an explicit organization or repository; no people or secrets search."),
     "email.dns": ("live", "MX, SPF and DMARC only. The mailbox is never sent or checked."),
     "network.asn": ("limited", "RIPEstat holder and route visibility; no bulk prefix expansion."),
-    "org.public_profile": ("limited", "Exact registry name or explicit GitHub organization slug."),
+    "org.public_profile": ("limited", "Exact registry name, or explicit GitHub organization or repository."),
     "web.url": ("limited", "Hostname DNS and archived homepage availability; no page fetch."),
     "threat.hash": ("limited", "CIRCL known-file MD5 or SHA-1 lookup; not a malware verdict."),
     "crypto.blockchain": ("limited", "Public Bitcoin mainnet confirmed totals only; no counterparties."),

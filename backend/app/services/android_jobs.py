@@ -21,16 +21,18 @@ from app.core.database import SessionLocal, get_db
 from app.core.security import enforce_rate_limit, get_current_user
 from app.models import EmbeddedCaseJob, Entity, Evidence, Investigation, ModuleRun, User
 from app.services import android_public_adapters as adapters
+from app.services import android_registry_adapters as registries
 from app.services import android_runtime as runtime
 from app.services.public_organization import OrganizationLookupError, lookup_public_organization
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
-_LIVE_STEPS = {"domain": ("dns", "archive"), "url": ("dns", "archive"), "ip": ("routing",), "asn": ("routing",),
+_LIVE_STEPS = {"domain": ("dns", "archive", "domain_rdap"), "url": ("dns", "archive", "domain_rdap"), "ip": ("routing", "ip_rdap"), "asn": ("routing",),
                "organization": ("organization",), "email": ("mail_dns",),
                "hash": ("known_hash",), "crypto": ("bitcoin_stats",)}
 _ACTION_NAMES = {"review": "Local case review", "dns": "Public DNS", "routing": "Public routing",
                  "organization": "Public organization record", "archive": "Wayback homepage capture",
-                 "mail_dns": "Mail domain DNS", "known_hash": "Known-file hash lookup", "bitcoin_stats": "Public Bitcoin totals"}
+                 "mail_dns": "Mail domain DNS", "known_hash": "Known-file hash lookup", "bitcoin_stats": "Public Bitcoin totals",
+                 "domain_rdap": "Domain registration", "ip_rdap": "IP registry record"}
 _ACTIVE = ("queued", "running", "recovering")
 _MAX_ACTIVE = 8
 _ARCHIVE_API = "https://archive.org/wayback/available"
@@ -44,6 +46,13 @@ class StartJob(BaseModel):
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+def _steps_for(item: Investigation) -> tuple[str, ...]:
+    return tuple(
+        step for step in _LIVE_STEPS.get(item.target_type, ())
+        if step != "domain_rdap" or registries.domain_root(item.target_type, item.target)
+    )
 
 
 def _identity(item: Investigation) -> str:
@@ -95,6 +104,8 @@ def _organization(db: Session, item: Investigation) -> dict:
     source = "github" if target.lower().startswith("github:") else "ror"
     if source == "github":
         target = target.split(":", 1)[1].strip()
+        if "/" in target:
+            return _public_adapter(db, "github_repo", item)
     enforce_rate_limit("android_organization", str(owner), max_requests=4)
     db.rollback()
     started = _now()
@@ -176,11 +187,18 @@ def _archive(db: Session, item: Investigation) -> dict:
 
 
 def _public_adapter(db: Session, step: str, item: Investigation) -> dict:
-    case_id, owner, identity, target = item.id, item.owner_id, _identity(item), item.target
+    case_id, owner, identity, target, target_type = item.id, item.owner_id, _identity(item), item.target, item.target_type
     enforce_rate_limit(f"android_{step}", str(owner), max_requests=4)
     db.rollback()
     started = _now()
-    source, source_url, facts, partial = adapters.collect(step, target)
+    if step == "domain_rdap":
+        source, source_url, facts, partial = registries.domain_record(target_type, target)
+    elif step == "ip_rdap":
+        source, source_url, facts, partial = registries.ip_record(target)
+    elif step == "github_repo":
+        source, source_url, facts, partial = registries.repository_record(target.split(":", 1)[1].strip())
+    else:
+        source, source_url, facts, partial = adapters.collect(step, target)
     current = runtime._owned_case(db, owner, case_id)
     if _identity(current) != identity:
         raise HTTPException(409, "The target changed during collection.")
@@ -204,12 +222,12 @@ def _public_adapter(db: Session, step: str, item: Investigation) -> dict:
 def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User) -> dict:
     if step == "review":
         return runtime._review_case(case_id, Response(), user, db, commit=False)
-    if step not in _LIVE_STEPS.get(item.target_type, ()):
+    if step not in _steps_for(item):
         raise HTTPException(422, "This operation is not supported for the case type.")
     approved = runtime.CaseRunRequest(authorized=True)
     if step == "dns":
         return runtime._run_dns_case(case_id, item.target_type, approved, Response(), user, db, commit=False)
-    if step in {"mail_dns", "known_hash", "bitcoin_stats"}:
+    if step in {"mail_dns", "known_hash", "bitcoin_stats", "domain_rdap", "ip_rdap"}:
         return _public_adapter(db, step, item)
     if step == "archive":
         return _archive(db, item)
@@ -412,7 +430,7 @@ def start_job(case_id: int, request: StartJob, response: Response,
             return _job_status(job)
         if db.query(EmbeddedCaseJob).filter(EmbeddedCaseJob.status.in_(_ACTIVE)).count() >= _MAX_ACTIVE:
             raise HTTPException(429, "The local queue is full. Try again after a case finishes.")
-        extras = _LIVE_STEPS.get(item.target_type, ()) if request.include_public_sources else ()
+        extras = _steps_for(item) if request.include_public_sources else ()
         if request.include_public_sources and (not extras or not adapters.live_input(item.target_type, item.target)):
             raise HTTPException(422, "No live lookup is available for this target type or format.")
         if job is None:
