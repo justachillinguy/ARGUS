@@ -807,6 +807,12 @@ tbody tr:hover, .investigation-item:hover { background: rgba(255, 89, 46, 0.05);
   .footer { padding-bottom: calc(82px + env(safe-area-inset-bottom)); }
 }
 
+.win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;

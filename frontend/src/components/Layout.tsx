@@ -2,15 +2,22 @@ import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown,
-  Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Menu, MoreHorizontal,
-  PanelLeftClose, PanelLeftOpen, Plus, Radar, RefreshCw, Search, Settings, Shield, Terminal,
-  UserPlus, Users, WifiOff,
+  Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Maximize2,
+  Menu, Minimize2, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Radar, RefreshCw,
+  Search, Settings, Shield, Square, Terminal, UserPlus, Users, WifiOff,
 } from 'lucide-react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/auth'
 import { api, downloadInvestigationBundle, Investigation, logoutSession } from '../lib/api'
 import { applyPwaUpdate, useConnectivity } from '../lib/connectivity'
-import { getPlatformKind, getServerConfig } from '../lib/platform'
+import {
+  getAppFullscreenState,
+  getPlatformKind,
+  getServerConfig,
+  minimizeDesktopWindow,
+  toggleAppFullscreen,
+  toggleDesktopMaximize,
+} from '../lib/platform'
 import { ArgusEyeMark, ArgusLogoLockup } from './ArgusBrand'
 import { Badge } from './ui/Badge'
 import { Button } from './ui/Button'
@@ -63,6 +70,34 @@ export function Layout({ children }: { children: ReactNode }) {
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const [isFullscreen, setIsFullscreen] = useState(false)
+
+  useEffect(() => {
+    void getAppFullscreenState().then(setIsFullscreen)
+    const onFsChange = () => {
+      void getAppFullscreenState().then(setIsFullscreen)
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'F11' || e.key === 'Escape') {
+        window.setTimeout(() => { void getAppFullscreenState().then(setIsFullscreen) }, 60)
+      }
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    window.addEventListener('keyup', onKeyUp)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange)
+      window.removeEventListener('keyup', onKeyUp)
+    }
+  }, [])
+
+  const handleToggleFullscreen = async () => {
+    try {
+      const next = await toggleAppFullscreen()
+      setIsFullscreen(next)
+    } catch {
+      // Ignore unsupported fullscreen environments
+    }
+  }
 
   const { data: dash } = useQuery({
     queryKey: ['dashboard'],
@@ -326,6 +361,39 @@ export function Layout({ children }: { children: ReactNode }) {
               </div>
             )}
           </div>
+          {platform === 'windows' && (
+            <div className="win-controls" role="group" aria-label="Window controls">
+              <button
+                type="button"
+                className="icon-btn"
+                title="Minimize window"
+                aria-label="Minimize window"
+                onClick={() => { void minimizeDesktopWindow() }}
+              >
+                <Minus size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Maximize or restore window"
+                aria-label="Maximize window"
+                onClick={() => { void toggleDesktopMaximize() }}
+              >
+                <Square size={13} />
+              </button>
+            </div>
+          )}
+          {platform !== 'android' && (
+            <button
+              type="button"
+              className="icon-btn"
+              title={isFullscreen ? 'Exit fullscreen (F11)' : 'Enter fullscreen (F11)'}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              onClick={() => { void handleToggleFullscreen() }}
+            >
+              {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
+          )}
           <div className="top-avatar" title={user?.display_name || user?.email || 'Analyst'}>{initials}</div>
         </div>
       </header>

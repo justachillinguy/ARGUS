@@ -484,6 +484,72 @@ fn shutdown_local_backend(app: &AppHandle) {
     };
 }
 
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let currently_max = window.is_maximized().map_err(|e| e.to_string())?;
+    if currently_max {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn window_toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let currently_fs = window.is_fullscreen().map_err(|e| e.to_string())?;
+    let next = !currently_fs;
+    window.set_fullscreen(next).map_err(|e| e.to_string())?;
+    Ok(next)
+}
+
+#[tauri::command]
+fn window_is_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+    window.is_fullscreen().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// or https:// external URLs are permitted".to_string());
+    }
+    if trimmed.contains(['\r', '\n', '\0']) {
+        return Err("Invalid characters in URL".to_string());
+    }
+    #[cfg(windows)]
+    {
+        Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed opening external URL: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening external URL: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening external URL: {e}"))?;
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -499,6 +565,11 @@ pub fn run() {
             store_secure_secret,
             load_secure_secret,
             delete_secure_secret,
+            window_minimize,
+            window_toggle_maximize,
+            window_toggle_fullscreen,
+            window_is_fullscreen,
+            open_external_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building ARGUS desktop shell");
