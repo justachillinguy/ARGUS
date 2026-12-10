@@ -34,7 +34,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ArgusSecureStoragePlugin.class);
-        registerPlugin(ArgusLocalBackendPlugin.class);
+        LocalBackendRegistration.register(this);
         super.onCreate(savedInstanceState);
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {

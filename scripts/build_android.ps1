@@ -5,19 +5,24 @@
 [CmdletBinding()]
 param(
   [ValidateSet('debug', 'release')]
-  [string]$Variant = 'debug'
+  [string]$Variant = 'debug',
+  [switch]$Standalone
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $env:ARGUS_ANDROID_WHEELS -or -not (Test-Path -LiteralPath $env:ARGUS_ANDROID_WHEELS -PathType Container)) {
-  throw 'Set ARGUS_ANDROID_WHEELS to a trusted Android wheelhouse. See docs/ANDROID_STANDALONE.md.'
+$gradleMode = @()
+if ($Standalone) {
+  if (-not $env:ARGUS_ANDROID_WHEELS -or -not (Test-Path -LiteralPath $env:ARGUS_ANDROID_WHEELS -PathType Container)) {
+    throw 'Set ARGUS_ANDROID_WHEELS to a trusted Android wheelhouse. See docs/ANDROID_STANDALONE.md.'
+  }
+  $env:ARGUS_ANDROID_WHEELS = (Resolve-Path -LiteralPath $env:ARGUS_ANDROID_WHEELS).Path
+  if ($env:ARGUS_ANDROID_PYTHON) {
+    & $env:ARGUS_ANDROID_PYTHON -c 'import sys; assert sys.version_info[:2] == (3, 13)'
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  }
+  $abis = if ($env:ARGUS_ANDROID_ABIS) { $env:ARGUS_ANDROID_ABIS } else { 'arm64-v8a' }
+  $gradleMode = @('-PargusAndroidStandalone=true', "-PargusAndroidAbis=$abis")
 }
-$env:ARGUS_ANDROID_WHEELS = (Resolve-Path -LiteralPath $env:ARGUS_ANDROID_WHEELS).Path
-if ($env:ARGUS_ANDROID_PYTHON) {
-  & $env:ARGUS_ANDROID_PYTHON -c 'import sys; assert sys.version_info[:2] == (3, 13)'
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
 if (-not $env:ANDROID_HOME -and (Test-Path 'C:\Android\android-sdk')) {
@@ -57,8 +62,7 @@ Write-Host "== 3/3 Building Android APK ($Variant) =="
 Push-Location (Join-Path $Root 'mobile\android')
 try {
   $task = if ($Variant -eq 'release') { 'assembleRelease' } else { 'assembleDebug' }
-  $abis = if ($env:ARGUS_ANDROID_ABIS) { $env:ARGUS_ANDROID_ABIS } else { 'arm64-v8a' }
-  & .\gradlew.bat $task --no-daemon "-PargusAndroidAbis=$abis"
+  & .\gradlew.bat $task --no-daemon @gradleMode
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   Pop-Location
@@ -71,7 +75,8 @@ $apkRel = if ($Variant -eq 'release') {
 }
 $apkPath = Join-Path $Root $apkRel
 if (Test-Path $apkPath) {
-  Write-Host "`nAPK generated: $apkPath" -ForegroundColor Green
+  $mode = if ($Standalone) { 'standalone' } else { 'connected' }
+  Write-Host "`n$mode APK generated: $apkPath" -ForegroundColor Green
 } else {
   throw "Build finished without the expected APK: $apkPath"
 }

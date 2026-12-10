@@ -69,7 +69,15 @@ test('Preview web auth: guest, ownership transfer, sign-out and sign-in', async 
     await workspace.getByLabel(/Target type/i).selectOption('domain')
     await workspace.getByLabel(/Target value/i).fill('example.com')
     await workspace.getByLabel(/Start adaptive OSINT collection/i).uncheck()
+    const createResponse = page.waitForResponse((response) =>
+      new URL(response.url()).origin === apiOrigin &&
+      new URL(response.url()).pathname === '/api/v1/investigations' &&
+      response.request().method() === 'POST')
     await workspace.getByRole('button', { name: 'Create workspace' }).click()
+    const created = await createResponse
+    expect(created.ok()).toBe(true)
+    const { id } = await created.json()
+    expect(Number.isInteger(id)).toBe(true)
     await expect(page.getByRole('heading', { name: title })).toBeVisible()
 
     await page.getByRole('button', { name: /Save to Account/i }).click()
@@ -98,7 +106,8 @@ test('Preview web auth: guest, ownership transfer, sign-out and sign-in', async 
     await page.getByRole('button', { name: /^Sign In$/i }).click()
     await expect(page.getByRole('heading', { name: /Intelligence overview/i })).toBeVisible()
     await page.getByRole('link', { name: 'Investigations', exact: true }).click()
-    await expect(page.getByText(title, { exact: true })).toBeVisible()
+    await page.locator(`a[href="/investigations/${id}"]:visible`).filter({ hasText: title }).first().click()
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
 
     // Real browser fetch exercises secure/SameSite cookie and CORS policy.
     // Run after UI assertions since rotating cookies changes the app's CSRF token.

@@ -19,8 +19,13 @@ let activeLocalBaseUrl = ''
 let csrfTokenMemory = ''
 let androidLocalBackend: (LocalBackendInfo & { accessKey: string }) | null = null
 
+export function hasEmbeddedAndroidBackend(): boolean {
+  return getPlatformKind() === 'android' &&
+    typeof getCapacitorPlugin<{ start?: unknown }>('ArgusLocalBackend')?.start === 'function'
+}
+
 export function isAndroidOfflineWorkspace(): boolean {
-  return getPlatformKind() === 'android' && getServerConfig().mode === 'local'
+  return hasEmbeddedAndroidBackend() && getServerConfig().mode === 'local'
 }
 
 export function isTauriRuntime(): boolean {
@@ -82,14 +87,15 @@ export function validateServerUrl(raw: string, allowInsecureLan = false): { vali
 }
 
 export function getServerConfig(): ServerConfig {
-  const defaultMode: OperatingMode = 'local'
+  const connectedOnlyAndroid = getPlatformKind() === 'android' && !hasEmbeddedAndroidBackend()
+  const defaultMode: OperatingMode = connectedOnlyAndroid ? 'server' : 'local'
   const defaultUrl = ''
   try {
     const raw = localStorage.getItem(SERVER_CONFIG_KEY)
     if (!raw) return { mode: defaultMode, serverUrl: defaultUrl, allowInsecureLan: false }
     const parsed = JSON.parse(raw)
     return {
-      mode: parsed?.mode === 'server' ? 'server' : 'local',
+      mode: parsed?.mode === 'server' || connectedOnlyAndroid ? 'server' : 'local',
       serverUrl: typeof parsed?.serverUrl === 'string' ? parsed.serverUrl : defaultUrl,
       allowInsecureLan: Boolean(parsed?.allowInsecureLan),
     }
@@ -119,7 +125,7 @@ export function getApiBase(): string {
   if (platform === 'windows') {
     return activeLocalBaseUrl || 'http://127.0.0.1:8000'
   }
-  if (platform === 'android') return androidLocalBackend?.baseUrl || ''
+  if (platform === 'android') return cfg.mode === 'local' ? (androidLocalBackend?.baseUrl || '') : ''
   return (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 }
 
@@ -337,6 +343,10 @@ export async function platformFetch(
     }
   }
   if (isAndroidOfflineWorkspace() && !explicitServerTest) throw new Error('The embedded Android workspace is not ready.')
+  if (platform === 'android' && getServerConfig().mode === 'server' && !/^https?:\/\//i.test(url)) {
+    throw new Error('Add your ARGUS server URL in Connected server settings.')
+  }
+
   const capHttp = isCapacitorNative() ? getCapacitorPlugin<any>('CapacitorHttp') : null
   if (capHttp?.request && !(fetchInit.body instanceof FormData) && /^https?:\/\//i.test(url)) {
     if (fetchInit.signal?.aborted) {

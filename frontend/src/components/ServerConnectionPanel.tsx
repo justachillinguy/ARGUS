@@ -5,6 +5,7 @@ import {
   getPlatformKind,
   getServerConfig,
   ensureAndroidLocalBackend,
+  hasEmbeddedAndroidBackend,
   OperatingMode,
   setServerConfig,
   testServerConnection,
@@ -93,7 +94,7 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
   return (
     <div className={compact ? 'server-panel server-panel-compact' : 'server-panel'}>
       <div className="server-mode-pills" role="group" aria-label="Backend operating mode">
-        <button
+        {(platform !== 'android' || hasEmbeddedAndroidBackend()) && <button
           type="button"
           className={mode === 'local' ? 'active' : ''}
           onClick={() => {
@@ -103,7 +104,7 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
           }}
         >
           <Laptop size={14} /> Local workspace
-        </button>
+        </button>}
         <button
           type="button"
           className={mode === 'server' ? 'active' : ''}

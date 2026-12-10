@@ -1,6 +1,6 @@
 # ARGUS Android standalone workspace
 
-Status: implementation in source. The host smoke test and frontend suite can verify the API and UI wiring, but are not an APK or a substitute for testing on Android. Do not list the downloadable v0.2.0 build as standalone.
+Status: implementation in source. The host smoke test and frontend suite can verify the API and UI wiring, but are not an APK or a substitute for testing on Android. Do not list the downloadable v0.2.0 build as standalone. The default Connected APK builds without Chaquopy and requires a server. Select standalone explicitly; that build rejects missing dependencies rather than silently producing a connected APK.
 
 ## Runtime behavior
 
@@ -12,9 +12,19 @@ Status: implementation in source. The host smoke test and frontend suite can ver
 
 ## Packaging
 
-Use JDK 17, Android SDK platform 34 with build-tools, Node 22, and a build-machine CPython 3.13. Chaquopy 17.2 targets Android API 24+; the build defaults to `arm64-v8a`. For an x86-64 emulator, build using `ARGUS_ANDROID_ABIS=x86_64` on Linux or `-PargusAndroidAbis=x86_64` with Gradle. Check a device with `adb shell getprop ro.product.cpu.abilist`.
+Use JDK 17, Android SDK platform 34 with build-tools, Node 22, and a build-machine CPython 3.13. Chaquopy 17.2 targets Android API 24+; the build defaults to `arm64-v8a`. For an x86-64 emulator, build using `ARGUS_ANDROID_ABIS=x86_64` on Linux or `-PargusAndroidStandalone=true -PargusAndroidAbis=x86_64` with Gradle. Check a device with `adb shell getprop ro.product.cpu.abilist`.
 
-**Native wheels are a build input, not a phone setup step.** The exact versions are listed in [requirements-embedded.txt](../mobile/android/requirements-embedded.txt). Source/build or obtain reviewed Android wheels for native packages not available from Chaquopy/PyPI, in particular `pydantic-core`, `cryptography`, `cffi`, and `Pillow`; check the resolver for additional native dependencies. Match CPython 3.13 and the selected Android ABI, with minimum platform no newer than API 24. A Linux/manylinux or Termux-native package is not a substitute. Keep provenance and wheel hashes for release builds. The [Chaquopy wheel-building guide](https://github.com/chaquo/chaquopy/blob/master/server/pypi/README.md) documents compatible wheel builds; upstream Rust/OpenSSL and image-library build prerequisites still apply. The build rejects source downloads for app dependencies and does not silently use older versions.
+**Native wheels are a build input, not a phone setup step.** The exact versions are listed in [requirements-embedded.txt](../mobile/android/requirements-embedded.txt). The included wheel builder cross-compiles Pydantic Core, cryptography, CFFI and Pillow for CPython 3.13 on Android ARM64, checking SHA-256 for each downloaded source archive and the Chaquopy target. Pillow in this wheelhouse enables JPEG/PNG, not optional WebP, TIFF, JPEG 2000, or AVIF codecs. The Android connected variant does not use this wheelhouse.
+
+For a new ARM64 wheelhouse, run on Linux x86-64 (or WSL build host) with `uv`, a host C toolchain, Rust with `aarch64-linux-android` target installed, and the official NDK r27c:
+
+```bash
+export ANDROID_NDK_HOME=/absolute/path/to/android-ndk-r27c
+bash scripts/build_android_wheels.sh android-wheelhouse
+(cd android-wheelhouse && sha256sum -c SHA256SUMS.txt)
+```
+
+To target an x86-64 Android emulator, supply a separately built wheelhouse for that ABI. The ARM64 wheels cannot be retagged or substituted with Linux or Termux wheels.
 
 On Linux/macOS, from the repository root:
 
@@ -22,10 +32,10 @@ On Linux/macOS, from the repository root:
 export ANDROID_HOME=/absolute/path/to/android-sdk
 export ARGUS_ANDROID_WHEELS=/absolute/path/to/trusted-wheelhouse
 # Optional: export ARGUS_ANDROID_PYTHON=/absolute/path/to/python3.13
-bash scripts/build_android.sh debug
+bash scripts/build_android.sh debug standalone
 ```
 
-On Windows use the same tool versions and set `ARGUS_ANDROID_WHEELS` and `ARGUS_ANDROID_PYTHON` in PowerShell before running `scripts/build_android.ps1`. The output of a successful debug build is `mobile/android/app/build/outputs/apk/debug/app-debug.apk`. Sign release builds with the project's private release key; never put the keystore/password in the repo. No GitHub Actions or Vercel is involved in packaging Android.
+On Windows use the same tool versions and set `ARGUS_ANDROID_WHEELS` and `ARGUS_ANDROID_PYTHON` in PowerShell before running `scripts/build_android.ps1 -Standalone`. The output of a successful debug build is `mobile/android/app/build/outputs/apk/debug/app-debug.apk`. Standalone debug uses package ID `org.argus.osint.standalone`, so it installs alongside the original app without removing its data. Release keeps `org.argus.osint`. Sign release builds with the project's private release key; never put the keystore/password in the repo. No GitHub Actions or Vercel is involved in packaging Android.
 
 ## Verification before release
 

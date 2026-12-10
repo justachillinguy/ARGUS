@@ -252,6 +252,20 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(JSON.stringify(request.mock.calls)).not.toContain(key)
   })
 
+  it('opens connected-only Android builds without probing the embedded runtime', async () => {
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: {},
+    })
+    expect(getApiBase()).toBe('')
+    await expect(platformFetch('/api/v1/auth/status')).rejects.toThrow(/Add your ARGUS server URL/i)
+    render(wrap(<AuthPage />))
+    expect(await screen.findByText(/Add your ARGUS server URL/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /local workspace/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /connected server/i })).toBeInTheDocument()
+  })
+
   it('rejects an invalid or unavailable Android backend bridge', async () => {
     vi.stubGlobal('Capacitor', {
       isNativePlatform: () => true,
