@@ -141,6 +141,7 @@ export function WorkspacePage() {
   const [copiedInvId, setCopiedInvId] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<number | null>(null)
   const [entityFilter, setEntityFilter] = useState<string>('all')
+  const [entityQuery, setEntityQuery] = useState('')
   const [runMode, setRunMode] = useState<InvestigationMode>('standard')
   const [aiQuestion, setAiQuestion] = useState('')
   const [aiReply, setAiReply] = useState<{ answer: string; provider: string; evidence_refs?: string[] } | null>(null)
@@ -319,7 +320,12 @@ export function WorkspacePage() {
   const targets = data.targets || []
   const annotations = data.annotations || []
   const entityTypes = Array.from(new Set(data.entities.map((e) => e.type))).sort()
-  const visibleEntities = entityFilter === 'all' ? data.entities : data.entities.filter((e) => e.type === entityFilter)
+  const qLower = entityQuery.trim().toLowerCase()
+  const visibleEntities = (entityFilter === 'all' ? data.entities : data.entities.filter((e) => e.type === entityFilter))
+    .filter((e) => !qLower || `${e.label || ''} ${e.value} ${e.type}`.toLowerCase().includes(qLower))
+  const visibleRelationships = !qLower
+    ? relationships
+    : relationships.filter((r) => `${r.source} ${r.type} ${r.target} ${r.explanation}`.toLowerCase().includes(qLower))
   const summary = data.ai_summary
   const corr = summary?.correlations || {}
   const crossMatches = corr.cross_investigation_matches || []
@@ -1153,7 +1159,13 @@ export function WorkspacePage() {
 
     {activeTab === 'entities' && <>
       <Card className="wide-card">
-        <div className="card-heading"><div><h2>Discovered entities</h2><p>Normalized findings across OSINT collectors — <b>double-click any finding</b> to inspect how to find &amp; verify it, probability tier, and removal options</p></div><Link className="text-link" to={`/investigations/${id}/graph`}>Open graph <GitFork size={14}/></Link></div>
+        <div className="card-heading"><div><h2>Discovered entities</h2><p>Normalized findings across OSINT collectors — <b>tap or double-click any finding</b> to inspect how to find &amp; verify it, probability tier, and removal options</p></div><Link className="text-link" to={`/investigations/${id}/graph`}>Open graph <GitFork size={14}/></Link></div>
+        <div className="list-toolbar" style={{marginBottom: 10}}>
+          <div className="search-input">
+            <Search size={14}/>
+            <Input value={entityQuery} onChange={(e) => setEntityQuery(e.target.value)} placeholder="Search entities or relationships..." aria-label="Search entities or relationships"/>
+          </div>
+        </div>
         {entityTypes.length > 1 && <div className="entity-filter-pills"><button className={entityFilter === 'all' ? 'active' : ''} onClick={() => setEntityFilter('all')}>All ({data.entities.length})</button>{entityTypes.map((type) => <button key={type} className={entityFilter === type ? 'active' : ''} onClick={() => setEntityFilter(type)}>{type.replace('_', ' ')} ({data.entities.filter((e) => e.type === type).length})</button>)}</div>}
         {visibleEntities.length ? <div className="entity-table">{visibleEntities.map((entity) => {
           const pivot = pivotParamsFor(entity)
@@ -1178,29 +1190,53 @@ export function WorkspacePage() {
           </div>
         })}</div> : <EmptyState icon={<Target size={20}/>} title="No entities discovered" description="Start collection to discover public entities."/>}
       </Card>
-      {relationships.length > 0 && <Card className="evidence-card"><div className="card-heading"><div><h2>Entity connections</h2><p>Evidence-backed relationships with calibrated probability levels</p></div><Badge>{relationships.length} links</Badge></div><div className="rel-list">{relationships.map((rel) => <div className="rel-row" key={rel.id}><div className="rel-chain"><code className="rel-node">{rel.source}</code><span className="rel-type">{rel.type.replace(/_/g, ' ')}</span><code className="rel-node">{rel.target}</code>{rel.probability_label && <Badge className={`prob-badge prob-${rel.probability_level || 'moderate'}`}>{rel.probability_label}</Badge>}</div><small className="rel-exp">{rel.explanation}</small></div>)}</div></Card>}
+      {visibleRelationships.length > 0 && <Card className="evidence-card"><div className="card-heading"><div><h2>Entity connections</h2><p>Evidence-backed relationships with calibrated probability levels</p></div><Badge>{visibleRelationships.length} links</Badge></div><div className="rel-list">{visibleRelationships.map((rel) => <div className="rel-row" key={rel.id}><div className="rel-chain"><code className="rel-node">{rel.source}</code><span className="rel-type">{rel.type.replace(/_/g, ' ')}</span><code className="rel-node">{rel.target}</code>{rel.probability_label && <Badge className={`prob-badge prob-${rel.probability_level || 'moderate'}`}>{rel.probability_label}</Badge>}</div><small className="rel-exp">{rel.explanation}</small></div>)}</div></Card>}
     </>}
 
     {activeTab === 'evidence' && <>
       <div className="content-grid workspace-grid">
         <Card className="evidence-card">
           <div className="card-heading"><div><h2>Evidence ledger</h2><p>Click any observation row to inspect provenance, source reliability, freshness, and SHA-256 hash</p></div><Badge>{data.evidence.length} records</Badge></div>
-          {data.evidence.length ? <div className="table-wrap"><table><thead><tr><th/><th>MODULE / SOURCE</th><th>RELIABILITY</th><th>FRESHNESS</th><th>CONF</th><th>COLLECTED</th></tr></thead><tbody>
-            {data.evidence.map((ev) => {
-              const open = expandedEvidence === ev.id
-              return <Fragment key={ev.id}>
-                <tr className="evidence-row-click" onClick={() => setExpandedEvidence(open ? null : ev.id)}>
-                  <td>{open ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}</td>
-                  <td><b>{ev.module_id}</b><small>{ev.source_name} · v{ev.version || 1}</small></td>
-                  <td className="numeric">{Math.round((ev.source_reliability ?? ev.confidence) * 100)}%</td>
-                  <td><Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge></td>
-                  <td className="numeric">{Math.round(ev.confidence * 100)}%</td>
-                  <td className="muted">{ev.collected_at ? new Date(ev.collected_at).toLocaleString() : '—'}</td>
-                </tr>
-                {open && <tr className="evidence-detail-row"><td colSpan={6}><div className="evidence-json-wrap"><div className="evidence-hash-line">SHA-256: <code>{ev.evidence_hash}</code> · Verification: <code>{ev.verification_status}</code></div><pre>{JSON.stringify(ev.data, null, 2)}</pre></div></td></tr>}
-              </Fragment>
-            })}
-          </tbody></table></div> : <div className="empty-inline">Evidence appears here after collection.</div>}
+          {data.evidence.length ? <>
+            <div className="table-wrap desktop-evidence-table"><table><thead><tr><th/><th>MODULE / SOURCE</th><th>RELIABILITY</th><th>FRESHNESS</th><th>CONF</th><th>COLLECTED</th></tr></thead><tbody>
+              {data.evidence.map((ev) => {
+                const open = expandedEvidence === ev.id
+                return <Fragment key={ev.id}>
+                  <tr className="evidence-row-click" onClick={() => setExpandedEvidence(open ? null : ev.id)}>
+                    <td>{open ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}</td>
+                    <td><b>{ev.module_id}</b><small>{ev.source_name} · v{ev.version || 1}</small></td>
+                    <td className="numeric">{Math.round((ev.source_reliability ?? ev.confidence) * 100)}%</td>
+                    <td><Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge></td>
+                    <td className="numeric">{Math.round(ev.confidence * 100)}%</td>
+                    <td className="muted">{ev.collected_at ? new Date(ev.collected_at).toLocaleString() : '—'}</td>
+                  </tr>
+                  {open && <tr className="evidence-detail-row"><td colSpan={6}><div className="evidence-json-wrap"><div className="evidence-hash-line">SHA-256: <code>{ev.evidence_hash}</code> · Verification: <code>{ev.verification_status}</code></div><pre>{JSON.stringify(ev.data, null, 2)}</pre></div></td></tr>}
+                </Fragment>
+              })}
+            </tbody></table></div>
+            <div className="mobile-evidence-cards">
+              {data.evidence.map((ev) => {
+                const open = expandedEvidence === ev.id
+                return <div className="mobile-evidence-card" key={`m-${ev.id}`}>
+                  <button type="button" className="mobile-evidence-head" onClick={() => setExpandedEvidence(open ? null : ev.id)}>
+                    <div>
+                      <b>{ev.module_id}</b>
+                      <small>{ev.source_name} · {Math.round(ev.confidence * 100)}% conf · {ev.verification_status}</small>
+                    </div>
+                    <div className="row-actions">
+                      <Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge>
+                      {open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}
+                    </div>
+                  </button>
+                  {open && <div className="evidence-json-wrap">
+                    <div className="evidence-hash-line">SHA-256: <code>{ev.evidence_hash}</code> · Reliability: {Math.round((ev.source_reliability ?? ev.confidence) * 100)}%</div>
+                    {ev.source_url && <a href={ev.source_url} target="_blank" rel="noreferrer" className="mini-link" style={{marginBottom: 6, display: 'inline-flex'}}>Source link <ExternalLink size={11}/></a>}
+                    <pre>{JSON.stringify(ev.data, null, 2)}</pre>
+                  </div>}
+                </div>
+              })}
+            </div>
+          </> : <div className="empty-inline">Evidence appears here after collection.</div>}
         </Card>
 
         <div className="right-stack">

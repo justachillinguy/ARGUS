@@ -265,6 +265,54 @@ def run_mcp() -> int:
     return proc.returncode
 
 
+def reset_password_cli(args: list[str]) -> int:
+    if not VENV_PY.exists():
+        print(f"ARGUS backend venv not found ({VENV_PY}).", file=sys.stderr)
+        return 2
+    if not args or args[0] in {"-h", "--help"}:
+        print("Usage: argus reset-password <email-or-argus>")
+        return 2
+    import getpass
+    email_input = args[0].strip().lower()
+    pw = getpass.getpass("New password (min 12 chars, letters + digits): ")
+    confirm = getpass.getpass("Confirm new password: ")
+    if pw != confirm:
+        print("Passwords do not match.", file=sys.stderr)
+        return 1
+    if len(pw) < 12 or not any(c.isalpha() for c in pw) or not any(c.isdigit() for c in pw):
+        print("Password must be at least 12 characters and include letters and numbers.", file=sys.stderr)
+        return 1
+    script = """
+import os, sys
+from sqlalchemy import func
+from app.core.database import SessionLocal, engine
+from app.core.migrations import migrate_schema
+from app.core.security import hash_password, revoke_user_sessions
+from app.models import AuditLog, User
+
+migrate_schema(engine)
+email_in = sys.argv[1].strip().lower()
+lookup = "argus@localhost" if email_in == "argus" else email_in
+pw = os.environ["ARGUS_RESET_PW"]
+with SessionLocal() as db:
+    user = db.query(User).filter(func.lower(User.email) == lookup, User.is_guest.is_(False)).first()
+    if not user:
+        print(f"Account not found: {lookup}", file=sys.stderr)
+        raise SystemExit(1)
+    user.password_hash = hash_password(pw)
+    user.must_change_password = False
+    user.auth_token_version += 1
+    revoke_user_sessions(db, user.id, reason="cli_password_reset")
+    db.add(AuditLog(user_id=user.id, action="auth.cli_password_reset", resource_type="user", resource_id=str(user.id), details="{}"))
+    db.commit()
+    print(f"Password updated and existing sessions revoked for {user.email}.")
+"""
+    env = os.environ.copy()
+    env["ARGUS_RESET_PW"] = pw
+    proc = subprocess.run([str(VENV_PY), "-c", script, email_input], cwd=BACKEND, env=env)
+    return proc.returncode
+
+
 def main() -> int:
     command = sys.argv[1].lower() if len(sys.argv) > 1 else "start"
     if command in {"start", "init", "up"}:
@@ -282,10 +330,13 @@ def main() -> int:
         return _run_backend_agent_cli(sys.argv[2:])
     if command == "mcp":
         return run_mcp()
+    if command == "reset-password":
+        return reset_password_cli(sys.argv[2:])
     if command in {"help", "-h", "--help"}:
         print(
             "ARGUS local controller\n\n"
-            "Usage: argus [start|init|stop|restart|status|logs|ai|mcp|help]\n\n"
+            "Usage: argus [start|init|stop|restart|status|logs|reset-password|ai|mcp|help]\n\n"
+            "  argus reset-password <email>                                         Reset a local account password\n"
             "  argus ai list|mode|build-prompts|tasks|prompt|submit|run-module|apps   Interact with ARGUS AI Mode via agent CLI\n"
             "  argus mcp                                                            Start stdio MCP server for AI agents\n"
         )

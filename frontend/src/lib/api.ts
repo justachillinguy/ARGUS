@@ -1,4 +1,63 @@
-export type User = { id: number; email: string; display_name: string; role: string; must_change_password?: boolean }
+import {
+  downloadOrShareFile,
+  getApiBase,
+  getCsrfToken,
+  getPlatformKind,
+  loadNativeRefreshToken,
+  saveNativeRefreshToken,
+  setCsrfToken,
+} from './platform'
+import { useConnectivity } from './connectivity'
+
+export type User = {
+  id: number
+  email: string
+  display_name: string
+  role: string
+  is_guest?: boolean
+  guest_expires_at?: string | null
+  session_expires_at?: string | null
+  session_id?: string
+  must_change_password?: boolean
+}
+export type AuthStatusResponse = {
+  initialized: boolean
+  initial_setup_required?: boolean
+  registration_open: boolean
+  public_registration_enabled?: boolean
+  guest_enabled?: boolean
+  guest_retention_days?: number
+  password_recovery_configured?: boolean
+  email_verification_configured?: boolean
+  default_login_available?: boolean
+  default_username?: string | null
+}
+export type AuthSessionResponse = {
+  access_token: string
+  token_type: string
+  expires_in?: number
+  csrf_token?: string
+  refresh_token?: string
+  user: User
+  transfer?: Record<string, unknown>
+}
+export type GuestSummary = {
+  guest_user_id: number
+  investigations_count: number
+  entities_count: number
+  evidence_count: number
+  relationships_count: number
+  attachments_count: number
+  annotations_count: number
+  collections_count: number
+  saved_searches_count: number
+  intelligence_records_count: number
+  search_fabric_runs_count: number
+  has_data: boolean
+  guest_expires_at: string | null
+  days_remaining: number | null
+  created_at: string | null
+}
 export type InvestigationMode = 'quick' | 'standard' | 'deep' | 'targeted' | 'monitoring' | 'manual'
 export type AIInteractionMode = 'manual' | 'hybrid' | 'ai_only'
 export type TargetType =
@@ -171,17 +230,40 @@ export type InvestigationDetail = {
 }
 export type UploadedImage = { target: string; filename: string; original_name: string; format: string; width: number; height: number; size_bytes: number }
 
-const API_BASE = import.meta.env.VITE_API_BASE || ''
 const TOKEN_KEY = 'argus_session_token'
-export const getToken = () => sessionStorage.getItem(TOKEN_KEY)
-export const setToken = (token: string | null) => token ? sessionStorage.setItem(TOKEN_KEY, token) : sessionStorage.removeItem(TOKEN_KEY)
+let accessTokenMemory: string | null = null
+let refreshInFlight: Promise<AuthSessionResponse | null> | null = null
+
+export const getToken = () => {
+  if (accessTokenMemory) return accessTokenMemory
+  try {
+    return sessionStorage.getItem(TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+export const setToken = (token: string | null) => {
+  accessTokenMemory = token
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token)
+    else sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+function apiUrl(path: string): string {
+  const base = getApiBase()
+  return `${base}${path}`
+}
 
 function uploadedMediaPath(targetOrFilename: string): string {
   const filename = targetOrFilename.replace(/^upload:\/\//, '').replace(/^\/api\/v1\/media\//, '')
   if (!/^[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|gif|tif|tiff)$/.test(filename)) {
     throw new Error('Invalid uploaded-media reference')
   }
-  return `${API_BASE}/api/v1/media/${encodeURIComponent(filename)}`
+  return apiUrl(`/api/v1/media/${encodeURIComponent(filename)}`)
 }
 
 export async function fetchUploadedMedia(targetOrFilename: string, signal?: AbortSignal): Promise<Blob> {
@@ -234,7 +316,7 @@ export function streamInvestigationEvents(
         const token = getToken()
         if (token) headers.set('Authorization', `Bearer ${token}`)
         if (cursor) headers.set('Last-Event-ID', cursor)
-        const response = await fetch(`${API_BASE}/api/v1/investigations/${id}/events`, { headers, signal })
+        const response = await fetch(apiUrl(`/api/v1/investigations/${id}/events`), { headers, signal })
         if (response.status === 401 || response.status === 403) return
         if (!response.ok || !response.body) throw new Error(`Event stream failed (${response.status})`)
         const reader = response.body.getReader()
@@ -264,7 +346,144 @@ export function streamInvestigationEvents(
   })()
 }
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function applyAuthPayload(payload: AuthSessionResponse): Promise<AuthSessionResponse> {
+  setToken(payload.access_token)
+  if (payload.csrf_token) setCsrfToken(payload.csrf_token)
+  if (payload.refresh_token) {
+    await saveNativeRefreshToken(payload.refresh_token)
+  }
+  return payload
+}
+
+export async function refreshAuthSession(): Promise<AuthSessionResponse | null> {
+  if (refreshInFlight) return refreshInFlight
+  refreshInFlight = (async () => {
+    try {
+      const platform = getPlatformKind()
+      const nativeRefresh = platform === 'web' ? null : await loadNativeRefreshToken()
+      const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
+      const csrf = getCsrfToken()
+      if (csrf && !nativeRefresh) headers.set('X-ARGUS-CSRF', csrf)
+      const response = await fetch(apiUrl('/api/v1/auth/refresh'), {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          refresh_token: nativeRefresh || '',
+          client_type: platform,
+        }),
+      })
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          setToken(null)
+          setCsrfToken(null)
+          await saveNativeRefreshToken(null)
+        }
+        return null
+      }
+      const data = (await response.json()) as AuthSessionResponse
+      return await applyAuthPayload(data)
+    } catch {
+      return null
+    } finally {
+      refreshInFlight = null
+    }
+  })()
+  return refreshInFlight
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  return api<AuthStatusResponse>('/api/v1/auth/status')
+}
+
+export async function startGuestSession(): Promise<AuthSessionResponse> {
+  const platform = getPlatformKind()
+  const res = await api<AuthSessionResponse>('/api/v1/auth/guest', {
+    method: 'POST',
+    credentials: 'include',
+    body: JSON.stringify({ client_type: platform }),
+  })
+  return applyAuthPayload(res)
+}
+
+export async function loginAccount(email: string, password: string): Promise<AuthSessionResponse> {
+  const platform = getPlatformKind()
+  const res = await api<AuthSessionResponse>('/api/v1/auth/login', {
+    method: 'POST',
+    credentials: 'include',
+    body: JSON.stringify({ email, password, client_type: platform }),
+  })
+  return applyAuthPayload(res)
+}
+
+export async function registerAccount(email: string, password: string, displayName: string): Promise<AuthSessionResponse> {
+  const platform = getPlatformKind()
+  const res = await api<AuthSessionResponse>('/api/v1/auth/register', {
+    method: 'POST',
+    credentials: 'include',
+    body: JSON.stringify({ email, password, display_name: displayName, client_type: platform }),
+  })
+  return applyAuthPayload(res)
+}
+
+export async function logoutSession(): Promise<void> {
+  const platform = getPlatformKind()
+  const nativeRefresh = platform === 'web' ? '' : (await loadNativeRefreshToken()) || ''
+  const csrf = getCsrfToken()
+  try {
+    await api('/api/v1/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: csrf ? { 'X-ARGUS-CSRF': csrf } : undefined,
+      body: JSON.stringify({ refresh_token: nativeRefresh, all_sessions: true }),
+    })
+  } catch {
+    // Always clear local credentials even if backend is offline
+  } finally {
+    setToken(null)
+    setCsrfToken(null)
+    await saveNativeRefreshToken(null)
+  }
+}
+
+export async function fetchGuestSummary(): Promise<GuestSummary> {
+  return api<GuestSummary>('/api/v1/auth/guest/summary')
+}
+
+export async function convertGuestAccount(payload: {
+  mode: 'register' | 'login'
+  email: string
+  password: string
+  display_name?: string
+  confirm_transfer?: boolean
+}): Promise<AuthSessionResponse & { preview?: boolean; summary?: GuestSummary; destination_user?: User }> {
+  const platform = getPlatformKind()
+  const res = await api<AuthSessionResponse & { preview?: boolean; summary?: GuestSummary; destination_user?: User }>(
+    '/api/v1/auth/guest/convert',
+    {
+      method: 'POST',
+      credentials: 'include',
+      body: JSON.stringify({ ...payload, client_type: platform }),
+    },
+  )
+  if (!res.preview && res.access_token) {
+    await applyAuthPayload(res)
+  }
+  return res
+}
+
+export async function deleteGuestWorkspace(): Promise<{ deleted: boolean }> {
+  const res = await api<{ deleted: boolean }>('/api/v1/auth/guest', {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  setToken(null)
+  setCsrfToken(null)
+  await saveNativeRefreshToken(null)
+  return res
+}
+
+export async function api<T>(path: string, options: RequestInit = {}, _retried = false): Promise<T> {
   const headers = new Headers(options.headers)
   headers.set('Accept', 'application/json')
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -272,7 +491,34 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  const platform = getPlatformKind()
+  if (platform !== 'web') headers.set('X-ARGUS-Client', platform)
+
+  let response: Response
+  try {
+    response = await fetch(apiUrl(path), { credentials: options.credentials ?? 'include', ...options, headers })
+    if (useConnectivity.getState().status === 'server_unavailable') {
+      useConnectivity.getState().setStatus(navigator.onLine === false ? 'offline' : 'online', '')
+    }
+  } catch (err) {
+    useConnectivity.getState().setStatus(
+      navigator.onLine === false ? 'offline' : 'server_unavailable',
+      err instanceof Error ? err.message : 'Backend connection failed',
+    )
+    throw err
+  }
+
+  const isAuthEndpoint = path.startsWith('/api/v1/auth/login')
+    || path.startsWith('/api/v1/auth/register')
+    || path.startsWith('/api/v1/auth/guest')
+    || path.startsWith('/api/v1/auth/refresh')
+  if (response.status === 401 && !_retried && !isAuthEndpoint && token) {
+    const refreshed = await refreshAuthSession()
+    if (refreshed?.access_token) {
+      return api<T>(path, options, true)
+    }
+  }
+
   if (response.status === 204) return undefined as T
   const contentType = response.headers.get('content-type') || ''
   const data = contentType.includes('application/json') ? await response.json() : await response.text()
@@ -294,23 +540,17 @@ export async function downloadInvestigationBundle(id?: number): Promise<void> {
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const path = id === undefined ? '/api/v1/investigations/export' : `/api/v1/investigations/${id}/export`
-  const response = await fetch(`${API_BASE}${path}`, { headers, cache: 'no-store' })
+  const response = await fetch(apiUrl(path), { headers, cache: 'no-store', credentials: 'include' })
   if (!response.ok) {
     const contentType = response.headers.get('content-type') || ''
     const body = contentType.includes('application/json') ? await response.json() : null
     throw new Error(body?.detail || `Export failed (${response.status})`)
   }
   const blob = await response.blob()
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = id === undefined
+  const filename = id === undefined
     ? `argus-investigations-${new Date().toISOString().slice(0, 10)}.json`
     : `argus-investigation-${id}.json`
-  document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  await downloadOrShareFile(blob, filename, 'application/json')
 }
 
 export async function downloadReport(id: number, format: 'pdf' | 'csv' | 'html' | 'json' | 'md', redact = false) {
@@ -318,13 +558,8 @@ export async function downloadReport(id: number, format: 'pdf' | 'csv' | 'html' 
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const qs = redact ? '?redact=true' : ''
-  const response = await fetch(`${API_BASE}/api/v1/investigations/${id}/report.${format}${qs}`, { headers })
+  const response = await fetch(apiUrl(`/api/v1/investigations/${id}/report.${format}${qs}`), { headers, credentials: 'include' })
   if (!response.ok) throw new Error('Could not generate report')
   const blob = await response.blob()
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `argus-report-${id}${redact ? '-redacted' : ''}.${format}`
-  link.click()
-  URL.revokeObjectURL(url)
+  await downloadOrShareFile(blob, `argus-report-${id}${redact ? '-redacted' : ''}.${format}`, response.headers.get('content-type') || 'application/octet-stream')
 }

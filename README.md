@@ -15,7 +15,7 @@
 ![React 18 + FastAPI](https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%2018-FFD15C?style=for-the-badge&labelColor=0C0D13)
 ![38 Collectors](https://img.shields.io/badge/Collectors-38%20Registered%20%7C%2014%20Target%20Types-FF3046?style=for-the-badge&labelColor=0C0D13)
 
-[What is ARGUS?](#1-what-is-argus) · [Quick Installation](#4-quick-installation) · [First Investigation](#5-your-first-investigation-in-10-minutes) · [Capability Matrix](#6-verified-capability-matrix) · [Architecture](#12-project-architecture) · [Troubleshooting](#10-troubleshooting)
+[What is ARGUS?](#1-what-is-argus) · [Quick Installation](#4-quick-installation) · [Multi-Platform Apps](#45-multi-platform-apps-pwa-android--windows) · [Guest Mode & Accounts](#55-guest-sessions-accounts--conversion) · [First Investigation](#5-your-first-investigation-in-10-minutes) · [Capability Matrix](#6-verified-capability-matrix) · [Architecture](#12-project-architecture) · [Troubleshooting](#10-troubleshooting)
 
 <br />
 
@@ -31,6 +31,8 @@
 2. [Why ARGUS Exists](#2-why-argus-exists)
 3. [Interface Gallery](#3-interface-gallery)
 4. [Quick Installation](#4-quick-installation)
+   - [Multi-Platform Apps (PWA, Android & Windows)](#45-multi-platform-apps-pwa-android--windows)
+   - [Guest Sessions, Accounts & Conversion](#55-guest-sessions-accounts--conversion)
 5. [Your First Investigation in 10 Minutes](#5-your-first-investigation-in-10-minutes)
 6. [Verified Capability Matrix](#6-verified-capability-matrix)
 7. [Intelligence Pipeline](#7-intelligence-pipeline)
@@ -179,6 +181,32 @@ bash install.sh
 
 ---
 
+### 4.5 Multi-Platform Apps (PWA, Android & Windows)
+
+ARGUS delivers one shared frontend (`frontend/src/`) and FastAPI contract across three platforms (see [docs/MULTIPLATFORM_ARCHITECTURE.md](docs/MULTIPLATFORM_ARCHITECTURE.md) for full architecture and build details):
+
+| Platform | Deliverable & Mode | Notes |
+|---|---|---|
+| **Web / PWA** | Installable via Chrome/Edge (`manifest.webmanifest`, service worker `sw.js`, honest `offline.html` fallback) | Short-lived in-memory JWT + `HttpOnly` rotating refresh cookie + CSRF protection |
+| **Android APK** | Capacitor 6 APK (`scripts/build_android.ps1` → `mobile/android/app/build/outputs/apk/debug/app-debug.apk`, debug-signed) | Mobile-first bottom navigation bar, mobile evidence cards, graph **List view** & drag lock, native camera/photo picker, AndroidKeyStore AES-GCM token storage; connects to HTTPS remote server or Termux local node |
+| **Windows Desktop** | Tauri 2 + PyInstaller NSIS installer (`scripts/build_windows.ps1` → `desktop/dist/ARGUS-Setup-x64.exe`, unsigned) | **Zero Python/Node setup required**: bundles `argus-backend.exe`, spawns it on an ephemeral loopback port (`127.0.0.1`) with shutdown handshake, stores user data in `%APPDATA%\org.argus.osint.desktop\data` and credentials via Windows DPAPI |
+
+#### Local Workspace vs. Connected Server
+- **Local Workspace:** Data lives exclusively on the current machine (`%APPDATA%\org.argus.osint.desktop\data\argus.db` on Windows Desktop, `backend/data/argus.db` via CLI/Termux). Accounts and guest sessions are local to that database.
+- **Connected Server:** Configure a self-hosted HTTPS ARGUS server in **Settings** (or on the Auth screen) with a live health check. Accounts belong to the backend instance where they are registered; multi-device access works when devices connect to the same server. Switching servers does not migrate data between servers automatically.
+
+---
+
+### 5.5 Guest Sessions, Accounts & Conversion
+
+- **Continue as Guest:** Opens an isolated, server-authenticated guest workspace immediately without forcing signup (`role="guest"`, 24-hour rotating session, 7-day workspace retention warning, strict owner isolation, passive/non-credentialed collectors, quotas).
+- **Register & Sign In:** Supports public account registration (`ALLOW_PUBLIC_REGISTRATION=true` for public nodes or `POST /api/v1/auth/guest/convert` from a guest workspace), password visibility toggle, refresh-token rotation with replay detection, and real logout revocation.
+- **Transactional Guest-to-Account Conversion:** Click **Save to Account** anytime while in Guest Mode to create a new account or sign into an existing account, preview exact item counts (`investigations · entities · evidence · attachments`), export a backup bundle, and atomically transfer your entire workspace without orphaned files or partial commits.
+- **Local Password Recovery:** Because no default SMTP server is bundled, forgot-password emails are not sent; server administrators can reset local accounts safely via `python argus_cli.py reset-password <email>`.
+- **Desktop Data Retention & Backup:** Upgrading or uninstalling `ARGUS-Setup-x64.exe` preserves `%APPDATA%\org.argus.osint.desktop\`. Back up your desktop workspace by stopping ARGUS Desktop and copying `%APPDATA%\org.argus.osint.desktop\data\`.
+
+---
+
 ## 5. Your First Investigation in 10 Minutes
 
 Follow this walkthrough using the reserved IANA documentation domain **`example.com`** — safe, legal, and ideal for seeing ARGUS work end-to-end:
@@ -273,6 +301,9 @@ Settings live in `backend/.env` (created automatically by `install.ps1` / `insta
 | `TRUSTED_HOSTS` | `127.0.0.1,localhost` | Allowed HTTP `Host` headers |
 | `CORS_ORIGINS` | `http://127.0.0.1:8000,...` | Explicit allowed browser origins |
 | `ARGUS_BOOTSTRAP_DEFAULT_ADMIN` | `true` (dev only) | Seeds initial local admin account if database has zero users |
+| `ALLOW_PUBLIC_REGISTRATION` | `false` (`true` on local/public) | Enables self-service `/api/v1/auth/register` account creation |
+| `GUEST_ENABLED` / `GUEST_RETENTION_DAYS` | `true` / `7` | Enables anonymous guest sessions and days before expired guest cleanup |
+| `GUEST_MAX_INVESTIGATIONS` | `10` | Maximum concurrent investigations per guest session |
 | `ENABLE_ACTIVE_PORT_CHECKS` | `false` | Enables opt-in `ip.ports` active TCP checks when explicitly set `true` |
 | `SEARXNG_BASE_URL` | *(empty)* | Optional URL of your self-hosted SearXNG instance for Search Fabric |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OLLAMA_BASE_URL` | *(empty)* | Optional AI Analyst provider configuration |
@@ -304,13 +335,17 @@ Settings live in `backend/.env` (created automatically by `install.ps1` / `insta
 
 ```text
 ARGUS/
-├── argus_cli.py                 # Cross-platform launcher, doctor, service controller
+├── argus_cli.py                 # Cross-platform launcher, password reset, service controller
 ├── install.sh                   # Linux / macOS / Termux automated installer
 ├── install.ps1                  # Windows PowerShell automated installer
 ├── assets/                      # Permanent SVG brand marks, dividers, GIF & screenshots
-├── docs/                        # Audit notes, feature inventory, install & Termux guides
-├── scripts/check.sh             # Combined backend + frontend verification script
+├── docs/                        # Audit notes, multi-platform architecture, Termux guides
+├── scripts/                     # Build & test automation (check.sh, build_android.ps1, build_windows.ps1, run_e2e.ps1)
+├── mobile/                      # Capacitor 6 Android project & AndroidKeyStore secure storage plugin
+├── desktop/                     # Tauri 2 Windows shell, DPAPI store, NSIS installer packaging
+├── e2e/                         # Playwright desktop & mobile (390x844) end-to-end tests
 ├── backend/
+│   ├── desktop_entry.py         # PyInstaller packaged backend entrypoint (ARGUS-Setup-x64.exe)
 │   ├── requirements.txt
 │   ├── app/
 │   │   ├── main.py              # FastAPI routes, SSE stream, SPA/icon serving, middleware
@@ -341,6 +376,10 @@ pytest -q
 cd ../frontend
 npm test
 npm run build
+
+# Browser E2E checks (desktop + mobile viewport)
+cd ..
+powershell -ExecutionPolicy Bypass -File scripts/run_e2e.ps1
 ```
 
 Or run the repository verification script from the root directory:

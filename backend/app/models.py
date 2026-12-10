@@ -32,6 +32,25 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     auth_token_version: Mapped[int] = mapped_column(Integer, default=0)
     is_initial_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_guest: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    guest_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_family: Mapped[str] = mapped_column(String(64), index=True)
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    client_type: Mapped[str] = mapped_column(String(24), default="web")
+    user_agent: Mapped[str] = mapped_column(String(255), default="")
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    revoked_reason: Mapped[str] = mapped_column(String(64), default="")
+    rotated_from_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

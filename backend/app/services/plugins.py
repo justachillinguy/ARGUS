@@ -15,7 +15,11 @@ from app.models import PluginManifest
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,80}$")
 ALLOWED_PERMISSION_RE = re.compile(r"^(?:network:[a-z0-9.-]+:(?:80|443)|evidence:write|entity:write:[a-z0-9_]+|secrets:read:[A-Z0-9_]+)$")
-PLUGINS_DIR = Path(__file__).resolve().parents[2] / "plugins"
+PLUGINS_DIR = (
+    Path(os.environ["ARGUS_DATA_DIR"]) / "plugins"
+    if os.environ.get("ARGUS_DATA_DIR")
+    else Path(__file__).resolve().parents[2] / "plugins"
+)
 
 
 def validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:

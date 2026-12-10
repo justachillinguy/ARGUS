@@ -46,6 +46,9 @@ if [ ! -f "$ARGUS_HOME/backend/.env" ]; then
   cat > "$ARGUS_HOME/backend/.env" <<ENVVARS
 ENVIRONMENT=development
 ARGUS_BOOTSTRAP_DEFAULT_ADMIN=true
+ALLOW_PUBLIC_REGISTRATION=true
+GUEST_ENABLED=true
+GUEST_RETENTION_DAYS=7
 SECRET_KEY=$SECRET
 DATABASE_URL=sqlite:///./data/argus.db
 TRUSTED_HOSTS=127.0.0.1,localhost

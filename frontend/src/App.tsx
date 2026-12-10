@@ -1,11 +1,16 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import './username-workbench.css'
 import './contextual-dorks.css'
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { api, getToken, setToken, User } from './lib/api'
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { api, getToken, refreshAuthSession, setToken, User } from './lib/api'
+import { initConnectivityAndPwa } from './lib/connectivity'
+import { ensureDesktopLocalBackend, getServerConfig, isCapacitorNative, isTauriRuntime } from './lib/platform'
 import { useAuth } from './store/auth'
 import { Layout } from './components/Layout'
-import { ArgusBootScreen } from './components/ArgusBrand'
+import { ArgusBootScreen, ArgusLogoLockup } from './components/ArgusBrand'
+import { ServerConnectionPanel } from './components/ServerConnectionPanel'
+import { Button } from './components/ui/Button'
+
 const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })))
 const PasswordChangePage = lazy(() => import('./pages/PasswordChangePage').then((module) => ({ default: module.PasswordChangePage })))
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
@@ -36,35 +41,113 @@ function Protected({ children }: { children: JSX.Element }) {
 
 export default function App() {
   const [checking, setChecking] = useState(true)
+  const [bootError, setBootError] = useState('')
   const setUser = useAuth((state) => state.setUser)
+  const navigate = useNavigate()
+  const location = useLocation()
+
+  useEffect(() => initConnectivityAndPwa(), [])
+
   useEffect(() => {
-    const token = getToken()
-    if (!token) { setChecking(false); return }
-    api<User>('/api/v1/auth/me').then(setUser).catch(() => { setToken(null); setUser(null) }).finally(() => setChecking(false))
+    if (!isCapacitorNative()) return
+    const capApp = (window as any).Capacitor?.Plugins?.App
+    if (!capApp?.addListener) return
+    const handle = capApp.addListener('backButton', ({ canGoBack }: { canGoBack: boolean }) => {
+      if (canGoBack && location.pathname !== '/' && location.pathname !== '/login') {
+        navigate(-1)
+      } else {
+        capApp.minimizeApp?.()
+      }
+    })
+    return () => {
+      void Promise.resolve(handle).then((h: any) => h?.remove?.())
+    }
+  }, [location.pathname, navigate])
+
+  const bootstrapSession = useCallback(async () => {
+    setChecking(true)
+    setBootError('')
+    try {
+      const cfg = getServerConfig()
+      if (isTauriRuntime() && cfg.mode === 'local') {
+        await ensureDesktopLocalBackend()
+      }
+
+      const token = getToken()
+      if (token) {
+        try {
+          const me = await api<User>('/api/v1/auth/me')
+          setUser(me)
+          return
+        } catch {
+          setToken(null)
+        }
+      }
+
+      const refreshed = await refreshAuthSession()
+      if (refreshed?.user) {
+        setUser(refreshed.user)
+      } else {
+        setUser(null)
+      }
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : 'Unable to start local ARGUS backend')
+      setUser(null)
+    } finally {
+      setChecking(false)
+    }
   }, [setUser])
+
+  useEffect(() => {
+    void bootstrapSession()
+  }, [bootstrapSession])
+
   if (checking) return <ArgusBootScreen label="INITIALIZING ARGUS" />
-  return <Suspense fallback={<ArgusBootScreen label="LOADING WORKSPACE" />}><Routes>
-    <Route path="/login" element={<AuthPage/>}/>
-    <Route path="/change-password" element={<Protected><PasswordChangePage/></Protected>}/>
-    <Route path="/" element={<Protected><Layout><DashboardPage/></Layout></Protected>}/>
-    <Route path="/investigations" element={<Protected><Layout><InvestigationsPage/></Layout></Protected>}/>
-    <Route path="/investigations/:id" element={<Protected><Layout><WorkspacePage/></Layout></Protected>}/>
-    <Route path="/investigations/:id/graph" element={<Protected><Layout><GraphPage/></Layout></Protected>}/>
-    <Route path="/graph" element={<Protected><Layout><GraphPage/></Layout></Protected>}/>
-    <Route path="/entities" element={<Protected><Layout><EntitiesPage/></Layout></Protected>}/>
-    <Route path="/search" element={<Protected><Layout><SearchPage/></Layout></Protected>}/>
-    <Route path="/search-fabric" element={<Protected><Layout><SearchFabricPage/></Layout></Protected>}/>
-    <Route path="/dorks" element={<Protected><Layout><DorksPage/></Layout></Protected>}/>
-    <Route path="/usernames" element={<Protected><Layout><UsernameWorkbenchPage/></Layout></Protected>}/>
-    <Route path="/intelligence" element={<Protected><Layout><IntelligencePage/></Layout></Protected>}/>
-    <Route path="/ai" element={<Protected><Layout><AnalystPage/></Layout></Protected>}/>
-    <Route path="/reports" element={<Protected><Layout><ReportsPage/></Layout></Protected>}/>
-    <Route path="/modules" element={<Protected><Layout><ModulesPage/></Layout></Protected>}/>
-    <Route path="/sources" element={<Protected><Layout><ModulesPage/></Layout></Protected>}/>
-    <Route path="/provider-scout" element={<Protected><Layout><ProviderScoutPage/></Layout></Protected>}/>
-    <Route path="/settings" element={<Protected><Layout><SettingsPage/></Layout></Protected>}/>
-    <Route path="/users" element={<Protected><Layout><UsersPage/></Layout></Protected>}/>
-    <Route path="/audit" element={<Protected><Layout><AuditPage/></Layout></Protected>}/>
-    <Route path="*" element={<Navigate to="/" replace/>}/>
-  </Routes></Suspense>
+
+  if (bootError) {
+    return (
+      <div className="boot-screen">
+        <div className="boot-error-card">
+          <ArgusLogoLockup size="lg" subtitle="DESKTOP STARTUP DIAGNOSTIC" />
+          <h1>Local backend did not initialize</h1>
+          <p>{bootError}</p>
+          <div className="row-actions">
+            <Button onClick={() => void bootstrapSession()}>Retry local startup</Button>
+          </div>
+          <div style={{ width: '100%', marginTop: 12 }}>
+            <ServerConnectionPanel compact onChanged={() => void bootstrapSession()} />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <Suspense fallback={<ArgusBootScreen label="LOADING WORKSPACE" />}>
+      <Routes>
+        <Route path="/login" element={<AuthPage />} />
+        <Route path="/change-password" element={<Protected><PasswordChangePage /></Protected>} />
+        <Route path="/" element={<Protected><Layout><DashboardPage /></Layout></Protected>} />
+        <Route path="/investigations" element={<Protected><Layout><InvestigationsPage /></Layout></Protected>} />
+        <Route path="/investigations/:id" element={<Protected><Layout><WorkspacePage /></Layout></Protected>} />
+        <Route path="/investigations/:id/graph" element={<Protected><Layout><GraphPage /></Layout></Protected>} />
+        <Route path="/graph" element={<Protected><Layout><GraphPage /></Layout></Protected>} />
+        <Route path="/entities" element={<Protected><Layout><EntitiesPage /></Layout></Protected>} />
+        <Route path="/search" element={<Protected><Layout><SearchPage /></Layout></Protected>} />
+        <Route path="/search-fabric" element={<Protected><Layout><SearchFabricPage /></Layout></Protected>} />
+        <Route path="/dorks" element={<Protected><Layout><DorksPage /></Layout></Protected>} />
+        <Route path="/usernames" element={<Protected><Layout><UsernameWorkbenchPage /></Layout></Protected>} />
+        <Route path="/intelligence" element={<Protected><Layout><IntelligencePage /></Layout></Protected>} />
+        <Route path="/ai" element={<Protected><Layout><AnalystPage /></Layout></Protected>} />
+        <Route path="/reports" element={<Protected><Layout><ReportsPage /></Layout></Protected>} />
+        <Route path="/modules" element={<Protected><Layout><ModulesPage /></Layout></Protected>} />
+        <Route path="/sources" element={<Protected><Layout><ModulesPage /></Layout></Protected>} />
+        <Route path="/provider-scout" element={<Protected><Layout><ProviderScoutPage /></Layout></Protected>} />
+        <Route path="/settings" element={<Protected><Layout><SettingsPage /></Layout></Protected>} />
+        <Route path="/users" element={<Protected><Layout><UsersPage /></Layout></Protected>} />
+        <Route path="/audit" element={<Protected><Layout><AuditPage /></Layout></Protected>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  )
 }
