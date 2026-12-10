@@ -183,6 +183,8 @@ argus
 
 ### 4.5 Multi-Platform Apps (PWA, Android & Windows)
 
+Prebuilt installers for **Windows (`ARGUS-Setup-x64.exe`)** and **Android (`ARGUS-Android-v0.2.0-debug.apk`)** are published directly on [GitHub Releases](https://github.com/justachillinguy/ARGUS/releases).
+
 ARGUS delivers one shared frontend (`frontend/src/`) and FastAPI contract across three platforms (see [docs/MULTIPLATFORM_ARCHITECTURE.md](docs/MULTIPLATFORM_ARCHITECTURE.md) for full architecture and build details):
 
 | Platform | Deliverable & Mode | Notes |
