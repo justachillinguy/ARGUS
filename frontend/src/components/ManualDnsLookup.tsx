@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState } from 'react'
+import { Globe2 } from 'lucide-react'
+import { useDomainDnsCapability } from '../lib/runtimeCapabilities'
+import { api } from '../lib/api'
+import { Button } from './ui/Button'
+import { Card } from './ui/Card'
+
+type DnsResult = {
+  domain: string
+  records: Array<{ type: 'A' | 'AAAA' | 'MX' | 'TXT'; value: string }>
+  errors?: Record<string, string>
+  observed_at: string
+}
+
+export function ManualDnsLookup({ domain }: { domain: string }) {
+  const capability = useDomainDnsCapability()
+  const [result, setResult] = useState<DnsResult | null>(null)
+  const [error, setError] = useState('')
+  const [running, setRunning] = useState(false)
+  const failureText: Record<string, string> = {
+    dns_failure: 'DNS resolution failed',
+    tls_failure: 'Secure connection failed',
+    provider_rate_limited: 'Provider rate limit reached',
+    provider_timeout: 'Provider timed out',
+    provider_unavailable: 'Provider unavailable',
+    invalid_provider_response: 'Invalid provider response',
+  }
+  const pending = useRef<AbortController | null>(null)
+
+  useEffect(() => () => {
+    pending.current?.abort()
+    pending.current = null
+  }, [])
+
+  useEffect(() => {
+    if (capability.status !== 'available') pending.current?.abort()
+  }, [capability.status])
+
+  const run = async () => {
+    if (pending.current || capability.status !== 'available') return
+    const controller = new AbortController()
+    pending.current = controller
+    setRunning(true)
+    setResult(null)
+    setError('')
+    try {
+      const response = await api<DnsResult>('/api/v1/runtime/dns-lookup', {
+        method: 'POST',
+        body: JSON.stringify({ domain }),
+        signal: controller.signal,
+      })
+      if (!controller.signal.aborted) setResult(response)
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'The DNS lookup failed.')
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null
+        setRunning(false)
+      }
+    }
+  }
+
+  return <Card className="settings-section-card">
+    <div className="card-heading">
+      <div>
+        <h2>Public DNS lookup</h2>
+        <p>Query A, AAAA, MX and TXT records for <strong>{domain}</strong>. Cloudflare receives the domain only. Results are not saved to the workspace automatically.</p>
+      </div>
+      <Button variant="secondary" disabled={running || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> {running ? 'Looking up…' : 'Look up DNS'}</Button>
+    </div>
+    {capability.status !== 'available' && <p role="status">{capability.reason}</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {result && <div role="status">
+      <p>Cloudflare DNS · {new Date(result.observed_at).toLocaleString()}</p>
+      {result.records?.length ? <ul>
+        {result.records.map((record, i) => <li key={i}><strong>{record.type}</strong> <code className="mono" style={{ overflowWrap: 'anywhere' }}>{record.value}</code></li>)}
+      </ul> : <p>{Object.keys(result.errors || {}).length ? "No records from the completed queries." : "No A, AAAA, MX or TXT records returned."}</p>}
+      {Object.entries(result.errors || {}).map(([kind, code]) => <p key={kind}>{kind}: {failureText[code] || "Query did not complete"}</p>)}
+    </div>}
+  </Card>
+}

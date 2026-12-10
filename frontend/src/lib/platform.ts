@@ -12,19 +12,23 @@ export type LocalBackendInfo = {
   port: number
   dataDir: string
   status: string
+  accessKey?: string
 }
 
 const SERVER_CONFIG_KEY = 'argus_server_config_v1'
 let activeLocalBaseUrl = ''
 let csrfTokenMemory = ''
-let androidLocalBackend: (LocalBackendInfo & { accessKey: string }) | null = null
+type GuardedBackendInfo = LocalBackendInfo & { accessKey: string }
+let androidLocalBackend: GuardedBackendInfo | null = null
+let desktopLocalBackend: GuardedBackendInfo | null = null
+let startingEmbedded: Promise<string> | null = null
 
 export function hasEmbeddedAndroidBackend(): boolean {
   return getPlatformKind() === 'android' &&
     typeof getCapacitorPlugin<{ start?: unknown }>('ArgusLocalBackend')?.start === 'function'
 }
 
-export function isAndroidOfflineWorkspace(): boolean {
+export function usesEmbeddedAndroidBackend(): boolean {
   return hasEmbeddedAndroidBackend() && getServerConfig().mode === 'local'
 }
 
@@ -129,35 +133,79 @@ export function getApiBase(): string {
   return (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 }
 
-export async function ensureDesktopLocalBackend(): Promise<LocalBackendInfo | null> {
+function isValidGuardedBackend(info: LocalBackendInfo): info is GuardedBackendInfo {
+  return Number.isInteger(info.port) && info.port >= 1024 && info.port <= 65535 &&
+    info.baseUrl === `http://127.0.0.1:${info.port}` && /^[a-f0-9]{64}$/.test(info.accessKey || '')
+}
+
+async function startDesktopBackend(cmd: 'ensure_local_backend' | 'restart_local_backend'): Promise<LocalBackendInfo | null> {
   if (!isTauriRuntime()) return null
-  const info = await tauriInvoke<LocalBackendInfo>('ensure_local_backend')
+  const info = await tauriInvoke<LocalBackendInfo>(cmd)
   if (info?.baseUrl) {
+    if (info.accessKey !== undefined && !isValidGuardedBackend(info)) {
+      throw new Error('Invalid response from the embedded Windows backend.')
+    }
+    desktopLocalBackend = isValidGuardedBackend(info) ? info : null
     setActiveLocalBaseUrl(info.baseUrl)
   }
   return info
 }
 
-export async function ensureAndroidLocalBackend(): Promise<string> {
-  const local = getCapacitorPlugin<{ start(): Promise<LocalBackendInfo & { accessKey: string }> }>('ArgusLocalBackend')
-  if (!local) throw new Error('This APK has no embedded backend. Update ARGUS or choose Connected server.')
-  const info = await local.start()
-  if (
-    info.status !== 'ready' || !Number.isInteger(info.port) || info.port < 1024 || info.port > 65535 ||
-    info.baseUrl !== `http://127.0.0.1:${info.port}` || !/^[a-f0-9]{64}$/.test(info.accessKey)
-  ) {
+export function ensureDesktopLocalBackend(): Promise<LocalBackendInfo | null> {
+  return startDesktopBackend('ensure_local_backend')
+}
+
+export function canRestartLocalBackend(): boolean {
+  if (getServerConfig().mode !== 'local') return false
+  if (isTauriRuntime()) return true
+  return typeof getCapacitorPlugin<{restart?: unknown}>('ArgusLocalBackend')?.restart === 'function'
+}
+
+export async function restartLocalBackend(): Promise<void> {
+  if (!canRestartLocalBackend()) throw new Error('Local backend restart is unavailable.')
+  if (isTauriRuntime()) {
+    await startDesktopBackend('restart_local_backend')
+  } else {
+    await startAndroidBackend('restart')
+  }
+}
+
+async function startAndroidBackend(action: 'start' | 'restart'): Promise<string> {
+  const local = getCapacitorPlugin<Record<'start' | 'restart', (() => Promise<LocalBackendInfo>) | undefined>>('ArgusLocalBackend')
+  const call = local?.[action]
+  if (!local || !call) throw new Error('This APK has no compatible embedded backend. Update ARGUS or choose Connected server.')
+  const info = await call.call(local)
+  if (info.status !== 'ready' || !isValidGuardedBackend(info)) {
     throw new Error('Invalid response from the embedded Android backend.')
   }
   androidLocalBackend = info
   return info.baseUrl
 }
 
-export function getLocalAndroidHeaders(url: string, initial?: HeadersInit): Headers | null {
-  if (!isAndroidOfflineWorkspace() || !androidLocalBackend) return null
-  if (new URL(url, androidLocalBackend.baseUrl).origin !== androidLocalBackend.baseUrl ||
-      !url.startsWith(`${androidLocalBackend.baseUrl}/api/`)) return null
+export function ensureAndroidLocalBackend(): Promise<string> {
+  if (!startingEmbedded) {
+    startingEmbedded = startAndroidBackend('start').finally(() => { startingEmbedded = null })
+  }
+  return startingEmbedded
+}
+
+function localBackendForRequest(): GuardedBackendInfo | null {
+  if (getServerConfig().mode !== 'local') return null
+  if (usesEmbeddedAndroidBackend()) return androidLocalBackend
+  return isTauriRuntime() ? desktopLocalBackend : null
+}
+
+export function getNativeLocalHeaders(url: string, initial?: HeadersInit): Headers | null {
+  const localBackend = localBackendForRequest()
+  if (!localBackend) return null
+  try {
+    if (new URL(url, localBackend.baseUrl).origin !== localBackend.baseUrl ||
+        !url.startsWith(`${localBackend.baseUrl}/api/`)) return null
+  } catch {
+    return null
+  }
   const headers = new Headers(initial)
-  headers.set('X-Argus-Local-Key', androidLocalBackend.accessKey)
+  headers.set('X-Argus-Local-Key', localBackend.accessKey)
   return headers
 }
 
@@ -174,10 +222,15 @@ export function setCsrfToken(token: string | null): void {
   csrfTokenMemory = token || ''
 }
 
-function credentialKeyForServer(): string {
-  if (isAndroidOfflineWorkspace()) return 'refresh_android_local_workspace'
+function legacyCredentialKeyForServer(): string {
   const base = getApiBase() || 'same-origin'
   return `refresh_${base.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)}`
+}
+
+function credentialKeyForServer(): string {
+  if (usesEmbeddedAndroidBackend()) return 'refresh_android_local_workspace'
+  if (isTauriRuntime() && getServerConfig().mode === 'local') return 'refresh_windows_local_workspace'
+  return legacyCredentialKeyForServer()
 }
 
 function getCapacitorPlugin<T = any>(name: string): T | null {
@@ -194,6 +247,9 @@ export async function saveNativeRefreshToken(token: string | null): Promise<void
       await tauriInvoke('store_secure_secret', { key, value: token })
     } else {
       await tauriInvoke('delete_secure_secret', { key })
+      if (key === 'refresh_windows_local_workspace') {
+        await tauriInvoke('delete_secure_secret', { key: legacyCredentialKeyForServer() })
+      }
     }
     return
   }
@@ -219,7 +275,19 @@ export async function loadNativeRefreshToken(): Promise<string | null> {
   try {
     if (platform === 'windows') {
       const value = await tauriInvoke<string | null>('load_secure_secret', { key })
-      return value || null
+      if (value) return value
+      // Earlier builds keyed local credentials by the ephemeral port. If this
+      // instance still has that port, move the token without touching remote slots.
+      if (key === 'refresh_windows_local_workspace') {
+        const previousKey = legacyCredentialKeyForServer()
+        const previous = await tauriInvoke<string | null>('load_secure_secret', { key: previousKey })
+        if (previous) {
+          await tauriInvoke('store_secure_secret', { key, value: previous })
+          await tauriInvoke('delete_secure_secret', { key: previousKey })
+          return previous
+        }
+      }
+      return null
     }
     if (platform === 'android') {
       const secure = getCapacitorPlugin('ArgusSecureStorage')
@@ -331,10 +399,10 @@ export async function platformFetch(
     }
   }
 
-  const localHeaders = explicitServerTest ? null : getLocalAndroidHeaders(url, fetchInit.headers)
+  const localHeaders = explicitServerTest ? null : getNativeLocalHeaders(url, fetchInit.headers)
   if (localHeaders) {
     // Use the unpatched WebView fetch for SSE, binary downloads and multipart.
-    // Never follow a redirect with the process capability.
+    // Never follow a redirect with the per-process credential.
     const webFetch = ((window as any).CapacitorWebFetch || window.fetch).bind(window)
     try {
       return await webFetch(url, { ...fetchInit, headers: localHeaders, credentials: 'omit', redirect: 'error', targetAddressSpace: 'loopback' })
@@ -342,7 +410,9 @@ export async function platformFetch(
       throw formatConnectionError(error, url)
     }
   }
-  if (isAndroidOfflineWorkspace() && !explicitServerTest) throw new Error('The embedded Android workspace is not ready.')
+  if ((usesEmbeddedAndroidBackend() || localBackendForRequest()) && !explicitServerTest) {
+    throw new Error('The embedded backend rejected an unexpected request destination.')
+  }
   if (platform === 'android' && getServerConfig().mode === 'server' && !/^https?:\/\//i.test(url)) {
     throw new Error('Add your ARGUS server URL in Connected server settings.')
   }

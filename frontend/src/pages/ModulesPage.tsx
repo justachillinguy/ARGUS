@@ -1,7 +1,9 @@
 import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CircleAlert, KeyRound, Puzzle, RadioTower } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { useDomainDnsCapability } from '../lib/runtimeCapabilities'
+import { usesEmbeddedAndroidBackend } from '../lib/platform'
 import { api } from '../lib/api'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -10,7 +12,9 @@ import { Button } from '../components/ui/Button'
 const TYPE_FILTERS = ['all', 'domain', 'ip', 'url', 'email', 'username', 'name', 'organization', 'phone', 'crypto', 'hash', 'cert', 'asn', 'image']
 
 export function ModulesPage() {
-  const { data, isLoading } = useQuery({ queryKey: ['modules'], queryFn: () => api<any>('/api/v1/modules') })
+  const embedded = usesEmbeddedAndroidBackend()
+  const dns = useDomainDnsCapability()
+  const { data, isLoading } = useQuery({ queryKey: ['modules'], queryFn: () => api<any>('/api/v1/modules'), enabled: !embedded })
   const [typeFilter, setTypeFilter] = useState('all')
   const [manifestText, setManifestText] = useState('')
   const [entrypoint, setEntrypoint] = useState('')
@@ -29,6 +33,15 @@ export function ModulesPage() {
     e.preventDefault()
     registerPlugin.mutate()
   }
+
+  if (embedded) return <div className="page-stack">
+    <div className="page-heading"><div><div className="eyebrow">ON-DEVICE CAPABILITIES</div><h1>Data sources</h1><p>Individual online features have their own availability. This does not affect access to local cases.</p></div></div>
+    <Card>
+      <div className="card-heading"><div><h2>Public DNS lookup</h2><p>{dns.reason || 'Look up public A, AAAA, MX and TXT records from a domain workspace.'}</p></div><Badge>{dns.status.replace(/_/g, ' ')}</Badge></div>
+      <Link to="/investigations?new=1&targetType=domain" className="btn btn-secondary">Create a domain workspace <ArrowRight size={14}/></Link>
+    </Card>
+    <Card><p>Automated collectors, optional provider integrations and external plugins are not supported by this Android embedded backend.</p></Card>
+  </div>
 
   return <div className="page-stack">
     <div className="page-heading"><div><div className="eyebrow">COLLECTION ECOSYSTEM</div><h1>Data sources, modules & plugins</h1><p>Inspect implemented collectors and their observed run history. Provider health is only shown when an explicit health check has actually run.</p></div><Badge className="status-muted">{data?.modules?.length || 0} registered modules</Badge></div>

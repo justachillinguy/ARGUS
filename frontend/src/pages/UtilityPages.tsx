@@ -18,6 +18,7 @@ import { Input } from '../components/ui/Input'
 import { EmptyState } from '../components/EmptyState'
 import { PasswordChangeForm } from '../components/PasswordChangeForm'
 import { ServerConnectionPanel } from '../components/ServerConnectionPanel'
+import { RuntimeDiagnostics } from '../components/RuntimeDiagnostics'
 import { GuestConversionModal } from '../components/GuestConversionModal'
 
 export function SearchPage() {
@@ -321,6 +322,8 @@ export function SettingsPage() {
       </div>
       <ServerConnectionPanel onChanged={() => setServerVersion((v) => v + 1)} />
     </Card>
+
+    <RuntimeDiagnostics />
 
     <div className="settings-grid">
       <Card className="settings-card">

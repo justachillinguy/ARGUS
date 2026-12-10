@@ -1,4 +1,4 @@
-import { isAndroidOfflineWorkspace } from '../lib/platform'
+import { canRunExistingInvestigation } from '../lib/runtimeCapabilities'
 import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -20,6 +20,7 @@ const statusClass: Record<string, string> = {
 }
 
 export function DashboardPage() {
+  const canRunInvestigation = canRunExistingInvestigation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [quickTarget, setQuickTarget] = useState('')
@@ -51,11 +52,12 @@ export function DashboardPage() {
           description: 'Created from Dashboard quick investigation launcher.',
           target_type: detected.target_type,
           target: detected.normalized,
-          mode: 'standard',
+          mode: canRunInvestigation ? 'standard' : 'manual',
+          ...(canRunInvestigation ? {} : { ai_mode: 'manual' }),
           authorization_confirmed: true,
         }),
       })
-      if (!isAndroidOfflineWorkspace()) await api(`/api/v1/investigations/${created.id}/run`, {
+      if (canRunInvestigation) await api(`/api/v1/investigations/${created.id}/run`, {
         method: 'POST',
         body: JSON.stringify({ mode: 'standard' }),
       })
@@ -123,7 +125,7 @@ export function DashboardPage() {
           aria-label="Quick investigation target"
         />
         <Button type="submit" disabled={quickLaunch.isPending || quickTarget.trim().length < 2}>
-          <Radar size={15} /> {quickLaunch.isPending ? 'Creating...' : isAndroidOfflineWorkspace() ? 'Create workspace' : 'Investigate'}
+          <Radar size={15} /> {quickLaunch.isPending ? 'Creating...' : canRunInvestigation ? 'Investigate' : 'Create workspace'}
         </Button>
       </form>
       {quickError && <div className="error-message">{quickError}</div>}
@@ -141,7 +143,7 @@ export function DashboardPage() {
         <div className="onboarding-steps">
           <div className="onboarding-step">
             <b>1. Enter a public indicator</b>
-            <small>Paste a domain, IP, username, phone number, organization, or image above. ARGUS auto-detects the type and checks only authorized public sources.</small>
+            <small>{canRunInvestigation ? 'Paste a domain, IP, username, phone number, organization, or image above. ARGUS detects the type.' : 'Create a local workspace. For a public domain, the workspace offers an explicit DNS lookup when the internet is available.'}</small>
           </div>
           <div className="onboarding-step">
             <b>2. Inspect evidence &amp; provenance</b>
@@ -228,15 +230,15 @@ export function DashboardPage() {
       <div className="right-stack">
         <Card className="health-card">
           <div className="card-heading">
-            <div><h2>Source availability &amp; collectors</h2><p>Registered adapters and recent execution health</p></div>
+            <div><h2>Source availability &amp; collectors</h2><p>{canRunInvestigation ? 'Registered adapters and recent execution health' : 'The Android local engine exposes only reviewed manual lookups.'}</p></div>
             <Badge className={isError ? 'status-failed' : failedRuns.length > 0 ? 'status-warning' : 'status-completed'}>
-              {isError ? 'Unavailable' : failedRuns.length > 0 ? `${failedRuns.length} degraded` : `${sourceSummary.registered_collectors ?? 38} registered`}
+              {!canRunInvestigation ? 'Limited modules' : isError ? 'Unavailable' : failedRuns.length > 0 ? `${failedRuns.length} degraded` : `${sourceSummary.registered_collectors ?? 38} registered`}
             </Badge>
           </div>
           <div className="health-list">
-            <div><span className="health-icon"><Boxes size={15} /></span><span><b>Collector catalog</b><small>{sourceSummary.registered_collectors ?? 38} built-in modules · {stats?.module_runs?.completed ?? 0} completed · {stats?.module_runs?.failed ?? 0} failed</small></span><i className={`status-dot ${isError ? 'status-failed' : ''}`} /></div>
+            <div><span className="health-icon"><Boxes size={15} /></span><span><b>Collector catalog</b><small>{canRunInvestigation ? `${sourceSummary.registered_collectors ?? 38} built-in modules · ${stats?.module_runs?.completed ?? 0} completed · ${stats?.module_runs?.failed ?? 0} failed` : 'Automated collection is not available in Android local mode.'}</small></span><i className={`status-dot ${isError ? 'status-failed' : ''}`} /></div>
             <div><span className="health-icon"><Activity size={15} /></span><span><b>Task queue</b><small>{stats?.task_queue?.queued ?? 0} queued · {stats?.task_queue?.running ?? 0} running · {stats?.task_queue?.failed ?? 0} failed</small></span><i className={`status-dot ${(stats?.task_queue?.running || 0) > 0 ? '' : 'status-neutral'}`} /></div>
-            <div><span className="health-icon"><ShieldCheck size={15} /></span><span><b>Optional providers</b><small>AI: {sourceSummary.ai_configured ? 'configured' : 'not set'} · HIBP: {sourceSummary.hibp_configured ? 'key set' : 'public mode'} · Google OAuth: {sourceSummary.google_oauth_ready ? 'ready' : 'not set'}</small></span><i className={`status-dot ${sourceSummary.ai_configured ? '' : 'status-neutral'}`} /></div>
+{canRunInvestigation && <div><span className="health-icon"><ShieldCheck size={15} /></span><span><b>Optional providers</b><small>AI: {sourceSummary.ai_configured ? 'configured' : 'not set'} · HIBP: {sourceSummary.hibp_configured ? 'key set' : 'public mode'} · Google OAuth: {sourceSummary.google_oauth_ready ? 'ready' : 'not set'}</small></span><i className={`status-dot ${sourceSummary.ai_configured ? '' : 'status-neutral'}`} /></div>}
           </div>
           {failedRuns.length > 0 && (
             <div className="run-list" style={{ marginTop: 12 }}>

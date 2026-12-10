@@ -7,10 +7,12 @@ import {
   ensureAndroidLocalBackend,
   hasEmbeddedAndroidBackend,
   OperatingMode,
+  setCsrfToken,
   setServerConfig,
   testServerConnection,
   validateServerUrl,
 } from '../lib/platform'
+import { setToken } from '../lib/api'
 import { Button } from './ui/Button'
 import { Input } from './ui/Input'
 import { Badge } from './ui/Badge'
@@ -76,10 +78,11 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
     const normalizedUrl = normalized?.normalized || ''
     const changed = previous.mode !== mode || (mode === 'server' && previous.serverUrl !== normalizedUrl)
     setServerConfig({ mode, serverUrl: normalizedUrl, allowInsecureLan })
-    if (platform === 'android' && changed) {
+    if (platform !== 'web' && changed) {
       // Clear any in-memory UI/account state from the other workspace.
       // Refresh credentials remain in separate secure-storage entries.
-      sessionStorage.removeItem('argus_session_token')
+      setToken(null)
+      setCsrfToken(null)
       window.location.reload()
       return
     }
@@ -126,7 +129,7 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
           ? (platform === 'windows'
               ? 'Starts ARGUS’s bundled local backend on 127.0.0.1 and stores investigations in your Windows application data directory.'
               : platform === 'android'
-                ? 'Starts the backend bundled in this APK. Local accounts, investigations and imports work without Termux or a network. Live collection is unavailable in this workspace.'
+                ? 'Starts the backend bundled in this APK. Accounts and saved work stay on this device. Internet is optional for local work and required for supported live lookups, such as manual DNS.'
                 : 'Uses the local or same-origin ARGUS backend. Investigations and accounts are stored in that backend’s database.')
           : 'Connects to your own ARGUS deployment or hosted backend. Accounts belong to the backend where they are registered; switching servers changes workspaces without moving local data.'}
       </p>

@@ -1,7 +1,7 @@
 import {
   downloadOrShareFile,
   getApiBase,
-  isAndroidOfflineWorkspace,
+  getNativeLocalHeaders,
   getCsrfToken,
   getPlatformKind,
   loadNativeRefreshToken,
@@ -551,7 +551,7 @@ export function streamInvestigationEvents(
         if (cursor) headers.set('Last-Event-ID', cursor)
         const sseFetch = (typeof window !== 'undefined' && (window as any).CapacitorWebFetch) || fetch
         const endpoint = apiUrl(`/api/v1/investigations/${id}/events`)
-        const response = isAndroidOfflineWorkspace()
+        const response = getNativeLocalHeaders(endpoint)
           ? await platformFetch(endpoint, { headers, signal })
           : await sseFetch(endpoint, { headers, signal })
         if (response.status === 401 || response.status === 403) return
@@ -611,7 +611,9 @@ export async function refreshAuthSession(): Promise<AuthSessionResponse | null> 
         }),
       })
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
+        // A 403 from the local process guard may just mean its IPC key
+        // rotated during recovery. Do not delete the persisted refresh token.
+        if (response.status === 401 || (response.status === 403 && platform === 'web')) {
           setToken(null)
           setCsrfToken(null)
           await saveNativeRefreshToken(null)
@@ -734,14 +736,13 @@ export async function api<T>(path: string, options: RequestInit = {}, _retried =
   let response: Response
   try {
     response = await platformFetch(apiUrl(path), { credentials: options.credentials ?? 'include', ...options, headers })
-    if (useConnectivity.getState().status === 'server_unavailable') {
-      useConnectivity.getState().setStatus(navigator.onLine === false ? 'offline' : 'online', '')
-    }
   } catch (err) {
-    useConnectivity.getState().setStatus(
-      navigator.onLine === false ? 'offline' : 'server_unavailable',
-      err instanceof Error ? err.message : 'Backend connection failed',
-    )
+    const connectivity = useConnectivity.getState()
+    // Request cancellation is not a backend outage. Neither is a provider's
+    // normal HTTP error response, which reaches the parser below.
+    if (!options.signal?.aborted && connectivity.backendStatus === 'ready') {
+      connectivity.setBackendStatus('unavailable', 'ARGUS did not respond. Checking the backend connection.')
+    }
     throw err
   }
 

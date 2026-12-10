@@ -243,7 +243,7 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(options.headers.get('X-Argus-Local-Key')).toBe(key)
     expect(options.redirect).toBe('error')
     await expect(platformFetch('http://192.168.1.50:8000/api/health')).rejects.toThrow(/require HTTPS/i)
-    await expect(platformFetch('https://stale.example.org/api/health')).rejects.toThrow(/not ready/i)
+    await expect(platformFetch('https://stale.example.org/api/health')).rejects.toThrow(/unexpected request destination/i)
     expect(request).not.toHaveBeenCalled()
 
     setServerConfig({ mode: 'server', serverUrl: 'https://staging.example.org', allowInsecureLan: false })
@@ -272,7 +272,7 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
       getPlatform: () => 'android',
       Plugins: {},
     })
-    await expect(ensureAndroidLocalBackend()).rejects.toThrow(/no embedded backend/i)
+    await expect(ensureAndroidLocalBackend()).rejects.toThrow(/no compatible embedded backend/i)
     ;(window as any).Capacitor.Plugins.ArgusLocalBackend = {
       start: vi.fn().mockResolvedValue({ baseUrl: 'https://other.example.org', port: 38765, accessKey: 'a'.repeat(64), status: 'ready' }),
     }

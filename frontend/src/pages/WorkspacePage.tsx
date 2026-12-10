@@ -1,4 +1,6 @@
-import { isAndroidOfflineWorkspace } from '../lib/platform'
+import { useWorkspaceStatusLabel } from '../lib/connectivity'
+import { useInvestigationExecutionCapability } from '../lib/runtimeCapabilities'
+import { ManualDnsLookup } from '../components/ManualDnsLookup'
 import { FormEvent, Fragment, lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -14,7 +16,7 @@ import {
   InvestigationMode, PlayCatalogItem, streamInvestigationEvents,
 } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
-import { isCapacitorNative, isTauriRuntime, openExternalUrl } from '../lib/platform'
+import { isCapacitorNative, isTauriRuntime, openExternalUrl, usesEmbeddedAndroidBackend } from '../lib/platform'
 import { AuthenticatedImage } from '../components/AuthenticatedImage'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -138,10 +140,14 @@ function EntityExtras({ entity }: { entity: Entity }) {
 
 export function WorkspacePage() {
   const id = Number(useParams().id)
+  const workspaceStatus = useWorkspaceStatusLabel()
+  const investigationCapability = useInvestigationExecutionCapability()
+  const canRunInvestigation = investigationCapability.status === 'available'
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const requestedTab = searchParams.get('tab') as WorkspaceTab | null
+  const tabParam = searchParams.get('tab') as WorkspaceTab | null
+  const requestedTab = !canRunInvestigation && (tabParam === 'ai_mode' || tabParam === 'intel_engine') ? null : tabParam
   const requestedEvidenceId = searchParams.get('evidenceId')
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
   const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
@@ -194,7 +200,7 @@ export function WorkspacePage() {
   // Fetch-based SSE carries bearer auth in a header and resumes with Last-Event-ID;
   // native EventSource cannot set authorization headers without exposing a URL token.
   useEffect(() => {
-    if (!id) return
+    if (!id || !canRunInvestigation) return
     const controller = new AbortController()
     streamInvestigationEvents(id, (eventName, data) => {
       try {
@@ -208,7 +214,7 @@ export function WorkspacePage() {
       queryClient.invalidateQueries({ queryKey: ['investigation', id] })
     }, controller.signal)
     return () => controller.abort()
-  }, [id, queryClient])
+  }, [id, queryClient, canRunInvestigation])
 
   const run = useMutation({
     mutationFn: () => api(`/api/v1/investigations/${id}/run`, { method: 'POST', body: JSON.stringify({ mode: runMode }) }),
@@ -297,14 +303,14 @@ export function WorkspacePage() {
   const { data: playCatalog } = useQuery({
     queryKey: ['play-catalog', catalogQuery],
     queryFn: () => api<{ total_packages: number; catalog_available: boolean; items: PlayCatalogItem[] }>(`/api/v1/apps/catalog?q=${encodeURIComponent(catalogQuery)}&limit=24`),
-    enabled: activeTab === 'apps' && !playLiveMode,
+    enabled: canRunInvestigation && activeTab === 'apps' && !playLiveMode,
   })
   const { data: playLive } = useQuery({
     queryKey: ['play-live', catalogQuery],
     queryFn: () => api<{ total: number; catalog_size: number; items: { name: string; play_package: string; play_url: string; developer?: string; category?: string; installs?: number; source?: string }[] }>(
       `/api/v1/apps/play-live?q=${encodeURIComponent(catalogQuery)}&limit=24`,
     ),
-    enabled: activeTab === 'apps' && playLiveMode && catalogQuery.trim().length > 0,
+    enabled: canRunInvestigation && activeTab === 'apps' && playLiveMode && catalogQuery.trim().length > 0,
   })
   const { data: importantAppsData } = useQuery({
     queryKey: ['important-apps', importantQuery, importantCategory, importantGamesOnly],
@@ -409,6 +415,8 @@ export function WorkspacePage() {
 
   return <div className="page-stack">
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
+    {usesEmbeddedAndroidBackend() && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target}/>}
+    {!canRunInvestigation && <p className="muted">{investigationCapability.reason}</p>}
     <div className="workspace-heading">
       <div>
         <div className="eyebrow row-actions">
@@ -429,14 +437,14 @@ export function WorkspacePage() {
         <p><Target size={14}/><span className="mono">{item.target}</span><span className="divider-dot">·</span>{item.target_type.toUpperCase()}<span className="divider-dot">·</span>{item.mode || 'standard'}<span className="divider-dot">·</span>ID #{item.id}</p>
       </div>
       <div className="workspace-actions">
-        <select className="input mode-select" value={runMode} onChange={(e) => setRunMode(e.target.value as InvestigationMode)} disabled={running}>
+        {canRunInvestigation && <select className="input mode-select" value={runMode} onChange={(e) => setRunMode(e.target.value as InvestigationMode)} disabled={running}>
           <option value="quick">Quick Scan</option>
           <option value="standard">Standard</option>
           <option value="deep">Deep (Multi-hop)</option>
           <option value="targeted">Targeted</option>
           <option value="monitoring">Monitoring</option>
           <option value="manual">Manual</option>
-        </select>
+        </select>}
         <Link className="btn btn-secondary" to={`/investigations/${id}/graph`}><GitFork size={15}/> Graph 2.0</Link>
         <Link className="btn btn-secondary" to={`/investigations/${id}/map`}><MapPin size={15}/> Map Intelligence</Link>
         <Button variant="secondary" disabled={exportingBundle} onClick={async () => {
@@ -448,17 +456,17 @@ export function WorkspacePage() {
         }}>
           <Download size={15}/> {exportingBundle ? 'Exporting...' : 'Portable export'}
         </Button>
-        {isAndroidOfflineWorkspace() && <Badge>OFFLINE WORKSPACE</Badge>}
+        <Badge>{workspaceStatus}</Badge>
         <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
-        {!isAndroidOfflineWorkspace() && running && <>
+        {canRunInvestigation && running && <>
           <Button variant="secondary" onClick={() => pauseRun.mutate()} disabled={pauseRun.isPending}><PauseCircle size={15}/> Pause</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
-        {!isAndroidOfflineWorkspace() && paused && <>
+        {canRunInvestigation && paused && <>
           <Button onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}><Play size={15}/> Resume</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
-        {!isAndroidOfflineWorkspace() && !running && !paused && (
+        {canRunInvestigation && !running && !paused && (
           <Button onClick={() => run.mutate()} disabled={run.isPending}><Play size={15}/> {run.isPending ? 'Queuing...' : item.status === 'completed' || item.status === 'partially_completed' ? 'Run adaptive scan' : 'Start collection'}</Button>
         )}
         <Button
@@ -482,7 +490,7 @@ export function WorkspacePage() {
     </div>
     {bundleExportError && <div className="error-message" role="alert">{bundleExportError}</div>}
 
-    {item.ai_mode === 'ai_only' && (
+    {canRunInvestigation && item.ai_mode === 'ai_only' && (
       <div className="ai-setup-card">
         <div className="ai-setup-card-head">
           <b><BrainCircuit size={14}/> Full AI Mode Active — Investigation ID #{item.id} ({item.target})</b>
@@ -523,7 +531,7 @@ export function WorkspacePage() {
 
     {item.description && <div className="description-banner">{item.description}</div>}
 
-    {item.target_type === 'email' && (
+    {canRunInvestigation && item.target_type === 'email' && (
       <GoogleOwnerPanel investigationId={item.id} target={item.target} evidence={data.evidence} onCollected={() => queryClient.invalidateQueries({ queryKey: ['investigation', id] })}/>
     )}
 
@@ -568,9 +576,9 @@ export function WorkspacePage() {
     {run.error && <div className="error-message">{run.error.message}</div>}
 
     <div className="workspace-tabs">
-      <button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>Overview & AI</button>
-      <button className={activeTab === 'ai_mode' ? 'active' : ''} onClick={() => setActiveTab('ai_mode')}>AI Mode & Agents</button>
-      <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>
+      <button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>{canRunInvestigation ? 'Overview & AI' : 'Overview'}</button>
+      {canRunInvestigation && <button className={activeTab === 'ai_mode' ? 'active' : ''} onClick={() => setActiveTab('ai_mode')}>AI Mode & Agents</button>}
+      {canRunInvestigation && <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>}
       <button className={activeTab === 'intelligence' ? 'active' : ''} onClick={() => setActiveTab('intelligence')}>Hypotheses, Conflicts & Matches ({hypotheses.length + contradictions.length + resolutions.length})</button>
       <button className={activeTab === 'map' ? 'active' : ''} onClick={() => setActiveTab('map')}>Map Intelligence ({discoveredLocations.length})</button>
       <button className={activeTab === 'timeline' ? 'active' : ''} onClick={() => setActiveTab('timeline')}>Timeline & Monitoring ({timeline.length})</button>
@@ -580,11 +588,11 @@ export function WorkspacePage() {
       <button className={activeTab === 'evidence' ? 'active' : ''} onClick={() => setActiveTab('evidence')}>Planner & Evidence ({data.evidence.length})</button>
     </div>
 
-    {activeTab === 'ai_mode' && (
+    {canRunInvestigation && activeTab === 'ai_mode' && (
       <AIModePanel key={`aimode-${id}-${aiTargetApp}`} investigationId={id} initialTargetApp={aiTargetApp} target={item.target} targetType={item.target_type}/>
     )}
 
-    {activeTab === 'intel_engine' && (
+    {canRunInvestigation && activeTab === 'intel_engine' && (
       <IntelligenceEnginePanel investigationId={id}/>
     )}
 
@@ -633,7 +641,7 @@ export function WorkspacePage() {
           </div>
         )}
 
-        <div className="inline-analyst-box">
+        {canRunInvestigation && <div className="inline-analyst-box">
           <div className="inline-analyst-prompts">
             {['Correlate everything and show links', 'What contradicts current hypotheses?', 'What breaches or risks were found?', 'What pivots should I run next?'].map((q) => (
               <button key={q} type="button" onClick={() => { setAiQuestion(q); askAnalyst.mutate(q) }}>{q}</button>
@@ -645,7 +653,7 @@ export function WorkspacePage() {
           </form>
           {askAnalyst.error && <div className="error-message">{askAnalyst.error.message}</div>}
           {aiReply && <div className="inline-ai-reply"><div className="answer-heading"><span><Sparkles size={13}/> ANALYST ANSWER</span><small>{aiReply.provider.replace(/-/g, ' ')}</small></div><pre>{aiReply.answer}</pre></div>}
-        </div>
+        </div>}
       </Card>
 
       {(possibleNames.length > 0 || discoveredUsernames.length > 0 || discoveredEmails.length > 0 || discoveredOrgs.length > 0 || discoveredLocations.length > 0) && (
@@ -806,7 +814,7 @@ export function WorkspacePage() {
     </>}
 
     {activeTab === 'timeline' && <>
-      <Card className="evidence-card">
+      {canRunInvestigation && <Card className="evidence-card">
         <div className="card-heading"><div><h2><Clock size={16}/> Continuous monitoring & snapshot schedule</h2><p>Configure periodic re-collection budgets and detect corroborated infrastructure/identity changes.</p></div>
           <Badge className={data.monitoring?.enabled ? 'status-completed' : 'status-muted'}>{data.monitoring?.enabled ? `Every ${data.monitoring.interval_minutes}m` : 'Disabled'}</Badge>
         </div>
@@ -816,7 +824,7 @@ export function WorkspacePage() {
           <Button size="sm" onClick={() => saveMonitoring.mutate(true)} disabled={saveMonitoring.isPending}>Enable monitoring</Button>
           {data.monitoring?.enabled && <Button size="sm" variant="secondary" onClick={() => saveMonitoring.mutate(false)}>Disable</Button>}
         </div>
-      </Card>
+      </Card>}
       <Card className="evidence-card">
         <div className="card-heading"><div><h2>Temporal intelligence timeline</h2><p>Chronological record of collections, snapshot diffs, and corroborated changes</p></div><Badge>{timeline.length} events</Badge></div>
         {timeline.length ? <div className="run-list">{timeline.map((ev, idx) => (
@@ -1270,7 +1278,7 @@ export function WorkspacePage() {
             {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).length > 0 && (
               <div className="module-runner-pills">
                 {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).map((m) => (
-                  <button key={m.id} className="pivot-btn" disabled={isAndroidOfflineWorkspace() || running || runModule.isPending} title={`Run ${m.name}`} onClick={() => runModule.mutate(m.id)}><Play size={10}/> {m.id}</button>
+                  <button key={m.id} className="pivot-btn" disabled={!canRunInvestigation || running || runModule.isPending} title={`Run ${m.name}`} onClick={() => runModule.mutate(m.id)}><Play size={10}/> {m.id}</button>
                 ))}
               </div>
             )}
