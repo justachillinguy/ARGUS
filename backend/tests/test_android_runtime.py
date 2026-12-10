@@ -107,3 +107,73 @@ def test_lock_rejects_duplicate_workspace_owner_and_releases(tmp_path):
         first.close()
     with _acquire_workspace_lock(tmp_path):
         pass
+
+
+def test_local_domain_run_requires_ownership_and_saves_deduplicated_evidence(guarded_app, monkeypatch, tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.models import Entity, Evidence, Investigation, ModuleRun, Relationship
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'case.sqlite'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        item = Investigation(public_id="fixture", owner_id=101, title="Synthetic case",
+                             target_type="domain", target="example.com")
+        db.add(item)
+        db.flush()
+        db.add(Entity(investigation_id=item.id, entity_type="domain", value="example.com",
+                      normalized_value="example.com", is_primary_target=True))
+        case_id = item.id
+        db.commit()
+
+    def db_dependency():
+        with Session(engine) as db:
+            yield db
+
+    account = SimpleNamespace(id=102)
+    guarded_app.dependency_overrides[runtime.get_db] = db_dependency
+    guarded_app.dependency_overrides[get_current_user] = lambda: account
+    client = TestClient(local_only(guarded_app, "test-app-key"),
+                        headers={"x-argus-local-key": "test-app-key"})
+    path = f"{URL}/domain-cases/{case_id}/run"
+    requests_seen = []
+
+    def fixture_query(domain, kind):
+        assert domain == "example.com"
+        requests_seen.append(kind)
+        if kind == "AAAA":
+            raise runtime.ProviderUnavailable("provider_timeout")
+        if kind == "A":
+            return [{"type": "A", "value": "93.184.216.34"}, {"type": "A", "value": "127.0.0.1"}]
+        return []
+
+    monkeypatch.setattr(runtime, "_query", fixture_query)
+    assert client.post(path, json={"authorized": True}).status_code == 404
+    account.id = 101
+    assert client.post(path, json={"authorized": False}).status_code == 403
+    assert client.post(path, json={"authorized": True, "domain": "other.example.com"}).status_code == 422
+    assert not requests_seen
+    first = client.post(path, json={"authorized": True})
+    second = client.post(path, json={"authorized": True})
+    assert first.status_code == second.status_code == 200
+    assert first.json()["status"] == "partially_completed"
+    assert first.json()["evidence_id"] == second.json()["evidence_id"]
+    assert first.json()["errors"] == {"AAAA": "provider_timeout"}
+    with Session(engine) as db:
+        assert db.get(Investigation, case_id).status == "partially_completed"
+        assert db.query(Evidence).count() == 1
+        assert db.query(Relationship).one().relationship_type == "resolves_to"
+        assert db.query(Entity).filter_by(entity_type="ip").one().value == "93.184.216.34"
+        assert db.query(ModuleRun).count() == 2
+
+    def unavailable(*_):
+        raise runtime.ProviderUnavailable("provider_unavailable")
+
+    monkeypatch.setattr(runtime, "_query", unavailable)
+    assert client.post(path, json={"authorized": True}).status_code == 503
+    with Session(engine) as db:
+        assert db.get(Investigation, case_id).status == "partially_completed"
+        assert db.query(Evidence).count() == 1
+        assert db.query(ModuleRun).filter_by(status="failed").count() == 1
+    engine.dispose()

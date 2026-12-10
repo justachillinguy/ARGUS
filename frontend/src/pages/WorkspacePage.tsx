@@ -331,7 +331,9 @@ export function WorkspacePage() {
   }
 
   const item = data.investigation
-  const running = ['running', 'pending'].includes(item.status)
+  const localAndroid = usesEmbeddedAndroidBackend()
+  const running = !localAndroid && ['running', 'pending'].includes(item.status)
+  const caseStatus = localAndroid && item.status === 'pending' ? 'Not started' : item.status.replace(/_/g, ' ')
   const paused = item.status === 'paused'
   const relationships = data.relationships || []
   const contradictions = data.contradictions || []
@@ -415,8 +417,12 @@ export function WorkspacePage() {
 
   return <div className="page-stack">
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
-    {usesEmbeddedAndroidBackend() && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target}/>}
-    {!canRunInvestigation && <p className="muted">{investigationCapability.reason}</p>}
+    {localAndroid && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target} caseId={item.id} onSettled={() => {
+      for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
+        void queryClient.invalidateQueries({ queryKey: key })
+      }
+    }}/>}
+    {!canRunInvestigation && <p className="muted">{item.target_type === 'domain' ? 'Other collectors and automated agents do not run in this workspace.' : 'Local runs support domain cases. You can still add evidence manually here.'}</p>}
     <div className="workspace-heading">
       <div>
         <div className="eyebrow row-actions">
@@ -457,7 +463,7 @@ export function WorkspacePage() {
           <Download size={15}/> {exportingBundle ? 'Exporting...' : 'Portable export'}
         </Button>
         <Badge>{workspaceStatus}</Badge>
-        <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
+        <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{caseStatus}</Badge>
         {canRunInvestigation && running && <>
           <Button variant="secondary" onClick={() => pauseRun.mutate()} disabled={pauseRun.isPending}><PauseCircle size={15}/> Pause</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
@@ -551,8 +557,8 @@ export function WorkspacePage() {
       </div>
       <div className="brief-cell">
         <span>2. Engine &amp; Agents</span>
-        <b>{running ? 'Collection running' : paused ? 'Paused' : item.status.replace('_', ' ')}</b>
-        <small>{tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: {item.ai_mode || 'hybrid'}</small>
+        <b>{running ? 'Collection running' : paused ? 'Paused' : caseStatus}</b>
+        <small>{localAndroid ? 'On-device · no background queue' : `${tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: ${item.ai_mode || 'hybrid'}`}</small>
       </div>
       <div className="brief-cell">
         <span>3. Sources Consulted</span>

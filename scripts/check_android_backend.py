@@ -57,6 +57,14 @@ def main():
             "title": "Offline sample", "target_type": "domain", "target": "example.com",
         }, status=201, token=guest_token)
         request(f"/api/v1/investigations/{inv['id']}/run", {}, status=404, token=guest_token)
+        case_path = f"/api/v1/runtime/domain-cases/{inv['id']}/run"
+        request(case_path, {"authorized": False}, status=403, token=guest_token)
+        with patch.object(android_runtime, "_query", side_effect=lambda domain, kind: [
+            {"type": "A", "value": "93.184.216.34"}
+        ] if kind == "A" else []):
+            snapshot = request(case_path, {"authorized": True}, token=guest_token)
+        assert snapshot["status"] == "completed" and snapshot["evidence_id"] > 0
+
         credentials = {"email": "offline@example.com", "password": "OfflinePass123!", "client_type": "android"}
         owner = request("/api/v1/auth/guest/convert", {
             **credentials, "mode": "register", "display_name": "Offline sample",
@@ -77,6 +85,8 @@ def main():
         })
         persisted = request(f"/api/v1/investigations/{inv['id']}", token=refreshed["access_token"])
         assert persisted["investigation"]["title"] == "Offline sample"
+        assert persisted["investigation"]["status"] == "completed"
+        assert any(row["id"] == snapshot["evidence_id"] for row in persisted["evidence"])
         stop()
     print("Embedded entry point: readiness, app-only authorization, guest transfer, login and local persistence passed.")
 

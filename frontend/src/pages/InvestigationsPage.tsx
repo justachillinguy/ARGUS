@@ -1,3 +1,4 @@
+import { usesEmbeddedAndroidBackend } from '../lib/platform'
 import { canRunExistingInvestigation } from '../lib/runtimeCapabilities'
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -302,7 +303,7 @@ export function InvestigationsPage() {
                 </div>
                 <div className="investigation-metrics"><span><b>{item.entities_count}</b><small>ENTITIES</small></span><span><b>{item.evidence_count}</b><small>EVIDENCE</small></span></div>
                 {(item.is_hidden || item.exclude_from_correlation) && <Badge className="status-muted">Hidden · Not correlated</Badge>}
-                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
+                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{usesEmbeddedAndroidBackend() && item.status === 'pending' ? 'Not started' : item.status.replace(/_/g, ' ')}</Badge>
                 <div className="investigation-updated">{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</div>
                 <ArrowRight className="item-arrow" size={16}/>
               </Link>

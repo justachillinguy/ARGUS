@@ -1,3 +1,4 @@
+import { usesEmbeddedAndroidBackend } from '../lib/platform'
 import { canRunExistingInvestigation } from '../lib/runtimeCapabilities'
 import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -182,7 +183,7 @@ export function DashboardPage() {
                     <td><Link className="table-title" to={`/investigations/${item.id}`}>{item.title}</Link><small>#{item.id} · {item.target_type}</small></td>
                     <td><span className="mono">{item.target}</span></td>
                     <td><Badge>{item.mode || 'standard'}</Badge></td>
-                    <td><Badge className={statusClass[item.status] || ''}><i className="badge-dot" />{item.status.replace('_', ' ')}</Badge></td>
+                    <td><Badge className={statusClass[item.status] || ''}><i className="badge-dot" />{usesEmbeddedAndroidBackend() && item.status === 'pending' ? 'Not started' : item.status.replace(/_/g, ' ')}</Badge></td>
                     <td className="numeric">{item.entities_count}</td>
                     <td className="muted">{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</td>
                     <td><Link to={`/investigations/${item.id}`} className="row-arrow" aria-label={`Open ${item.title}`}><ArrowRight size={15} /></Link></td>

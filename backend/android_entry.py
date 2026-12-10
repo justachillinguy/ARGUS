@@ -27,7 +27,7 @@ _routes = {
     ),
     "POST": (
         BASE + r"/auth/(?:guest|guest/convert|register|login|refresh|logout|change-password)",
-        BASE + r"/runtime/dns-lookup",
+        BASE + r"/runtime/(?:dns-lookup|domain-cases/\d+/run)",
         BASE + r"/investigations(?:/import|/upload-image|/\d+/(?:targets|hypotheses|annotations|summary))?",
         BASE + r"/(?:collections|saved-searches|search/nl)",
         BASE + r"/resolutions/\d+/decide",
