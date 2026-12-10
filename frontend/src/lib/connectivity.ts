@@ -37,6 +37,7 @@ export const useConnectivity = create<ConnectivityState>((set) => ({
 }))
 
 export function workspaceMode(): WorkspaceMode {
+  if (getPlatformKind() === 'web') return 'remote'
   return getServerConfig().mode === 'server' ? 'remote' : 'local'
 }
 

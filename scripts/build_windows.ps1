@@ -3,7 +3,7 @@
   Build the ARGUS Windows desktop application and NSIS installer (ARGUS-Setup-x64.exe).
 #>
 [CmdletBinding()]
-param()
+param([string]$PyInstallerPath)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -30,7 +30,7 @@ try {
 Write-Host "== 2/4 Packaging Python FastAPI backend with PyInstaller =="
 Push-Location $BackendDir
 try {
-  $pyinstaller = Join-Path $BackendDir '.venv\Scripts\pyinstaller.exe'
+  $pyinstaller = if ($PyInstallerPath) { (Resolve-Path -LiteralPath $PyInstallerPath).Path } else { Join-Path $BackendDir '.venv\Scripts\pyinstaller.exe' }
   if (-not (Test-Path $pyinstaller)) {
     Write-Error "PyInstaller not found in backend\.venv. Install with: uv pip install --python backend\.venv\Scripts\python.exe pyinstaller"
     exit 1
