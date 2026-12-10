@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight, Eye, EyeOff, HelpCircle, Server, ShieldCheck, UserCheck, UserPlus,
 } from 'lucide-react'
@@ -33,6 +33,11 @@ export function AuthPage() {
   const [guestLoading, setGuestLoading] = useState(false)
   const setUser = useAuth((state) => state.setUser)
   const navigate = useNavigate()
+  const location = useLocation()
+  const rawFrom = (location.state as { from?: string } | null)?.from
+  const redirectTarget = typeof rawFrom === 'string' && rawFrom.startsWith('/') && !rawFrom.startsWith('//') && rawFrom !== '/login'
+    ? rawFrom
+    : '/'
 
   const platform = getPlatformKind()
   const serverConfig = getServerConfig()
@@ -74,7 +79,7 @@ export function AuthPage() {
         ? await loginAccount(email, password)
         : await registerAccount(email, password, name)
       setUser(result.user)
-      navigate(result.user.must_change_password ? '/change-password' : '/')
+      navigate(result.user.must_change_password ? '/change-password' : redirectTarget, { replace: true })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Authentication failed')
     } finally {
@@ -88,7 +93,7 @@ export function AuthPage() {
     try {
       const result = await startGuestSession()
       setUser(result.user)
-      navigate('/')
+      navigate(redirectTarget, { replace: true })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start guest session')
     } finally {

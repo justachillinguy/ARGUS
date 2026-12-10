@@ -277,6 +277,25 @@ export function formatConnectionError(err: unknown, targetUrl: string): Error {
   return err instanceof Error ? err : new Error(raw)
 }
 
+function normalizeNativeHeaders(raw: Record<string, unknown> | undefined): Headers {
+  const out = new Headers()
+  if (!raw || typeof raw !== 'object') return out
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === undefined || v === null) continue
+    if (Array.isArray(v)) {
+      for (const item of v) {
+        if (item !== undefined && item !== null) out.append(k, String(item))
+      }
+    } else {
+      out.set(k, String(v))
+    }
+  }
+  return out
+}
+
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308])
+const MAX_REDIRECT_HOPS = 5
+
 export async function platformFetch(
   url: string,
   init: RequestInit & { timeoutMs?: number } = {},
@@ -298,7 +317,8 @@ export async function platformFetch(
       abortErr.name = 'AbortError'
       throw abortErr
     }
-    const method = (fetchInit.method || 'GET').toUpperCase()
+    let currentUrl = url
+    let method = (fetchInit.method || 'GET').toUpperCase()
     const headers = headersToRecord(fetchInit.headers)
     const contentType = headers['content-type'] || headers['Content-Type'] || ''
     let data: unknown
@@ -317,20 +337,8 @@ export async function platformFetch(
       }
     }
 
-    const requestOptions: Record<string, unknown> = {
-      url,
-      method,
-      headers,
-      connectTimeout: timeoutMs ?? 15000,
-      readTimeout: timeoutMs ?? 30000,
-    }
-    if (data !== undefined) {
-      requestOptions.data = data
-      requestOptions.dataType = dataType
-    }
-
-    try {
-      const nativeRes = await new Promise<any>((resolve, reject) => {
+    const runCapRequest = (opts: Record<string, unknown>) =>
+      new Promise<any>((resolve, reject) => {
         const signal = fetchInit.signal
         const onAbort = () => {
           const abortErr = new Error('The operation was aborted.')
@@ -338,7 +346,7 @@ export async function platformFetch(
           reject(abortErr)
         }
         signal?.addEventListener('abort', onAbort, { once: true })
-        Promise.resolve(capHttp.request(requestOptions))
+        Promise.resolve(capHttp.request(opts))
           .then((res) => {
             signal?.removeEventListener('abort', onAbort)
             resolve(res)
@@ -349,29 +357,78 @@ export async function platformFetch(
           })
       })
 
-      const resHeaders = new Headers(nativeRes?.headers || {})
-      const status = Number(nativeRes?.status || 200)
-      const nullBody = status === 204 || status === 205 || status === 304
-      let bodyText: string | null = null
-      if (!nullBody && nativeRes?.data !== undefined && nativeRes?.data !== null) {
-        bodyText = typeof nativeRes.data === 'string' ? nativeRes.data : JSON.stringify(nativeRes.data)
-      }
-      const response = new Response(bodyText, { status, headers: resHeaders })
-      if (nativeRes?.url) {
-        try {
-          Object.defineProperty(response, 'url', { value: String(nativeRes.url) })
-        } catch {
-          // Ignore non-configurable url in older WebViews
+    try {
+      const cfg = getServerConfig()
+      for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+        const requestOptions: Record<string, unknown> = {
+          url: currentUrl,
+          method,
+          headers: { ...headers },
+          connectTimeout: timeoutMs ?? 15000,
+          readTimeout: timeoutMs ?? 30000,
+          shouldEncodeUrlParams: false,
         }
+        if (data !== undefined && method !== 'GET' && method !== 'HEAD') {
+          requestOptions.data = data
+          requestOptions.dataType = dataType
+        }
+
+        const nativeRes = await runCapRequest(requestOptions)
+        const resHeaders = normalizeNativeHeaders(nativeRes?.headers)
+        const status = Number(nativeRes?.status || 200)
+        const location = resHeaders.get('location')
+        if (
+          REDIRECT_STATUS_CODES.has(status)
+          && location
+          && fetchInit.redirect !== 'manual'
+          && hop < MAX_REDIRECT_HOPS
+        ) {
+          const resolvedUrl = new URL(location, currentUrl).toString()
+          const check = validateServerUrl(resolvedUrl, cfg.allowInsecureLan)
+          if (!check.valid) {
+            throw new Error(check.error || 'Redirect blocked by server security policy')
+          }
+          if (new URL(resolvedUrl).origin !== new URL(currentUrl).origin) {
+            for (const key of Object.keys(headers)) {
+              const lower = key.toLowerCase()
+              if (lower === 'authorization' || lower === 'x-csrf-token' || lower === 'cookie') {
+                delete headers[key]
+              }
+            }
+          }
+          if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) {
+            method = 'GET'
+            data = undefined
+            dataType = undefined
+          }
+          currentUrl = resolvedUrl
+          continue
+        }
+
+        const nullBody = status === 204 || status === 205 || status === 304
+        let bodyText: string | null = null
+        if (!nullBody && nativeRes?.data !== undefined && nativeRes?.data !== null) {
+          bodyText = typeof nativeRes.data === 'string' ? nativeRes.data : JSON.stringify(nativeRes.data)
+        }
+        const response = new Response(bodyText, { status, headers: resHeaders })
+        const finalUrl = nativeRes?.url || currentUrl
+        if (finalUrl) {
+          try {
+            Object.defineProperty(response, 'url', { value: String(finalUrl) })
+          } catch {
+            // Ignore non-configurable url in older WebViews
+          }
+        }
+        return response
       }
-      return response
+      throw new Error('Too many HTTP redirects while contacting ARGUS server')
     } catch (err) {
-      throw formatConnectionError(err, url)
+      throw formatConnectionError(err, currentUrl)
     }
   }
 
   try {
-    return await fetch(url, fetchInit)
+    return await fetch(url, { ...fetchInit, redirect: fetchInit.redirect || 'follow' })
   } catch (err) {
     throw formatConnectionError(err, url)
   }
@@ -496,4 +553,52 @@ export async function pickImageCrossPlatform(source: 'camera' | 'photos'): Promi
   const blob = await res.blob()
   const ext = photo.format === 'png' ? 'png' : 'jpg'
   return new File([blob], `argus-capture-${Date.now()}.${ext}`, { type: blob.type || `image/${ext}` })
+}
+
+export async function openExternalUrl(rawUrl: string): Promise<void> {
+  const url = rawUrl.trim()
+  if (!/^https?:\/\//i.test(url)) return
+  if (isTauriRuntime()) {
+    try {
+      await tauriInvoke('open_external_url', { url })
+      return
+    } catch {
+      // Fallback below if IPC is unavailable
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+export async function minimizeDesktopWindow(): Promise<void> {
+  if (!isTauriRuntime()) return
+  await tauriInvoke('window_minimize')
+}
+
+export async function toggleDesktopMaximize(): Promise<boolean> {
+  if (!isTauriRuntime()) return false
+  return tauriInvoke<boolean>('window_toggle_maximize')
+}
+
+export async function getAppFullscreenState(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    try {
+      return await tauriInvoke<boolean>('window_is_fullscreen')
+    } catch {
+      return false
+    }
+  }
+  return typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+}
+
+export async function toggleAppFullscreen(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<boolean>('window_toggle_fullscreen')
+  }
+  if (typeof document === 'undefined') return false
+  if (document.fullscreenElement) {
+    await document.exitFullscreen?.()
+    return false
+  }
+  await document.documentElement.requestFullscreen?.()
+  return true
 }

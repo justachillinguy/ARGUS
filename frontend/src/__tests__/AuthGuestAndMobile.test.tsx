@@ -256,4 +256,50 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(screen.getByRole('button', { name: /Retry connection/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Apply endpoint/i })).toBeInTheDocument()
   })
+
+  it('follows HTTP redirects safely on CapacitorHttp and strips Authorization cross-origin', async () => {
+    const calls: Array<{ url: string; method: string; headers?: Record<string, string> }> = []
+    const requestMock = vi.fn().mockImplementation(async (opts: any) => {
+      calls.push({ url: opts.url, method: opts.method, headers: opts.headers })
+      if (opts.url === 'https://old.example.org/api/v1/auth/status') {
+        return { status: 302, headers: { Location: 'https://new.example.org/api/v1/auth/status' }, data: '' }
+      }
+      return { status: 200, url: opts.url, headers: { 'content-type': 'application/json' }, data: { ok: true } }
+    })
+
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { CapacitorHttp: { request: requestMock } },
+    })
+    setServerConfig({ mode: 'server', serverUrl: 'https://old.example.org', allowInsecureLan: false })
+    const res = await platformFetch('https://old.example.org/api/v1/auth/status', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer secret-token' },
+      body: '{}',
+    })
+    expect(res.status).toBe(200)
+    expect(calls).toHaveLength(2)
+    expect(calls[1].url).toBe('https://new.example.org/api/v1/auth/status')
+    expect(calls[1].method).toBe('GET')
+    expect(calls[1].headers?.Authorization).toBeUndefined()
+  })
+
+  it('renders Windows desktop minimize, maximize, and fullscreen controls in Layout and invokes Tauri commands', async () => {
+    const invokeMock = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke: invokeMock })
+    useAuth.setState({ user: { id: 1, email: 'desktop@example.org', display_name: 'Desktop', role: 'analyst' } })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }),
+    }))
+
+    render(wrap(<Layout><div>Body</div></Layout>))
+    fireEvent.click(screen.getByRole('button', { name: /Minimize window/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Maximize window/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Enter fullscreen/i }))
+
+    expect(invokeMock).toHaveBeenCalledWith('window_minimize', undefined)
+    expect(invokeMock).toHaveBeenCalledWith('window_toggle_maximize', undefined)
+    expect(invokeMock).toHaveBeenCalledWith('window_toggle_fullscreen', undefined)
+  })
 })

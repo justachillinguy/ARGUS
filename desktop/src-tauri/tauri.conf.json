@@ -16,6 +16,12 @@
         "minWidth": 420,
         "minHeight": 640,
         "resizable": true,
+        "maximizable": true,
+        "minimizable": true,
+        "closable": true,
+        "decorations": true,
+        "fullscreen": false,
+        "useHttpsScheme": true,
         "center": true
       }
     ],

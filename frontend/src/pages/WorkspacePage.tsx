@@ -13,6 +13,7 @@ import {
   InvestigationMode, PlayCatalogItem, streamInvestigationEvents,
 } from '../lib/api'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
+import { isCapacitorNative, isTauriRuntime, openExternalUrl } from '../lib/platform'
 import { AuthenticatedImage } from '../components/AuthenticatedImage'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -1327,8 +1328,12 @@ function GoogleOwnerPanel({ investigationId, target, evidence, onCollected }: { 
       }),
     }),
     onSuccess: ({ authorization_url }) => {
-      const popup = window.open(authorization_url, 'argus-google-oauth', 'popup,width=560,height=720')
-      if (!popup) window.location.assign(authorization_url)
+      if (isTauriRuntime() || isCapacitorNative()) {
+        void openExternalUrl(authorization_url)
+      } else {
+        const popup = window.open(authorization_url, 'argus-google-oauth', 'popup,width=560,height=720')
+        if (!popup) void openExternalUrl(authorization_url)
+      }
       setMessage('Complete Google consent in the opened window, then refresh connection status here.')
       setError('')
     },

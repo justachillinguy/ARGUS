@@ -5,7 +5,15 @@ import './map-intelligence.css'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, getToken, refreshAuthSession, setToken, User } from './lib/api'
 import { initConnectivityAndPwa } from './lib/connectivity'
-import { ensureDesktopLocalBackend, getServerConfig, isCapacitorNative, isTauriRuntime } from './lib/platform'
+import {
+  ensureDesktopLocalBackend,
+  getAppFullscreenState,
+  getServerConfig,
+  isCapacitorNative,
+  isTauriRuntime,
+  openExternalUrl,
+  toggleAppFullscreen,
+} from './lib/platform'
 import { useAuth } from './store/auth'
 import { Layout } from './components/Layout'
 import { ArgusBootScreen, ArgusLogoLockup } from './components/ArgusBrand'
@@ -35,8 +43,13 @@ const UsersPage = lazy(() => import('./pages/UtilityPages').then((module) => ({ 
 
 function Protected({ children }: { children: JSX.Element }) {
   const user = useAuth((state) => state.user)
+  const manualLogout = useAuth((state) => state.manualLogout)
   const location = useLocation()
-  if (!user) return <Navigate to="/login" replace />
+  if (!user) {
+    if (manualLogout) return <Navigate to="/login" replace />
+    const intended = `${location.pathname}${location.search || ''}`
+    return <Navigate to="/login" replace state={intended && intended !== '/' ? { from: intended } : undefined} />
+  }
   if (user.must_change_password && location.pathname !== '/change-password') return <Navigate to="/change-password" replace />
   return children
 }
@@ -49,6 +62,43 @@ export default function App() {
   const location = useLocation()
 
   useEffect(() => initConnectivityAndPwa(), [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'F11') {
+        event.preventDefault()
+        void toggleAppFullscreen()
+      } else if (event.key === 'Escape' && isTauriRuntime()) {
+        void getAppFullscreenState().then((isFs) => {
+          if (isFs) void toggleAppFullscreen()
+        })
+      }
+    }
+    const onExternalAnchorClick = (event: MouseEvent) => {
+      if (!isTauriRuntime() && !isCapacitorNative()) return
+      const target = event.target as HTMLElement | null
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+      if (!anchor) return
+      const href = anchor.getAttribute('href') || ''
+      if (!/^https?:\/\//i.test(href)) return
+      try {
+        const destOrigin = new URL(href).origin
+        if (destOrigin === window.location.origin) return
+      } catch {
+        return
+      }
+      if (anchor.target === '_blank' || isTauriRuntime() || isCapacitorNative()) {
+        event.preventDefault()
+        void openExternalUrl(href)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('click', onExternalAnchorClick)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('click', onExternalAnchorClick)
+    }
+  }, [])
 
   useEffect(() => {
     if (!isCapacitorNative()) return
