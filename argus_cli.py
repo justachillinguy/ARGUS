@@ -411,13 +411,19 @@ def start() -> int:
     LOGS.mkdir(parents=True, exist_ok=True)
     backend_data = BACKEND / "data"
     backend_data.mkdir(parents=True, exist_ok=True)
+    child_env = os.environ.copy()
+    if HOST not in {"127.0.0.1", "localhost", "::1"} and "TRUSTED_HOSTS" not in child_env:
+        _, env_vals = parse_env_file(ENV_FILE) if ENV_FILE.is_file() else ([], {})
+        if (env_vals.get("ENVIRONMENT", "development").strip().lower() or "development") != "production":
+            child_env["TRUSTED_HOSTS"] = "*"
+
     log_handle = open(LOG_FILE, "ab", buffering=0)
     popen_kwargs: dict = {
         "cwd": BACKEND,
         "stdin": subprocess.DEVNULL,
         "stdout": log_handle,
         "stderr": subprocess.STDOUT,
-        "env": os.environ.copy(),
+        "env": child_env,
     }
     if IS_WINDOWS:
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS

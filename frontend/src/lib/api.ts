@@ -4,6 +4,7 @@ import {
   getCsrfToken,
   getPlatformKind,
   loadNativeRefreshToken,
+  platformFetch,
   saveNativeRefreshToken,
   setCsrfToken,
 } from './platform'
@@ -502,7 +503,7 @@ export async function fetchUploadedMedia(targetOrFilename: string, signal?: Abor
   headers.set('Accept', 'image/*')
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(uploadedMediaPath(targetOrFilename), { headers, signal })
+  const response = await platformFetch(uploadedMediaPath(targetOrFilename), { headers, signal })
   if (!response.ok) throw new Error(`Unable to load private media (${response.status})`)
   return response.blob()
 }
@@ -547,7 +548,8 @@ export function streamInvestigationEvents(
         const token = getToken()
         if (token) headers.set('Authorization', `Bearer ${token}`)
         if (cursor) headers.set('Last-Event-ID', cursor)
-        const response = await fetch(apiUrl(`/api/v1/investigations/${id}/events`), { headers, signal })
+        const sseFetch = (typeof window !== 'undefined' && (window as any).CapacitorWebFetch) || fetch
+        const response = await sseFetch(apiUrl(`/api/v1/investigations/${id}/events`), { headers, signal })
         if (response.status === 401 || response.status === 403) return
         if (!response.ok || !response.body) throw new Error(`Event stream failed (${response.status})`)
         const reader = response.body.getReader()
@@ -595,7 +597,7 @@ export async function refreshAuthSession(): Promise<AuthSessionResponse | null> 
       const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
       const csrf = getCsrfToken()
       if (csrf && !nativeRefresh) headers.set('X-ARGUS-CSRF', csrf)
-      const response = await fetch(apiUrl('/api/v1/auth/refresh'), {
+      const response = await platformFetch(apiUrl('/api/v1/auth/refresh'), {
         method: 'POST',
         headers,
         credentials: 'include',
@@ -727,7 +729,7 @@ export async function api<T>(path: string, options: RequestInit = {}, _retried =
 
   let response: Response
   try {
-    response = await fetch(apiUrl(path), { credentials: options.credentials ?? 'include', ...options, headers })
+    response = await platformFetch(apiUrl(path), { credentials: options.credentials ?? 'include', ...options, headers })
     if (useConnectivity.getState().status === 'server_unavailable') {
       useConnectivity.getState().setStatus(navigator.onLine === false ? 'offline' : 'online', '')
     }
@@ -771,7 +773,7 @@ export async function downloadInvestigationBundle(id?: number): Promise<void> {
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const path = id === undefined ? '/api/v1/investigations/export' : `/api/v1/investigations/${id}/export`
-  const response = await fetch(apiUrl(path), { headers, cache: 'no-store', credentials: 'include' })
+  const response = await platformFetch(apiUrl(path), { headers, cache: 'no-store', credentials: 'include' })
   if (!response.ok) {
     const contentType = response.headers.get('content-type') || ''
     const body = contentType.includes('application/json') ? await response.json() : null
@@ -789,7 +791,7 @@ export async function downloadReport(id: number, format: 'pdf' | 'csv' | 'html' 
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const qs = redact ? '?redact=true' : ''
-  const response = await fetch(apiUrl(`/api/v1/investigations/${id}/report.${format}${qs}`), { headers, credentials: 'include' })
+  const response = await platformFetch(apiUrl(`/api/v1/investigations/${id}/report.${format}${qs}`), { headers, credentials: 'include' })
   if (!response.ok) throw new Error('Could not generate report')
   const blob = await response.blob()
   await downloadOrShareFile(blob, `argus-report-${id}${redact ? '-redacted' : ''}.${format}`, response.headers.get('content-type') || 'application/octet-stream')

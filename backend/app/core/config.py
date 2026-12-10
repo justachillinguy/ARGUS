@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     guest_create_rate_limit_per_minute: int = 15
     # Optional local installer bootstrap; the account is captive until its password is changed.
     argus_bootstrap_default_admin: bool = False
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,https://localhost,http://localhost,capacitor://localhost"
     trusted_hosts: str = "*"
     request_timeout_seconds: int = 12
     max_http_response_bytes: int = 2_500_000

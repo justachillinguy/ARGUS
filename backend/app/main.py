@@ -146,10 +146,24 @@ app = FastAPI(
     redoc_url=None,
     lifespan=lifespan,
 )
+_LOCAL_NATIVE_CORS_ORIGINS = (
+    "https://localhost",
+    "http://localhost",
+    "capacitor://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+)
+_effective_cors_origins = list(settings.cors_list)
+if settings.environment != "production" and "*" not in _effective_cors_origins:
+    for _origin in _LOCAL_NATIVE_CORS_ORIGINS:
+        if _origin not in _effective_cors_origins:
+            _effective_cors_origins.append(_origin)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_list,
-    allow_credentials="*" not in settings.cors_list,
+    allow_origins=_effective_cors_origins,
+    allow_credentials="*" not in _effective_cors_origins,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Last-Event-ID", "X-ARGUS-CSRF", "X-ARGUS-Client"],
 )

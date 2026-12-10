@@ -7,7 +7,7 @@ import { GuestConversionModal } from '../components/GuestConversionModal'
 import { Layout } from '../components/Layout'
 import { GraphPage } from '../pages/GraphPage'
 import { SettingsPage } from '../pages/UtilityPages'
-import { validateServerUrl } from '../lib/platform'
+import { getApiBase, platformFetch, setServerConfig, testServerConnection, validateServerUrl } from '../lib/platform'
 import { useAuth } from '../store/auth'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -218,5 +218,42 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     fireEvent.click(listBtn)
     expect(await screen.findByText(/Compact relationship & entity view/i)).toBeInTheDocument()
     expect(await screen.findByText(/resolves to × 1/i)).toBeInTheDocument()
+  })
+
+  it('uses native CapacitorHttp on Android, ignores stale remote URL in local mode, and auto-opens ServerConnectionPanel on backend error', async () => {
+    const requestMock = vi.fn().mockImplementation(async (opts: { url: string }) => {
+      if (opts.url.endsWith('/api/health')) {
+        return { status: 200, url: opts.url, headers: { 'content-type': 'application/json' }, data: { status: 'ok', name: 'ARGUS', version: '0.2.0' } }
+      }
+      if (opts.url.endsWith('/api/v1/auth/status')) {
+        return { status: 200, url: opts.url, headers: { 'content-type': 'application/json' }, data: { initialized: true, registration_open: true, guest_enabled: true } }
+      }
+      throw new Error('Failed to connect to /127.0.0.1:8000')
+    })
+
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { CapacitorHttp: { request: requestMock } },
+    })
+
+    // Switching back to local mode on Android must ignore a stale remote serverUrl
+    setServerConfig({ mode: 'local', serverUrl: 'https://remote.example.org', allowInsecureLan: false })
+    expect(getApiBase()).toBe('http://127.0.0.1:8000')
+
+    // Unapproved LAN HTTP is blocked at app layer unless allowInsecureLan is true
+    await expect(platformFetch('http://192.168.1.50:8000/api/health')).rejects.toThrow(/require HTTPS/i)
+    setServerConfig({ mode: 'server', serverUrl: 'http://192.168.1.50:8000', allowInsecureLan: true })
+    const res = await testServerConnection('http://192.168.1.50:8000')
+    expect(res.ok).toBe(true)
+    expect(requestMock).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://192.168.1.50:8000/api/health', method: 'GET' }))
+
+    // When backend fails to respond on Android, AuthPage auto-opens server settings and exposes Retry connection
+    requestMock.mockRejectedValue(new Error('Failed to connect to /127.0.0.1:8000'))
+    setServerConfig({ mode: 'local', serverUrl: 'http://127.0.0.1:8000', allowInsecureLan: false })
+    render(wrap(<AuthPage />))
+    expect(await screen.findByText(/Cannot reach local Termux backend at http:\/\/127\.0\.0\.1:8000/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry connection/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Apply endpoint/i })).toBeInTheDocument()
   })
 })
