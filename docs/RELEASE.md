@@ -28,9 +28,9 @@ cd ..
 ./scripts/release_check.sh
 ```
 
-`scripts/release_check.sh` requires pytest and pip-audit (it fails rather than silently skipping the Python scan), runs backend compilation and the full suite, reruns focused security/portability/graph/search/lifecycle integration tests, audits the production Python lock, performs `npm ci` and npm audit, runs Vitest, and runs the TypeScript-plus-Vite build. The full suite includes the import/export round-trip and attachment tests; the focused set makes these release-sensitive suites visible in the output. This remains local/manual verification; it does not run on GitHub or prove Docker, live provider, Vercel deployment, browser accessibility, or backup/restore behavior.
+`scripts/release_check.sh` requires pytest and pip-audit (it fails rather than silently skipping the Python scan), runs backend compilation and the full suite, reruns focused security/portability/graph/search/lifecycle integration tests, audits the production Python lock, performs `npm ci` and npm audit, runs Vitest, and runs the TypeScript-plus-Vite build. The full suite includes the import/export round-trip and attachment tests; the focused set makes these release-sensitive suites visible in the output. The read-only GitHub Actions verification job runs these source checks too. A green run does not prove packaged-device runtime, Docker, live provider, Vercel deployment, browser accessibility, or backup/restore behavior.
 
-**No GitHub Actions workflows are active or planned for this repository.** `scripts/check.sh` remains the lighter developer check and skips Python SCA when `pip-audit` is absent. Vercel's static frontend build uses `npm ci` and `npm test && npm run build`; it does not execute backend checks. A maintainer must run the backend release check before merging a release candidate. Dependency updates require regenerating Python locks with pip-tools using `--generate-hashes --allow-unsafe` for Python 3.11; review the complete generated diff. Frontend uses committed `package-lock.json` and `npm ci`.
+**GitHub Actions verification is read-only and has no publishing or signing credentials.** `scripts/check.sh` remains the lighter developer check and skips Python SCA when `pip-audit` is absent. Vercel's static frontend build uses `npm ci` and `npm test && npm run build`; it does not execute backend checks. Configure branch protection to require Verify ARGUS before merging a release candidate. An authorized maintainer must verify the exact integration commit and review packaged-artifact evidence before any promotion. Dependency updates require regenerating Python locks with pip-tools using `--generate-hashes --allow-unsafe` for Python 3.11; review the complete generated diff. Frontend uses committed `package-lock.json` and `npm ci`.
 
 ## Production configuration
 
@@ -63,3 +63,39 @@ Before schema-affecting upgrades, take and verify a full backup. The app perform
 ## Release artifacts (when separately authorized)
 
 Only after all gates are closed and explicit approval is recorded, maintainers may create a signed version tag and GitHub Release using the actual approved commit, finalized MIT holder line, release notes, current notices, source archive and checksums. Verify the archive excludes secrets, local data and build artifacts; attach software bill of materials and build provenance where supported. These actions are deliberately manual and are not performed by `scripts/check.sh` or Vercel's frontend build integration.
+
+### v0.2.2 candidate staging
+
+The repository's `VERSION` is checked against npm metadata and lockfiles, Android Gradle, Tauri, Cargo and FastAPI by `python scripts/prepare_release.py check-version`. Build from the reviewed, clean checkout. Use separate clean output locations for standalone Android, connected Android and Windows. Do not copy previous installer bytes into a new version/tag.
+
+- `bash scripts/build_android.sh debug standalone` builds the ARM64 test APK with the pinned wheelhouse; `bash scripts/build_android.sh debug connected` builds the server client. Staged outputs carry different app IDs and debug/release names. Exact Gradle commands and wheel prerequisites are in [Android standalone](ANDROID_STANDALONE.md).
+- `scripts/build_windows.ps1` runs on a Windows build machine with the documented toolchain and produces the x64 installer. The Tauri configuration bundles the [WebView2 offline installer](https://v2.tauri.app/distribute/windows-installer/#including-the-webview2-offline-installer); this makes the download larger and must be tested on a clean Windows x64 environment with internet disabled. Its signed status is not inferred from the file extension. Validate Authenticode independently on Windows before calling any build production-signed.
+- For Android production, build `release`, then sign and verify each package with the authorized key outside the repo. Do not pass passwords on command lines or through CI logs. This script checks cryptographic APK validity, identity, version code and embedded runtime markers; it does not know which non-debug certificate the owner authorized. Record the expected certificate fingerprint independently. A different signing certificate cannot install over the existing package; export portable workspaces first and plan an explicit migration. Never advise uninstalling before verifying an export.
+- Save build provenance **at build time**, including the exact clean commit and artifact hashes (not a timestamp of later copying). For example:
+
+```json
+{
+  "version": "0.2.2",
+  "git_commit": "<full build commit SHA>",
+  "artifacts": {
+    "standalone": {
+      "sha256": "<verified build output SHA-256>",
+      "built_at_utc": "<UTC timestamp YYYY-MM-DDTHH:MM:SSZ>",
+      "runtime_verification": "not_run"
+    }
+  }
+}
+```
+
+Include only available artifact keys (`standalone`, `connected`, `windows`). A `passed` status requires a real test report reference in `verification_evidence`; do not include local paths, private URLs, secrets or investigation data. Verification claims and Windows build provenance are maintainer attestations rather than a cryptographic proof of build origin. Use a CI run or independently audited build log to corroborate them.
+
+```sh
+python scripts/prepare_release.py stage --provenance /private/build-record.json \
+  --output /private/new-stage --standalone /private/standalone-test.apk \
+  --aapt /path/to/Android/build-tools/aapt --apksigner /path/to/Android/build-tools/apksigner
+(cd /private/new-stage && sha256sum -c SHA256SUMS.txt)
+```
+
+The staging tool writes `SHA256SUMS.txt` and `BUILDINFO.json` only after all supplied files match. It refuses to overwrite an existing stage. PowerShell `scripts/publish_release.ps1` stages only by default; `-CreateDraft` additionally requires an already-created remote tag at that exact commit and creates only a new private draft **pre-release** with GitHub CLI. It cannot replace existing assets or promote them to stable. CI has no release write credentials.
+
+A maintainer may publish the draft as a pre-release after reviewing hashes, artifacts and the release notes. Do not promote to stable until the exact integrated commit passes required CI, all three binaries have authenticated provenance and matching hashes, signing is independently verified, and fresh Android ARM64 and Windows runtime/upgrade checks have passed. Obtain release authorization separately.

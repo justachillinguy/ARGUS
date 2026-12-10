@@ -41,11 +41,11 @@ android {
     namespace "org.argus.osint"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "org.argus.osint"
+        applicationId (standalone ? "org.argus.osint.standalone" : "org.argus.osint")
         minSdkVersion (standalone ? 24 : rootProject.ext.minSdkVersion)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "0.2.1"
+        versionCode 4
+        versionName "0.2.2"
         resValue "string", "argus_edition_label", standalone ? "ARGUS Local" : "ARGUS"
         if (standalone) ndk { abiFilters(*localAbis) }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -60,10 +60,6 @@ android {
         if (standalone) main.assets.srcDir('src/standalone/assets')
     }
     buildTypes {
-        debug {
-            // Different debug signers can coexist without uninstalling the shipped APK.
-            if (standalone) applicationIdSuffix '.standalone'
-        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
