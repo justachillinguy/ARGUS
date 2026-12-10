@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Globe2 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useDomainDnsCapability } from '../lib/runtimeCapabilities'
 import { api } from '../lib/api'
 import { Button } from './ui/Button'
@@ -12,8 +13,10 @@ type DnsResult = {
   observed_at: string
 }
 
-export function ManualDnsLookup({ domain }: { domain: string }) {
+export function ManualDnsLookup({ domain, investigationId }: { domain: string; investigationId?: number }) {
   const capability = useDomainDnsCapability()
+  const caseDns = useDomainDnsCapability('case_dns')
+  const queryClient = useQueryClient()
   const [result, setResult] = useState<DnsResult | null>(null)
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
@@ -36,20 +39,27 @@ export function ManualDnsLookup({ domain }: { domain: string }) {
     if (capability.status !== 'available') pending.current?.abort()
   }, [capability.status])
 
-  const run = async () => {
-    if (pending.current || capability.status !== 'available') return
+  const run = async (save = false) => {
+    if (pending.current || capability.status !== 'available' ||
+        (save && (!investigationId || caseDns.status !== 'available'))) return
     const controller = new AbortController()
     pending.current = controller
     setRunning(true)
     setResult(null)
     setError('')
     try {
-      const response = await api<DnsResult>('/api/v1/runtime/dns-lookup', {
+      const path = save ? `/api/v1/runtime/investigations/${investigationId}/dns` : '/api/v1/runtime/dns-lookup'
+      const response = await api<DnsResult>(path, {
         method: 'POST',
-        body: JSON.stringify({ domain }),
+        body: save ? undefined : JSON.stringify({ domain }),
         signal: controller.signal,
       })
       if (!controller.signal.aborted) setResult(response)
+      if (save) {
+        await queryClient.invalidateQueries({ queryKey: ['investigation', investigationId] })
+        await queryClient.invalidateQueries({ queryKey: ['investigations'] })
+        await queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      }
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'The DNS lookup failed.')
     } finally {
@@ -67,6 +77,7 @@ export function ManualDnsLookup({ domain }: { domain: string }) {
         <p>Query A, AAAA, MX and TXT records for <strong>{domain}</strong>. Cloudflare receives the domain only. Results are not saved to the workspace automatically.</p>
       </div>
       <Button variant="secondary" disabled={running || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> {running ? 'Looking up…' : 'Look up DNS'}</Button>
+      {investigationId && caseDns.status === 'available' && <Button variant="secondary" disabled={running} onClick={() => void run(true)}>Collect DNS evidence</Button>}
     </div>
     {capability.status !== 'available' && <p role="status">{capability.reason}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}

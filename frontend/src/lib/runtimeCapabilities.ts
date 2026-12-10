@@ -37,7 +37,7 @@ export function useRuntimeCapabilities() {
   })
 }
 
-export function useDomainDnsCapability(): Capability {
+export function useDomainDnsCapability(id: 'domain_dns' | 'case_dns' = 'domain_dns'): Capability {
   const backend = useConnectivity((s) => s.backendStatus)
   const network = useConnectivity((s) => s.networkStatus)
   const query = useRuntimeCapabilities()
@@ -50,7 +50,7 @@ export function useDomainDnsCapability(): Capability {
   if (query.isError || !query.data) {
     return { status: 'temporarily_unavailable', reason: 'Waiting for the local backend to confirm DNS support.' }
   }
-  const cap = query.data.capabilities?.domain_dns
+  const cap = query.data.capabilities?.[id]
   if (cap?.status !== 'available') {
     return cap || { status: 'unsupported_platform', reason: 'This backend did not advertise manual DNS support.' }
   }

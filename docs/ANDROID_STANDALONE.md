@@ -12,6 +12,8 @@ Status: implementation in source. The host smoke test and frontend suite can ver
 
 ## Packaging
 
+For domain investigations, **Look up DNS** previews the resolver response. **Collect DNS evidence** queries the case's stored domain and records the successful DNS answers in that case. The API checks workspace ownership before lookup and again before committing evidence. Results include per-record-type failures. Repeating an observation refreshes its evidence, and address records contribute evidence-linked graph edges. The general-purpose investigation runner is still unavailable on Android.
+
 Use JDK 17, Android SDK platform 34 with build-tools, Node 22, and a build-machine CPython 3.13. Chaquopy 17.2 targets Android API 24+; the build defaults to `arm64-v8a`. For an x86-64 emulator, build using `ARGUS_ANDROID_ABIS=x86_64` on Linux or `-PargusAndroidStandalone=true -PargusAndroidAbis=x86_64` with Gradle. Check a device with `adb shell getprop ro.product.cpu.abilist`.
 
 **Native wheels are a build input, not a phone setup step.** The exact versions are listed in [requirements-embedded.txt](../mobile/android/requirements-embedded.txt). The included wheel builder cross-compiles Pydantic Core, cryptography, CFFI and Pillow for CPython 3.13 on Android ARM64, checking SHA-256 for each downloaded source archive and the Chaquopy target. Pillow in this wheelhouse enables JPEG/PNG, not optional WebP, TIFF, JPEG 2000, or AVIF codecs. The Android connected variant does not use this wheelhouse.

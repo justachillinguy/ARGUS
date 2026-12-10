@@ -99,6 +99,7 @@ def test_resolver_destination_cannot_be_controlled(monkeypatch):
 
 
 def test_lock_rejects_duplicate_workspace_owner_and_releases(tmp_path):
+    pytest.importorskip("fcntl", reason="Android workspace locks use POSIX flock")
     first = _acquire_workspace_lock(tmp_path)
     try:
         with pytest.raises(RuntimeError, match="already open"):
@@ -107,3 +108,48 @@ def test_lock_rejects_duplicate_workspace_owner_and_releases(tmp_path):
         first.close()
     with _acquire_workspace_lock(tmp_path):
         pass
+
+
+def test_case_dns_ownership_partial_results_and_repeat(guarded_app, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.database import Base, get_db
+    from app.models import Evidence, Investigation, Relationship
+    from sqlalchemy.pool import StaticPool
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine)
+    with sessions.begin() as db:
+        db.add(Investigation(id=7, public_id="case-seven", owner_id=4, title="Fixture",
+                             target="example.com", target_type="domain"))
+
+    def database():
+        with sessions() as db:
+            yield db
+
+    def query(domain, kind):
+        assert domain == "example.com"
+        if kind == "AAAA":
+            raise runtime.ProviderUnavailable("provider_timeout")
+        return [{"type": "A", "value": "192.0.2.1"}] if kind == "A" else []
+
+    guarded_app.dependency_overrides[get_db] = database
+    guarded_app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=3)
+    client = TestClient(local_only(guarded_app, "app-key"))
+    path = f"{URL}/investigations/7/dns"
+    assert client.post(path).status_code == 403
+    client.headers["x-argus-local-key"] = "app-key"
+    monkeypatch.setattr(runtime, "_query", lambda *_: pytest.fail("unowned lookup"))
+    assert client.post(path).status_code == 404
+    guarded_app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=4)
+    monkeypatch.setattr(runtime, "_query", query)
+    for _ in range(2):
+        result = client.post(path)
+        assert result.status_code == 200
+        assert result.json()["errors"] == {"AAAA": "provider_timeout"}
+    with sessions() as db:
+        rows = db.query(Evidence).filter_by(investigation_id=7).all()
+        assert len(rows) == 3
+        assert {json.loads(row.normalized_json)["type"] for row in rows} == {"A", "MX", "TXT"}
+        assert db.query(Relationship).filter_by(investigation_id=7, relationship_type="resolves_to").count() == 1
