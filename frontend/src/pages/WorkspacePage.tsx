@@ -415,7 +415,7 @@ export function WorkspacePage() {
 
   return <div className="page-stack">
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
-    {usesEmbeddedAndroidBackend() && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target}/>}
+    {usesEmbeddedAndroidBackend() && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target} investigationId={item.id}/>}
     {!canRunInvestigation && <p className="muted">{investigationCapability.reason}</p>}
     <div className="workspace-heading">
       <div>

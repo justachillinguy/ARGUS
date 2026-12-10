@@ -12,9 +12,13 @@ from threading import BoundedSemaphore
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
+from app.collectors.base import CollectionResult, Collector, entity, evidence
+from app.core.database import get_db
 from app.core.security import enforce_rate_limit, get_current_user
-from app.models import User
+from app.models import Investigation, User
+from app.services.correlation import persist_result
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
 _RESOLVER = "https://cloudflare-dns.com/dns-query"
@@ -118,6 +122,9 @@ def capabilities(response: Response, user: User = Depends(get_current_user)):
                 "domain_dns": {"status": "available", "platforms": ["android"], "requires_internet": True,
                                "requires_credentials": False, "dependencies": ["requests", "CA certificates"],
                                "provider": "Cloudflare DNS"},
+                "case_dns": {"status": "available", "platforms": ["android"], "requires_internet": True,
+                             "requires_credentials": False, "dependencies": ["requests", "CA certificates", "SQLite"],
+                             "provider": "Cloudflare DNS"},
                 "investigation_execution": {
                     "status": "unsupported_platform",
                     "reason": "Automated investigation execution is not available in the Android embedded backend.",
@@ -129,8 +136,12 @@ def capabilities(response: Response, user: User = Depends(get_current_user)):
 def dns_lookup(payload: LookupRequest, response: Response, user: User = Depends(get_current_user)):
     domain = public_domain(payload.domain)
     response.headers["Cache-Control"] = "no-store"
+    return lookup_records(domain, user.id)
+
+
+def lookup_records(domain: str, user_id: int):
     try:
-        enforce_rate_limit("android_manual_dns", str(user.id), max_requests=6)
+        enforce_rate_limit("android_manual_dns", str(user_id), max_requests=6)
     except HTTPException:
         raise HTTPException(429, "DNS lookup limit reached. Try again in a minute.") from None
     if not _SLOTS.acquire(blocking=False):
@@ -151,3 +162,46 @@ def dns_lookup(payload: LookupRequest, response: Response, user: User = Depends(
                 "observed_at": datetime.now(timezone.utc).isoformat()}
     finally:
         _SLOTS.release()
+
+
+class CaseDns(Collector):
+    module_id = "domain.android_public_dns"
+    name = "Cloudflare public DNS"
+
+
+@router.post("/investigations/{investigation_id}/dns")
+def collect_case_dns(investigation_id: int, response: Response, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "no-store"
+    owned = db.query(Investigation).filter_by(id=investigation_id, owner_id=user.id)
+    case = owned.first()
+    if case is None:
+        raise HTTPException(404, "Investigation not found")
+    if case.target_type != "domain":
+        raise HTTPException(422, "Public DNS requires a domain investigation.")
+    target = case.target
+    domain = public_domain(target)
+    owner_id = user.id
+    db.rollback()  # Release the read transaction while the resolver is in flight.
+    observation = lookup_records(domain, owner_id)
+    # Acquire the SQLite writer before reading evidence hashes. Re-check the target
+    # and owner in the same transaction in case the case changed during collection.
+    if owned.filter_by(target_type="domain", target=target).update(
+        {Investigation.updated_at: datetime.now(timezone.utc)}, synchronize_session=False
+    ) != 1:
+        raise HTTPException(409, "Investigation changed before the DNS results could be saved.")
+    result = CollectionResult(entities=[entity("domain", domain)])
+    for kind in _TYPES:
+        if kind in observation["errors"]:
+            continue
+        values = sorted({r["value"] for r in observation["records"] if r["type"] == kind})
+        source = f"{_RESOLVER}?name={domain}&type={kind}"
+        result.evidence.append(evidence(CaseDns.module_id, CaseDns.name, source,
+                                        {"domain": domain, "type": kind, "values": values}, 0.99))
+        if kind in {"A", "AAAA"}:
+            for value in values:
+                result.entities.append(entity("ip", value, confidence=0.99))
+                result.relationships.append({"source": domain, "target": value, "type": "resolves_to",
+                                             "explanation": "Observed in a public DNS answer.", "confidence": 0.99})
+    persist_result(db, investigation_id, CaseDns, result)
+    return observation

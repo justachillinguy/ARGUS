@@ -695,6 +695,14 @@ tbody tr:hover, .investigation-item:hover { background: rgba(255, 89, 46, 0.05);
 .guest-preview-box p { margin: 0; font-size: 11px; line-height: 1.5; color: var(--argus-text); }
 
 .settings-section-card { padding: 18px; display: grid; gap: 14px; }
+.runtime-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 0; }
+.runtime-facts dt { color: var(--argus-muted); }
+.runtime-facts dd { margin: 0; overflow-wrap: anywhere; }
+.runtime-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dns-lookup-card strong { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .runtime-actions > button { flex: 1 1 100%; min-height: 44px; }
+}
 .settings-guest-card { border-color: rgba(255, 170, 50, 0.35); }
 .settings-kv-grid {
   display: grid;

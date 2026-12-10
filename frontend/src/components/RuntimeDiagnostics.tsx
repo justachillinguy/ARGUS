@@ -62,14 +62,14 @@ export function RuntimeDiagnostics() {
 
   return <Card className="settings-section-card">
     <div className="card-heading"><div><h2>Runtime diagnostics</h2><p>{label}</p></div></div>
-    <dl>
+    <dl className="runtime-facts">
       <dt>Application</dt><dd>{version} · {platform}</dd>
       <dt>Build commit</dt><dd>{sha || 'Not embedded in this build'}</dd>
       <dt>Backend health</dt><dd>{backend}{backendVersion ? ` · v${backendVersion}` : ''}</dd>
       <dt>Internet</dt><dd>{network}</dd>
       {platform === 'android' && workspaceMode() === 'local' && <><dt>Public DNS lookup</dt><dd>{dns.status.replace(/_/g, ' ')}</dd></>}
     </dl>
-    <div className="row-actions">
+    <div className="runtime-actions">
       {canRestart && <Button variant="secondary" disabled={restarting || backend === 'recovering'} onClick={() => void restart()}><RefreshCw size={14}/> {restarting ? 'Restarting…' : 'Restart local engine'}</Button>}
       <Button variant="secondary" onClick={() => void exportSnapshot()}><Download size={14}/> Export diagnostics</Button>
     </div>
