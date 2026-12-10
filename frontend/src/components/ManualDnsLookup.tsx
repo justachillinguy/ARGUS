@@ -67,7 +67,7 @@ export function ManualDnsLookup({ domain, caseId, onSettled }: {
     <div className="card-heading">
       <div>
         <h2>Local domain investigation</h2>
-        <p>Check public A, AAAA, MX and TXT records for <strong>{domain}</strong> and save the findings to this case. Cloudflare receives the domain and record types, not your case or account information.</p>
+        <p>Check public A, AAAA, MX and TXT records for <strong>{domain}</strong> and save the findings to this case. Cloudflare receives the domain and record types, not your case or account information. Other collectors do not run in this mode.</p>
       </div>
       <Button variant="secondary" disabled={running || !authorized || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> {running ? 'Checking public DNS…' : 'Run domain check'}</Button>
     </div>

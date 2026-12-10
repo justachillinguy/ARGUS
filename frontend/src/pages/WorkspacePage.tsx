@@ -152,6 +152,7 @@ export function WorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
   const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
   const [copiedInvId, setCopiedInvId] = useState(false)
+  const [localRunCaseId, setLocalRunCaseId] = useState<number | null>(null)
   const [expandedEvidence, setExpandedEvidence] = useState<number | null>(
     requestedEvidenceId && /^\d+$/.test(requestedEvidenceId) ? Number(requestedEvidenceId) : null,
   )
@@ -190,7 +191,8 @@ export function WorkspacePage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['investigation', id],
     queryFn: () => api<InvestigationDetail>(`/api/v1/investigations/${id}`),
-    refetchInterval: (query) => (query.state.data?.investigation.status === 'running' || query.state.data?.investigation.status === 'pending' ? 2500 : false),
+    refetchInterval: (query) => canRunInvestigation &&
+      (query.state.data?.investigation.status === 'running' || query.state.data?.investigation.status === 'pending') ? 2500 : false,
   })
 
   useEffect(() => {
@@ -417,12 +419,6 @@ export function WorkspacePage() {
 
   return <div className="page-stack">
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
-    {localAndroid && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target} caseId={item.id} onSettled={() => {
-      for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
-        void queryClient.invalidateQueries({ queryKey: key })
-      }
-    }}/>}
-    {!canRunInvestigation && <p className="muted">{item.target_type === 'domain' ? 'Other collectors and automated agents do not run in this workspace.' : 'Local runs support domain cases. You can still add evidence manually here.'}</p>}
     <div className="workspace-heading">
       <div>
         <div className="eyebrow row-actions">
@@ -472,6 +468,12 @@ export function WorkspacePage() {
           <Button onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}><Play size={15}/> Resume</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
+        {localAndroid && item.target_type === 'domain' && (
+          <Button aria-expanded={localRunCaseId === item.id} aria-controls="local-run-panel"
+            onClick={() => setLocalRunCaseId(localRunCaseId === item.id ? null : item.id)}>
+            <Play size={15}/> Start collection
+          </Button>
+        )}
         {canRunInvestigation && !running && !paused && (
           <Button onClick={() => run.mutate()} disabled={run.isPending}><Play size={15}/> {run.isPending ? 'Queuing...' : item.status === 'completed' || item.status === 'partially_completed' ? 'Run adaptive scan' : 'Start collection'}</Button>
         )}
@@ -494,6 +496,18 @@ export function WorkspacePage() {
         </Button>
       </div>
     </div>
+    {localAndroid && item.target_type === 'domain' && (
+      <div id="local-run-panel" hidden={localRunCaseId !== item.id}>
+        <ManualDnsLookup key={item.id} domain={item.target} caseId={item.id} onSettled={() => {
+          for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
+            void queryClient.invalidateQueries({ queryKey: key })
+          }
+        }}/>
+      </div>
+    )}
+    {localAndroid && item.target_type !== 'domain' && (
+      <p className="muted">Local collection supports domain cases only. You can still add evidence manually here.</p>
+    )}
     {bundleExportError && <div className="error-message" role="alert">{bundleExportError}</div>}
 
     {canRunInvestigation && item.ai_mode === 'ai_only' && (
