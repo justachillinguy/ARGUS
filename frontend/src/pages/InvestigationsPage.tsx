@@ -589,7 +589,9 @@ function CreateModal({
           ? 'On-device case review and optional public DNS. The app does not open URLs or scan hosts.'
           : targetType === 'ip' || targetType === 'asn'
             ? 'On-device review and optional RIPEstat routing data. The app does not contact the target.'
-            : targetType === 'organization'
+            : targetType === 'email' || targetType === 'hash' || targetType === 'crypto'
+              ? (sourceNotice || 'This format has no embedded live lookup. You can still review the case offline.')
+              : targetType === 'organization'
               ? 'The local engine can look up an exact ROR organization name or an explicit GitHub organization slug.'
               : targetType === 'image'
             ? 'The local engine reads the properties and SHA-256 of an image you upload. It does not identify a location or source.'

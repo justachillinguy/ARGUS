@@ -48,6 +48,16 @@ export function publicSourceDescription(type: string, target: string) {
     case 'domain': return 'Cloudflare and the Internet Archive receive the domain for DNS records and a public homepage capture check.'
     case 'url': return 'Cloudflare and the Internet Archive receive only the hostname. ARGUS does not open the URL or share its path or query.'
     case 'ip': case 'asn': return 'RIPEstat receives the public IP address or ASN. ARGUS does not contact the target.'
+    case 'email': return 'Cloudflare receives the domain only to check MX, SPF and DMARC. The mailbox is not sent.'
+    case 'hash': return /^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40})$/.test(target.trim())
+      ? 'CIRCL receives the MD5 or SHA-1 hash only. No file is sent and matches are not safety verdicts.' : ''
+    case 'crypto': {
+      const address = target.trim()
+      const valid = /^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(address)
+        || (/^bc1[ac-hj-np-z02-9]{11,71}$/i.test(address)
+          && (address === address.toLowerCase() || address === address.toUpperCase()))
+      return valid ? 'Blockstream receives the Bitcoin mainnet address for public confirmed totals. No counterparty lookup.' : ''
+    }
     case 'organization': return target.trim().toLowerCase().startsWith('github:')
       ? 'GitHub receives the organization slug. Only organization metadata is saved.'
       : 'The Research Organization Registry receives the organization name. ARGUS saves only a unique exact match.'

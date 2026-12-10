@@ -253,3 +253,65 @@ def test_url_archive_omits_path_query_and_rejects_mismatched_captures(local_engi
     with sessions() as db:
         assert db.query(Evidence).filter_by(module_id="local.homepage_archive").count() == 0
         assert db.query(ModuleRun).filter_by(module_id="local.job.archive").one().error_message == "invalid_provider_response"
+
+
+def test_public_adapters_only_use_the_supplied_public_identifier(local_engine, monkeypatch):
+    client, worker, sessions, create, _ = local_engine
+    mail = create("email", "private-part@example.com")
+    digest = create("hash", "8ed4b4ed952526d89899e723f3488de4")
+    btc = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
+    bitcoin = create("crypto", btc)
+    unsupported = create("crypto", "0x" + "1" * 40)
+    queries, calls = [], []
+
+    def fixture_dns(name, kind):
+        queries.append((name, kind))
+        if name.startswith("_dmarc."):
+            return [{"value": '"v=DMARC1; p=reject"'}]
+        return [{"value": '"v=spf1 -all"'}] if kind == "TXT" else [{"value": "0 mail.example.com."}]
+
+    def fixture_provider(endpoint, params, accept, *, allow_not_found=False):
+        calls.append((endpoint, params, accept))
+        if endpoint.startswith("https://hashlookup.circl.lu/"):
+            assert allow_not_found
+            return {"MD5": "8ED4B4ED952526D89899E723F3488DE4", "FileName": "fixture.manifest",
+                    "source": "Fixture", "Raw download": "https://not-visited.invalid"}
+        return {"address": btc, "chain_stats": {"funded_txo_sum": 10, "spent_txo_sum": 4, "tx_count": 1},
+                "mempool_stats": {"hidden": "not used"}}
+
+    monkeypatch.setattr(android_runtime, "_query", fixture_dns)
+    monkeypatch.setattr(android_runtime, "_provider_json", fixture_provider)
+    worker.start()
+    assert client.post(job_path(unsupported), json={"include_public_sources": True}).status_code == 422
+    for case in (mail, digest, bitcoin):
+        assert client.post(job_path(case), json={"include_public_sources": True}).status_code == 202
+        eventually(lambda: client.get(job_path(case)).json()["status"] == "completed")
+    assert queries == [("example.com", "MX"), ("example.com", "TXT"), ("_dmarc.example.com", "TXT")]
+    assert calls == [
+        ("https://hashlookup.circl.lu/lookup/md5/8ed4b4ed952526d89899e723f3488de4", {}, "application/json"),
+        ("https://blockstream.info/api/address/" + btc, {}, "application/json"),
+    ]
+    with sessions() as db:
+        email = db.query(Evidence).filter_by(investigation_id=mail, module_id="local.mail_dns").one()
+        assert "private-part" not in email.normalized_json and "v=DMARC1" in email.normalized_json
+        file = db.query(Evidence).filter_by(investigation_id=digest, module_id="local.known_hash").one()
+        assert "fixture.manifest" in file.normalized_json and "not-visited" not in file.normalized_json
+        summary = db.query(Evidence).filter_by(investigation_id=bitcoin, module_id="local.bitcoin_stats").one()
+        assert '"Confirmed balance (sats)": 6' in summary.normalized_json and "hidden" not in summary.normalized_json
+
+
+def test_catalog_is_complete_without_enabling_the_server_modules(local_engine):
+    from app.collectors.registry import COLLECTORS
+
+    client, _, _, _, _ = local_engine
+    uri = "/api/v1/runtime/collector-coverage"
+    assert client.get(uri, headers={"x-argus-local-key": "wrong"}).status_code == 403
+    response = client.get(uri)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    mapping = {row["id"]: row for row in response.json()["collectors"]}
+    assert len(mapping) == len(COLLECTORS) == 38
+    assert set(mapping) == set(COLLECTORS)
+    assert mapping["email.dns"]["status"] == "live"
+    assert mapping["ip.ports"]["status"] == "unavailable"
+    assert mapping["phone.intel"]["status"] == "offline"
+    assert client.post("/api/v1/investigations/1/run").status_code == 404

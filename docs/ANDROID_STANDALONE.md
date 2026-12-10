@@ -59,9 +59,14 @@ On Windows use the same tool versions and set `ARGUS_ANDROID_WHEELS` and `ARGUS_
 | ASN | Numeric range classification | RIPEstat registry holder and RIS observation |
 | Organization | Provided target and case review | ROR unique exact name, or explicit GitHub organization slug |
 | Image | Owned upload dimensions, format, size and SHA-256 | None; no image upload to external providers |
-| Hash, certificate fingerprint | Format and length checks | None; no reputation or transparency lookup in this build |
-| Email, phone, GAIA-shaped ID | Supplied identifier format and case review | None; no account or identity lookup |
+| File hash | Format and length checks | CIRCL known-file lookup for MD5 and SHA-1; no file upload or safety verdict |
+| Certificate fingerprint | Format and length checks | None; no fingerprint transparency lookup in this build |
+| Email | Supplied identifier format and case review | MX, SPF and DMARC for the domain; no mailbox or account check |
+| Phone | Offline numbering-plan metadata | None; no subscriber or location lookup |
+| GAIA-shaped ID | Supplied identifier format and case review | None; no account or identity lookup |
 | Username, name | Supplied text and existing case material | None; no profile enumeration or identity correlation |
-| Cryptocurrency | Supplied address shape and case review | None; no chain, wallet attribution or balance lookup |
+| Cryptocurrency | Supplied address shape and case review | Confirmed public totals for an explicit Bitcoin mainnet address only |
 
 Standalone device verification requires an ARM64 Android device/API 24 or higher. Compare clean install and same-signing-key upgrade; test both guest and regular account, offline review, public lookups, restart during a run, cancellation, graph evidence and export/import. The connected APK does not contain the worker. Windows installation and startup are gated by the separate Windows workflow; running the Python backend source on Linux does not validate the Windows installer.
+
+**Data sources** lists all entries in the server catalog (38 at this revision) and labels their actual Android status: Live, Limited scope, Offline, or Unavailable. An unavailable catalog entry is not added to the queue. A limited adapter is not equivalent to the full server implementation. Known-file data is attributed to [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/). The Bitcoin lookup uses the [Esplora address API](https://github.com/Blockstream/esplora/blob/master/API.md#get-addressaddress); it never fetches individual transactions or follows counterparties.

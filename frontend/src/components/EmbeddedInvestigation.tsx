@@ -88,7 +88,7 @@ export function EmbeddedInvestigation({ caseId, target, targetType, autoStartErr
       <div>
         <h2>Local investigation</h2>
         <p>{sources || (worker.isSuccess
-          ? 'No live lookup is available for this target type. Offline review checks the supplied target and saved evidence.'
+          ? 'No live lookup is available for this target type or format. Offline review checks the supplied target and saved evidence.'
           : 'Checking which steps the local engine can run.')}</p>
       </div>
       {!active && sources && <Button disabled={unavailable || network === 'offline'} onClick={() => start.mutate(true)}>

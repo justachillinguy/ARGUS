@@ -20,14 +20,17 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal, get_db
 from app.core.security import enforce_rate_limit, get_current_user
 from app.models import EmbeddedCaseJob, Entity, Evidence, Investigation, ModuleRun, User
+from app.services import android_public_adapters as adapters
 from app.services import android_runtime as runtime
 from app.services.public_organization import OrganizationLookupError, lookup_public_organization
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
 _LIVE_STEPS = {"domain": ("dns", "archive"), "url": ("dns", "archive"), "ip": ("routing",), "asn": ("routing",),
-               "organization": ("organization",)}
+               "organization": ("organization",), "email": ("mail_dns",),
+               "hash": ("known_hash",), "crypto": ("bitcoin_stats",)}
 _ACTION_NAMES = {"review": "Local case review", "dns": "Public DNS", "routing": "Public routing",
-                 "organization": "Public organization record", "archive": "Wayback homepage capture"}
+                 "organization": "Public organization record", "archive": "Wayback homepage capture",
+                 "mail_dns": "Mail domain DNS", "known_hash": "Known-file hash lookup", "bitcoin_stats": "Public Bitcoin totals"}
 _ACTIVE = ("queued", "running", "recovering")
 _MAX_ACTIVE = 8
 _ARCHIVE_API = "https://archive.org/wayback/available"
@@ -172,6 +175,32 @@ def _archive(db: Session, item: Investigation) -> dict:
     return {"status": "completed"}
 
 
+def _public_adapter(db: Session, step: str, item: Investigation) -> dict:
+    case_id, owner, identity, target = item.id, item.owner_id, _identity(item), item.target
+    enforce_rate_limit(f"android_{step}", str(owner), max_requests=4)
+    db.rollback()
+    started = _now()
+    source, source_url, facts, partial = adapters.collect(step, target)
+    current = runtime._owned_case(db, owner, case_id)
+    if _identity(current) != identity:
+        raise HTTPException(409, "The target changed during collection.")
+    encoded = json.dumps(facts, sort_keys=True, ensure_ascii=True)
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
+    module = f"local.{step}"
+    evidence = db.query(Evidence.id).filter_by(investigation_id=case_id, module_id=module,
+                                              evidence_hash=digest).first()
+    observed = _now()
+    if evidence is None:
+        seed = db.query(Entity.id).filter_by(investigation_id=case_id, is_primary_target=True).first()
+        db.add(Evidence(investigation_id=case_id, entity_id=seed.id if seed else None,
+                        module_id=module, source_id=step, source_name=source, source_url=source_url,
+                        collected_at=observed, retrieved_at=observed, normalized_json=encoded, evidence_hash=digest))
+    status = "partially_completed" if partial else "completed"
+    db.add(ModuleRun(investigation_id=case_id, module_id=module, started_at=started, finished_at=observed,
+                     status=status, found_count=len(facts)))
+    return {"status": status}
+
+
 def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User) -> dict:
     if step == "review":
         return runtime._review_case(case_id, Response(), user, db, commit=False)
@@ -180,6 +209,8 @@ def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User
     approved = runtime.CaseRunRequest(authorized=True)
     if step == "dns":
         return runtime._run_dns_case(case_id, item.target_type, approved, Response(), user, db, commit=False)
+    if step in {"mail_dns", "known_hash", "bitcoin_stats"}:
+        return _public_adapter(db, step, item)
     if step == "archive":
         return _archive(db, item)
     if step == "routing":
@@ -336,6 +367,14 @@ class AndroidWorker:
 worker = AndroidWorker()
 
 
+@router.get("/collector-coverage")
+def get_collector_coverage(response: Response, user: User = Depends(get_current_user)):
+    from app.services.android_catalog import collector_coverage
+
+    response.headers["Cache-Control"] = "no-store"
+    return {"collectors": collector_coverage()}
+
+
 @router.get("/worker")
 def worker_status(response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
@@ -374,8 +413,8 @@ def start_job(case_id: int, request: StartJob, response: Response,
         if db.query(EmbeddedCaseJob).filter(EmbeddedCaseJob.status.in_(_ACTIVE)).count() >= _MAX_ACTIVE:
             raise HTTPException(429, "The local queue is full. Try again after a case finishes.")
         extras = _LIVE_STEPS.get(item.target_type, ()) if request.include_public_sources else ()
-        if request.include_public_sources and not extras:
-            raise HTTPException(422, "No live collection is configured for this case type.")
+        if request.include_public_sources and (not extras or not adapters.live_input(item.target_type, item.target)):
+            raise HTTPException(422, "No live lookup is available for this target type or format.")
         if job is None:
             job = EmbeddedCaseJob(investigation_id=case_id)
             db.add(job)

@@ -1,7 +1,7 @@
 {
   "name": "argus-mobile",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "ARGUS Android native container via Capacitor",
   "scripts": {
     "sync": "npx cap sync android",

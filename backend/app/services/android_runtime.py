@@ -72,7 +72,7 @@ class ProviderUnavailable(Exception):
         self.reason = reason
 
 
-def _provider_json(endpoint: str, params: dict[str, str], accept: str):
+def _provider_json(endpoint: str, params: dict[str, str], accept: str, *, allow_not_found: bool = False):
     # Only callers with fixed provider endpoints may use this helper.
     try:
         with requests.Session() as session:
@@ -81,6 +81,8 @@ def _provider_json(endpoint: str, params: dict[str, str], accept: str):
                 endpoint, params=params, headers={"Accept": accept}, allow_redirects=False,
                 timeout=(3, 3), stream=True,
             ) as response:
+                if allow_not_found and response.status_code == 404:
+                    return None
                 if response.status_code == 429:
                     raise ProviderUnavailable("provider_rate_limited")
                 if response.status_code != 200:

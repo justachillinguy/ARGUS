@@ -19,7 +19,7 @@ _routes = {
         r"/api/health",
         BASE + r"/(?:dashboard|modules|targets/detect|search|entities|collections|saved-searches)",
         BASE + r"/auth/(?:status|me|guest/summary)",
-        BASE + r"/runtime/(?:capabilities|worker|cases/\d+/job)",
+        BASE + r"/runtime/(?:capabilities|worker|collector-coverage|cases/\d+/job)",
         BASE + r"/media/[a-f0-9]{32}\.[a-z]+",
         BASE + r"/investigations(?:/export)?",
         BASE + r"/investigations/\d+(?:/(?:export|events|graph(?:/path)?|entities/\d+|evidence|resolutions|contradictions|hypotheses|timeline|annotations|intelligence|map|report\.(?:json|csv|html|md|pdf)))?",

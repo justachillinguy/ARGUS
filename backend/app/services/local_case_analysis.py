@@ -8,6 +8,7 @@ import re
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
+import phonenumbers
 from PIL import Image
 from sqlalchemy.orm import Session
 
@@ -93,7 +94,15 @@ def describe(db: Session, item: Investigation) -> tuple[dict, str]:
         local, sep, domain = value.rpartition("@")
         return {"Has local and domain parts": bool(local and sep and domain)}, "No mailbox, breach, or account lookup was performed."
     if kind == "phone":
-        return {"Digits": sum(c in "0123456789" for c in value), "International prefix supplied": value.startswith("+")}, "Format only. This does not verify a subscriber, carrier, or region."
+        try:
+            number = phonenumbers.parse(value, None)
+        except phonenumbers.NumberParseException:
+            raise HTTPException(422, "Enter an international phone number.") from None
+        return {"Country calling code": number.country_code,
+                "Numbering plan region": phonenumbers.region_code_for_number(number) or "Unknown",
+                "Valid numbering-plan pattern": phonenumbers.is_valid_number(number)}, (
+                    "Based on offline numbering-plan data, not the subscriber, current carrier, or location."
+                )
     if kind == "gaia":
         return {"Matches numeric shape": bool(re.fullmatch(r"[0-9]{18,22}", value))}, "Format alone cannot establish that the account or identifier exists."
     if kind == "crypto":
