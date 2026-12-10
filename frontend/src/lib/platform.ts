@@ -16,7 +16,6 @@ export type LocalBackendInfo = {
 }
 
 const SERVER_CONFIG_KEY = 'argus_server_config_v1'
-let activeLocalBaseUrl = ''
 let csrfTokenMemory = ''
 type GuardedBackendInfo = LocalBackendInfo & { accessKey: string }
 let androidLocalBackend: GuardedBackendInfo | null = null
@@ -116,18 +115,14 @@ export function setServerConfig(next: ServerConfig): void {
   }
 }
 
-export function setActiveLocalBaseUrl(url: string): void {
-  activeLocalBaseUrl = url.replace(/\/+$/, '')
-}
-
 export function getApiBase(): string {
   const cfg = getServerConfig()
   const platform = getPlatformKind()
-  if (cfg.mode === 'server' && cfg.serverUrl) {
+  if (cfg.mode === 'server' && (platform !== 'web' || cfg.serverUrl)) {
     return cfg.serverUrl.replace(/\/+$/, '')
   }
   if (platform === 'windows') {
-    return activeLocalBaseUrl || 'http://127.0.0.1:8000'
+    return desktopLocalBackend?.baseUrl || ''
   }
   if (platform === 'android') return cfg.mode === 'local' ? (androidLocalBackend?.baseUrl || '') : ''
   return (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
@@ -140,15 +135,17 @@ function isValidGuardedBackend(info: LocalBackendInfo): info is GuardedBackendIn
 
 async function startDesktopBackend(cmd: 'ensure_local_backend' | 'restart_local_backend'): Promise<LocalBackendInfo | null> {
   if (!isTauriRuntime()) return null
-  const info = await tauriInvoke<LocalBackendInfo>(cmd)
-  if (info?.baseUrl) {
-    if (info.accessKey !== undefined && !isValidGuardedBackend(info)) {
+  try {
+    const info = await tauriInvoke<LocalBackendInfo>(cmd)
+    if (!info || !isValidGuardedBackend(info)) {
       throw new Error('Invalid response from the embedded Windows backend.')
     }
-    desktopLocalBackend = isValidGuardedBackend(info) ? info : null
-    setActiveLocalBaseUrl(info.baseUrl)
+    desktopLocalBackend = info
+    return info
+  } catch (error) {
+    desktopLocalBackend = null
+    throw error
   }
-  return info
 }
 
 export function ensureDesktopLocalBackend(): Promise<LocalBackendInfo | null> {
@@ -410,10 +407,10 @@ export async function platformFetch(
       throw formatConnectionError(error, url)
     }
   }
-  if ((usesEmbeddedAndroidBackend() || localBackendForRequest()) && !explicitServerTest) {
+  if ((usesEmbeddedAndroidBackend() || (isTauriRuntime() && getServerConfig().mode === 'local')) && !explicitServerTest) {
     throw new Error('The embedded backend rejected an unexpected request destination.')
   }
-  if (platform === 'android' && getServerConfig().mode === 'server' && !/^https?:\/\//i.test(url)) {
+  if (platform !== 'web' && getServerConfig().mode === 'server' && !/^https?:\/\//i.test(url)) {
     throw new Error('Add your ARGUS server URL in Connected server settings.')
   }
 
