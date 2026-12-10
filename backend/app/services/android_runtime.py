@@ -212,6 +212,10 @@ def _reserve_case(case_id: int):
 @router.post("/cases/{case_id}/review")
 def review_case(case_id: int, response: Response, user: User = Depends(get_current_user),
                 db: Session = Depends(get_db)):
+    return _review_case(case_id, response, user, db, commit=True)
+
+
+def _review_case(case_id: int, response: Response, user: User, db: Session, *, commit: bool):
     enforce_rate_limit("android_case_review", str(user.id), max_requests=12)
     with _reserve_case(case_id):
         item = _owned_case(db, user.id, case_id)
@@ -243,7 +247,8 @@ def review_case(case_id: int, response: Response, user: User = Depends(get_curre
         db.add(ModuleRun(investigation_id=case_id, module_id=_REVIEW, started_at=started, finished_at=observed,
                          status="completed", found_count=len(facts)))
         evidence_id = existing.id
-        db.commit()
+        if commit:
+            db.commit()
         response.headers["Cache-Control"] = "no-store"
         # A local data review is not the same as a live collection completing.
         return {**snapshot, "evidence_id": evidence_id, "observed_at": observed.isoformat()}
@@ -255,7 +260,7 @@ def _dns_case_domain(item: Investigation, kind: str) -> str:
     return public_domain(item.target if kind == "domain" else split_web_url(item.target).hostname)
 
 
-def _save_case_run(db: Session, item: Investigation, outcome: dict, started: datetime) -> dict:
+def _save_case_run(db: Session, item: Investigation, outcome: dict, started: datetime, *, commit: bool) -> dict:
     # Preserve results and mark repeats without multiplying evidence or graph edges.
     observed = datetime.fromisoformat(outcome["observed_at"])
     unique = {(row["type"], row["value"]) for row in outcome["records"]}
@@ -304,12 +309,14 @@ def _save_case_run(db: Session, item: Investigation, outcome: dict, started: dat
                 edge.evidence_ids_json = json.dumps([*ids, existing.id])
                 edge.last_seen = observed
                 edge.observation_count += 1
-    item.status = "partially_completed" if outcome["errors"] else "completed"
+    status = "partially_completed" if outcome["errors"] else "completed"
     db.add(ModuleRun(investigation_id=item.id, module_id=_SNAPSHOT, target_value=outcome["domain"],
-                     started_at=started, finished_at=observed, status=item.status, found_count=len(rows),
+                     started_at=started, finished_at=observed, status=status, found_count=len(rows),
                      error_message=json.dumps(outcome["errors"], sort_keys=True)))
-    db.commit()
-    return {**snapshot, "observed_at": outcome["observed_at"], "status": item.status, "evidence_id": existing.id}
+    if commit:
+        item.status = status
+        db.commit()
+    return {**snapshot, "observed_at": outcome["observed_at"], "status": status, "evidence_id": existing.id}
 
 
 @router.post("/domain-cases/{case_id}/run")
@@ -325,7 +332,7 @@ def run_url_case(case_id: int, payload: CaseRunRequest, response: Response,
 
 
 def _run_dns_case(case_id: int, kind: str, payload: CaseRunRequest, response: Response,
-                  user: User, db: Session):
+                  user: User, db: Session, *, commit: bool = True):
     owner_id = user.id
     item = _owned_case(db, owner_id, case_id)
     if not payload.authorized:
@@ -338,7 +345,7 @@ def _run_dns_case(case_id: int, kind: str, payload: CaseRunRequest, response: Re
         try:
             result = _collect(domain, owner_id)
         except HTTPException as error:
-            if error.status_code == 503:
+            if commit and error.status_code == 503:
                 failed = _owned_case(db, owner_id, case_id)
                 if failed.target_type == kind and failed.target == original_target:
                     if failed.status not in {"completed", "partially_completed"}:
@@ -352,7 +359,7 @@ def _run_dns_case(case_id: int, kind: str, payload: CaseRunRequest, response: Re
         if item.target_type != kind or item.target != original_target:
             raise HTTPException(409, "The target changed during the lookup. Start a new run.")
         response.headers["Cache-Control"] = "no-store"
-        return _save_case_run(db, item, result, started)
+        return _save_case_run(db, item, result, started, commit=commit)
 
 
 def _public_resource(kind: str, target: str) -> str:
@@ -401,6 +408,11 @@ def _routing_facts(kind: str, resource: str) -> dict:
 @router.post("/cases/{case_id}/routing")
 def public_routing(case_id: int, payload: CaseRunRequest, response: Response,
                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _public_routing(case_id, payload, response, user, db, commit=True)
+
+
+def _public_routing(case_id: int, payload: CaseRunRequest, response: Response,
+                    user: User, db: Session, *, commit: bool):
     owner = user.id
     item = _owned_case(db, owner, case_id)
     if not payload.authorized:
@@ -417,7 +429,7 @@ def public_routing(case_id: int, payload: CaseRunRequest, response: Response,
             facts = _routing_facts(kind, resource)
         except ProviderUnavailable as error:
             item = _owned_case(db, owner, case_id)
-            if (item.target_type, item.target) == (kind, original):
+            if commit and (item.target_type, item.target) == (kind, original):
                 db.add(ModuleRun(investigation_id=case_id, module_id=_ROUTING, target_value=resource,
                                  started_at=started, finished_at=datetime.now(timezone.utc), status="failed",
                                  error_message=error.reason))
@@ -449,7 +461,8 @@ def public_routing(case_id: int, payload: CaseRunRequest, response: Response,
                          started_at=started, finished_at=observed, status="completed",
                          found_count=sum(value is not None for value in facts.values())))
         evidence_id = existing.id
-        item.status = "completed"
-        db.commit()
+        if commit:
+            item.status = "completed"
+            db.commit()
         response.headers["Cache-Control"] = "no-store"
         return {**snapshot, "evidence_id": evidence_id, "observed_at": observed.isoformat()}

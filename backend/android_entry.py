@@ -19,7 +19,7 @@ _routes = {
         r"/api/health",
         BASE + r"/(?:dashboard|modules|targets/detect|search|entities|collections|saved-searches)",
         BASE + r"/auth/(?:status|me|guest/summary)",
-        BASE + r"/runtime/capabilities",
+        BASE + r"/runtime/(?:capabilities|worker|cases/\d+/job)",
         BASE + r"/media/[a-f0-9]{32}\.[a-z]+",
         BASE + r"/investigations(?:/export)?",
         BASE + r"/investigations/\d+(?:/(?:export|events|graph(?:/path)?|entities/\d+|evidence|resolutions|contradictions|hypotheses|timeline|annotations|intelligence|map|report\.(?:json|csv|html|md|pdf)))?",
@@ -27,7 +27,7 @@ _routes = {
     ),
     "POST": (
         BASE + r"/auth/(?:guest|guest/convert|register|login|refresh|logout|change-password)",
-        BASE + r"/runtime/(?:dns-lookup|(?:domain|url)-cases/\d+/run|cases/\d+/(?:review|routing))",
+        BASE + r"/runtime/(?:dns-lookup|(?:domain|url)-cases/\d+/run|cases/\d+/(?:review|routing|job(?:/cancel)?))",
         BASE + r"/investigations(?:/import|/upload-image|/\d+/(?:targets|hypotheses|annotations|summary))?",
         BASE + r"/(?:collections|saved-searches|search/nl)",
         BASE + r"/resolutions/\d+/decide",
@@ -188,6 +188,6 @@ def stop() -> None:
     with _lock:
         if _thread and _thread.is_alive():
             _server.should_exit = True
-            _thread.join(timeout=8)
+            _thread.join(timeout=25)
             if _thread.is_alive():
                 raise RuntimeError("Local backend did not stop in time")

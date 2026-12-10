@@ -1,7 +1,6 @@
 import { useWorkspaceStatusLabel } from '../lib/connectivity'
 import { useInvestigationExecutionCapability } from '../lib/runtimeCapabilities'
-import { LocalCaseReview } from '../components/LocalCaseReview'
-import { ManualDnsLookup } from '../components/ManualDnsLookup'
+import { EmbeddedInvestigation } from '../components/EmbeddedInvestigation'
 import { FormEvent, Fragment, lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -11,7 +10,7 @@ import {
   Phone, Play, Plug, Plus, RefreshCw, RotateCcw, Search, SearchCheck, ShieldAlert, ShieldCheck, Smartphone, Sparkles,
   StopCircle, Target, Trash2, User, X,
 } from 'lucide-react'
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useParams, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   api, BreachDetailItem, downloadInvestigationBundle, downloadReport, Entity, ImportantAppItem, InvestigationDetail,
   InvestigationMode, PlayCatalogItem, streamInvestigationEvents,
@@ -39,7 +38,7 @@ const statusClass: Record<string, string> = {
   running: 'status-running',
   pending: 'status-pending',
   paused: 'status-warning',
-  queued: 'status-pending',
+  queued: 'status-pending', recovering: 'status-warning',
   completed: 'status-completed',
   partially_completed: 'status-warning',
   failed: 'status-failed',
@@ -145,6 +144,7 @@ export function WorkspacePage() {
   const investigationCapability = useInvestigationExecutionCapability()
   const canRunInvestigation = investigationCapability.status === 'available'
   const [searchParams] = useSearchParams()
+  const autoStartError = (useLocation().state as { autoStartError?: string } | null)?.autoStartError
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const tabParam = searchParams.get('tab') as WorkspaceTab | null
@@ -153,7 +153,7 @@ export function WorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
   const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
   const [copiedInvId, setCopiedInvId] = useState(false)
-  const [localRunCaseId, setLocalRunCaseId] = useState<number | null>(null)
+  const [localRunPanel, setLocalRunPanel] = useState<{ id: number; visible: boolean } | null>(null)
   const [expandedEvidence, setExpandedEvidence] = useState<number | null>(
     requestedEvidenceId && /^\d+$/.test(requestedEvidenceId) ? Number(requestedEvidenceId) : null,
   )
@@ -338,7 +338,9 @@ export function WorkspacePage() {
   const running = !localAndroid && ['running', 'pending'].includes(item.status)
   const localReviewSaved = data.evidence.some((entry) => entry.module_id === 'local.case_review')
   const caseStatus = localAndroid && item.status === 'pending'
-    ? (localReviewSaved ? 'Local review saved' : 'Not started') : item.status.replace(/_/g, ' ')
+    ? (localReviewSaved ? 'Local review saved' : 'Created') : item.status.replace(/_/g, ' ')
+  const revealLocalRun = localRunPanel?.id === item.id ? localRunPanel.visible : Boolean(autoStartError
+    || ['queued', 'running', 'recovering'].includes(item.status) || searchParams.has('localRun'))
   const paused = item.status === 'paused'
   const relationships = data.relationships || []
   const contradictions = data.contradictions || []
@@ -472,9 +474,9 @@ export function WorkspacePage() {
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
         {localAndroid && (
-          <Button aria-expanded={localRunCaseId === item.id} aria-controls="local-run-panel"
-            onClick={() => setLocalRunCaseId(localRunCaseId === item.id ? null : item.id)}>
-            <Play size={15}/> {['domain', 'url', 'ip', 'asn'].includes(item.target_type) ? 'Start collection' : 'Run local review'}
+          <Button aria-expanded={revealLocalRun} aria-controls="local-run-panel"
+            onClick={() => setLocalRunPanel({ id: item.id, visible: !revealLocalRun })}>
+            <Play size={15}/> Investigation run
           </Button>
         )}
         {canRunInvestigation && !running && !paused && (
@@ -500,23 +502,12 @@ export function WorkspacePage() {
       </div>
     </div>
     {localAndroid && (
-      <div id="local-run-panel" hidden={localRunCaseId !== item.id}>
-        {(['domain', 'url'].includes(item.target_type)) && <ManualDnsLookup key={`dns-${item.id}`} domain={item.target}
-          targetType={item.target_type === 'url' ? 'url' : 'domain'} caseId={item.id} onSettled={() => {
-            for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
-              void queryClient.invalidateQueries({ queryKey: key })
-            }
-          }}/>}
-        {['ip', 'asn'].includes(item.target_type) && <LocalCaseReview key={`routing-${item.id}`} targetType={item.target_type}
-          caseId={item.id} action="routing" onSaved={() => {
-            for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
-              void queryClient.invalidateQueries({ queryKey: key })
-            }
-          }}/>}
-        <LocalCaseReview key={`review-${item.id}`} targetType={item.target_type} caseId={item.id}
-          onSaved={() => { void queryClient.invalidateQueries({ queryKey: ['investigation', id] }) }}/>
+      <div id="local-run-panel" hidden={!revealLocalRun}>
+        <EmbeddedInvestigation key={item.id} caseId={item.id} target={item.target}
+          targetType={item.target_type} autoStartError={autoStartError} onViewEvidence={() => setActiveTab('evidence')} />
       </div>
     )}
+    {!localAndroid && autoStartError && <p className="form-error" role="alert">{autoStartError}</p>}
     {bundleExportError && <div className="error-message" role="alert">{bundleExportError}</div>}
 
     {canRunInvestigation && item.ai_mode === 'ai_only' && (
@@ -1303,8 +1294,8 @@ export function WorkspacePage() {
 
         <div className="right-stack">
           <Card>
-            <div className="card-heading"><div><h2>Adaptive planner queue ({tasks.length})</h2><p>Prioritized durable task queue & per-module launcher</p></div><Activity size={17} className="muted-icon"/></div>
-            {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).length > 0 && (
+            <div className="card-heading"><div><h2>{localAndroid ? 'Local run history' : `Adaptive planner queue (${tasks.length})`}</h2><p>{localAndroid ? 'Recorded results from the embedded worker' : 'Prioritized durable task queue & per-module launcher'}</p></div><Activity size={17} className="muted-icon"/></div>
+            {!localAndroid && (modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).length > 0 && (
               <div className="module-runner-pills">
                 {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).map((m) => (
                   <button key={m.id} className="pivot-btn" disabled={!canRunInvestigation || running || runModule.isPending} title={`Run ${m.name}`} onClick={() => runModule.mutate(m.id)}><Play size={10}/> {m.id}</button>
@@ -1316,7 +1307,7 @@ export function WorkspacePage() {
                 <div className="run-main"><b>{t.module_id}</b><small>Hop {t.hop_depth} · Prio {t.priority} · {t.target_value}</small>{t.reason && <small>{t.reason}</small>}{t.error_message && <small className="run-error">{t.error_message}</small>}</div>
                 <Badge className={statusClass[t.status] || ''}>{t.status}</Badge>
               </div>
-            ))}</div> : (data.module_runs.length ? <div className="run-list">{data.module_runs.map((mrun) => <div className="run-item" key={mrun.id}><div className="run-main"><b>{mrun.module_id}</b><small>{mrun.found_count} records</small></div><Badge className={statusClass[mrun.status] || ''}>{mrun.status}</Badge></div>)}</div> : <div className="empty-inline">No tasks queued yet.</div>)}
+            ))}</div> : (data.module_runs.length ? <div className="run-list">{data.module_runs.map((mrun) => <div className="run-item" key={mrun.id}><div className="run-main"><b>{mrun.module_id}</b><small>{mrun.found_count} records</small></div><Badge className={statusClass[mrun.status] || ''}>{mrun.status}</Badge></div>)}</div> : <div className="empty-inline">{localAndroid ? 'No local run recorded yet.' : 'No tasks queued yet.'}</div>)}
           </Card>
 
           <Card>

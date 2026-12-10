@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { initConnectivityAndPwa, probeBackendHealth, useConnectivity, workspaceStatusLabel } from '../lib/connectivity'
+import { EmbeddedInvestigation } from '../components/EmbeddedInvestigation'
 import { LocalCaseReview } from '../components/LocalCaseReview'
 import { ManualDnsLookup } from '../components/ManualDnsLookup'
 import { ensureAndroidLocalBackend, ensureDesktopLocalBackend, platformFetch, saveNativeRefreshToken, loadNativeRefreshToken, setServerConfig } from '../lib/platform'
@@ -179,6 +180,46 @@ describe('independent runtime status and scope', () => {
     expect(onSaved).toHaveBeenCalledOnce()
     expect(nativeFetch).toHaveBeenCalledTimes(2)
     expect(new Headers(nativeFetch.mock.calls[1][1].headers).get('X-Argus-Local-Key')).toBe(key)
+  })
+
+  it('starts a durable embedded job and opens its real evidence when the worker finishes', async () => {
+    installAndroid('online')
+    await ensureAndroidLocalBackend()
+    useConnectivity.getState().setNetworkStatus('online')
+    useConnectivity.getState().setBackendStatus('ready')
+    let queued = false
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/runtime/worker')) {
+        return response({ worker: 'ready', database: 'ready', counts: {}, public_targets: ['domain'] })
+      }
+      expect(url).toBe(`${local}/api/v1/runtime/cases/19/job`)
+      expect(new Headers(init?.headers).get('X-Argus-Local-Key')).toBe(key)
+      if (init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ include_public_sources: true })
+        queued = true
+        return response({ status: 'queued', reason: 'waiting_for_worker', completed_steps: 0, total_steps: 2,
+          saved_steps: 0, step: 'Local case review', can_cancel: true }, 202)
+      }
+      return response(queued
+        ? { status: 'completed', reason: '', completed_steps: 2, total_steps: 2, saved_steps: 2, can_cancel: false }
+        : { status: 'created', reason: 'not_started', total_steps: 0, completed_steps: 0, saved_steps: 0, can_cancel: false })
+    })
+    vi.stubGlobal('CapacitorWebFetch', fetch)
+    const openEvidence = vi.fn()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}>
+      <EmbeddedInvestigation caseId={19} targetType="domain" target="example.com" onViewEvidence={openEvidence} />
+    </QueryClientProvider>)
+    const button = screen.getByRole('button', { name: 'Start investigation' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(screen.getByRole('checkbox', { name: /include public lookup/i }))
+    fireEvent.click(button)
+    expect(await screen.findByText('Queued')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel run' })).toBeEnabled()
+    const saved = await screen.findByRole('button', { name: 'View saved evidence' }, { timeout: 3500 })
+    expect(screen.getByText('Completed')).toBeInTheDocument()
+    fireEvent.click(saved)
+    expect(openEvidence).toHaveBeenCalledOnce()
   })
 
 })

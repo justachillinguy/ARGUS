@@ -1,0 +1,81 @@
+"""Run with PYTHONPATH=backend python backend/tests/smoke_embedded_job_host.py.
+
+Exercises the real embedded entry point, HTTP/auth, SQLite, worker and export.
+Public provider calls use deterministic fixtures. This is not a native APK test.
+"""
+from tempfile import TemporaryDirectory
+import json
+from time import monotonic, sleep
+
+import requests
+
+import android_entry
+
+session = requests.Session()
+session.trust_env = False
+
+with TemporaryDirectory() as workspace:
+    start = json.loads(android_entry.start(workspace))
+    assert start["baseUrl"].startswith("http://127.0.0.1:")
+    headers = {"X-Argus-Local-Key": start["accessKey"]}
+    base = start["baseUrl"]
+
+    def call(method, endpoint, expected=200, **kwargs):
+        response = session.request(method, base + "/api/v1/" + endpoint, headers=headers, timeout=5, **kwargs)
+        assert response.status_code == expected, (endpoint, response.status_code)
+        return response.json()
+
+    def fixture_dns(domain, record_type):
+        assert domain == "example.com"
+        return [{"type": "A", "value": "93.184.216.34"}] if record_type == "A" else []
+
+    def settle(path):
+        deadline = monotonic() + 6
+        while monotonic() < deadline:
+            result = call("GET", path)
+            if result["status"] in {"completed", "failed", "cancelled", "partially_completed"}:
+                return result
+            sleep(0.08)
+        raise AssertionError("Queue did not reach a terminal state.")
+
+    try:
+        from app.services import android_runtime
+
+        android_runtime._query = fixture_dns
+        assert session.get(base + "/api/health", timeout=5).status_code == 403
+        assert session.get(base + "/api/health", headers=headers, timeout=5).status_code == 200
+        guest = call("POST", "auth/guest", json={"client_type": "android"})
+        headers["Authorization"] = "Bearer " + guest["access_token"]
+        worker = call("GET", "runtime/worker")
+        assert worker["worker"] == worker["database"] == "ready"
+        case = call("POST", "investigations", 201, json={"target_type": "domain", "target": "example.com", "title": "Public DNS fixture"})
+        case_id = case["id"]
+        path = f"runtime/cases/{case_id}/job"
+        assert call("GET", path)["status"] == "created"
+        assert call("POST", path, 202, json={"include_public_sources": True})["status"] == "queued"
+        job = settle(path)
+        assert job["status"] == "completed" and job["saved_steps"] == 2, job
+        saved = call("GET", f"investigations/{case_id}")
+        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns"}
+        assert any(edge["type"] == "resolves_to" for edge in saved["relationships"])
+        exported = call("GET", f"investigations/{case_id}/export")
+    finally:
+        android_entry.stop()
+
+    try:
+        start = json.loads(android_entry.start(workspace))
+        base = start["baseUrl"]
+        headers = {"X-Argus-Local-Key": start["accessKey"]}
+        refreshed = call("POST", "auth/refresh", json={"refresh_token": guest["refresh_token"], "client_type": "android"})
+        headers["Authorization"] = "Bearer " + refreshed["access_token"]
+        assert call("GET", path)["status"] == "completed"
+        assert len(call("GET", f"investigations/{case_id}")["evidence"]) == 2
+        second = call("POST", "auth/guest", json={"client_type": "android"})
+        headers["Authorization"] = "Bearer " + second["access_token"]
+        call("GET", path, 404)
+        imported = call("POST", "investigations/import", 201, json=exported)
+        assert imported
+    finally:
+        android_entry.stop()
+session.close()
+print("Host standalone smoke: guest login, fixture collection, graph and evidence, restart, isolation, export/import passed")

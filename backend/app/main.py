@@ -48,7 +48,7 @@ from app.models import (
     AITaskPrompt, AnalystAnnotation, AuditLog, AuthSession, ChangeEvent, CollectionMember, Contradiction, Entity,
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
-    InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
+    EmbeddedCaseJob, InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
     GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate, SearchFabricRun, UploadedMedia,
 )
 from app.schemas import (
@@ -134,13 +134,21 @@ async def lifespan(_app: FastAPI):
         recovered = recover_interrupted_tasks(db)
         if recovered:
             _log.info("recovered interrupted tasks on startup", extra={"structured": {"recovered": recovered}})
+    embedded_worker = None
+    if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
+        from app.services.android_jobs import worker as embedded_worker
+        embedded_worker.start()
     _log.info("ARGUS API ready", extra={"structured": {"environment": settings.environment}})
-    yield
+    try:
+        yield
+    finally:
+        if embedded_worker is not None:
+            embedded_worker.stop()
 
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.4",
+    version="0.2.5",
     description="Adaptive, evidence-bound OSINT intelligence platform",
     docs_url="/docs" if settings.environment != "production" else None,
     redoc_url=None,
@@ -148,7 +156,9 @@ app = FastAPI(
 )
 if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
     from app.services.android_runtime import router as android_runtime_router
+    from app.services.android_jobs import router as android_jobs_router
     app.include_router(android_runtime_router)
+    app.include_router(android_jobs_router)
 
 _LOCAL_NATIVE_CORS_ORIGINS = (
     "https://localhost",
@@ -1992,7 +2002,7 @@ def delete_investigation(investigation_id: int, db: Session = Depends(get_db), u
     for model in (
         ExtractedAttribute, IntelligenceRecord, AITaskPrompt, AnalystAnnotation, ChangeEvent,
         InvestigationSnapshot, Contradiction, Hypothesis, CollectionMember, MonitoringSchedule,
-        InvestigationSummary, InvestigationTask, InvestigationEvent, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
+        InvestigationSummary, EmbeddedCaseJob, InvestigationTask, InvestigationEvent, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
     ):
         db.query(model).filter_by(investigation_id=record.id).delete(synchronize_session=False)
     db.delete(record)
