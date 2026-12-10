@@ -54,12 +54,18 @@ try {
 > Note: The Windows installer is unsigned (Windows SmartScreen may prompt for confirmation) and the Android APK is debug-signed (``CN=Android Debug``). Built locally via ``scripts/build_windows.ps1`` and ``scripts/build_android.ps1``.
 "@
 
-  $existing = gh release view $Tag 2>$null
-  if ($LASTEXITCODE -eq 0 -and $existing) {
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  gh release view $Tag *> $null
+  $exists = ($LASTEXITCODE -eq 0)
+  $ErrorActionPreference = $prevEap
+
+  if ($exists) {
     gh release upload $Tag $WinAsset $ApkAsset $SumsFile --clobber
   } else {
     gh release create $Tag $WinAsset $ApkAsset $SumsFile --target $Target --title "ARGUS $Tag (Windows + Android)" --notes $Notes
   }
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   Remove-Item -Recurse -Force $StageDir -ErrorAction SilentlyContinue
 }
