@@ -7,6 +7,7 @@ import { api, getToken, refreshAuthSession, setToken, User } from './lib/api'
 import { initConnectivityAndPwa } from './lib/connectivity'
 import {
   ensureDesktopLocalBackend,
+  ensureAndroidLocalBackend,
   getAppFullscreenState,
   getServerConfig,
   isCapacitorNative,
@@ -123,6 +124,8 @@ export default function App() {
       const cfg = getServerConfig()
       if (isTauriRuntime() && cfg.mode === 'local') {
         await ensureDesktopLocalBackend()
+      } else if (isCapacitorNative() && cfg.mode === 'local') {
+        await ensureAndroidLocalBackend()
       }
 
       const token = getToken()
@@ -159,7 +162,7 @@ export default function App() {
     return (
       <div className="boot-screen">
         <div className="boot-error-card">
-          <ArgusLogoLockup size="lg" subtitle="DESKTOP STARTUP DIAGNOSTIC" />
+          <ArgusLogoLockup size="lg" subtitle="LOCAL WORKSPACE STARTUP" />
           <h1>Local backend did not initialize</h1>
           <p>{bootError}</p>
           <div className="row-actions">

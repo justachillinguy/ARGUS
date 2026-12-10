@@ -1,3 +1,4 @@
+import { isAndroidOfflineWorkspace } from '../lib/platform'
 import { FormEvent, Fragment, lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -447,16 +448,17 @@ export function WorkspacePage() {
         }}>
           <Download size={15}/> {exportingBundle ? 'Exporting...' : 'Portable export'}
         </Button>
+        {isAndroidOfflineWorkspace() && <Badge>OFFLINE WORKSPACE</Badge>}
         <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
-        {running && <>
+        {!isAndroidOfflineWorkspace() && running && <>
           <Button variant="secondary" onClick={() => pauseRun.mutate()} disabled={pauseRun.isPending}><PauseCircle size={15}/> Pause</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
-        {paused && <>
+        {!isAndroidOfflineWorkspace() && paused && <>
           <Button onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}><Play size={15}/> Resume</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
-        {!running && !paused && (
+        {!isAndroidOfflineWorkspace() && !running && !paused && (
           <Button onClick={() => run.mutate()} disabled={run.isPending}><Play size={15}/> {run.isPending ? 'Queuing...' : item.status === 'completed' || item.status === 'partially_completed' ? 'Run adaptive scan' : 'Start collection'}</Button>
         )}
         <Button
@@ -1268,7 +1270,7 @@ export function WorkspacePage() {
             {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).length > 0 && (
               <div className="module-runner-pills">
                 {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).map((m) => (
-                  <button key={m.id} className="pivot-btn" disabled={running || runModule.isPending} title={`Run ${m.name}`} onClick={() => runModule.mutate(m.id)}><Play size={10}/> {m.id}</button>
+                  <button key={m.id} className="pivot-btn" disabled={isAndroidOfflineWorkspace() || running || runModule.isPending} title={`Run ${m.name}`} onClick={() => runModule.mutate(m.id)}><Play size={10}/> {m.id}</button>
                 ))}
               </div>
             )}

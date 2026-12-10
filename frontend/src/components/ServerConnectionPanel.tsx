@@ -4,7 +4,8 @@ import {
   getApiBase,
   getPlatformKind,
   getServerConfig,
-  isLoopbackHost,
+  ensureAndroidLocalBackend,
+  hasEmbeddedAndroidBackend,
   OperatingMode,
   setServerConfig,
   testServerConnection,
@@ -23,7 +24,7 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
   const platform = getPlatformKind()
   const initial = getServerConfig()
   const [mode, setMode] = useState<OperatingMode>(initial.mode)
-  const [serverUrl, setServerUrl] = useState(initial.serverUrl || (platform === 'android' ? 'http://127.0.0.1:8000' : ''))
+  const [serverUrl, setServerUrl] = useState(initial.serverUrl)
   const [allowInsecureLan, setAllowInsecureLan] = useState(initial.allowInsecureLan)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
@@ -37,52 +38,53 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
   const runTest = async () => {
     setValidationError('')
     setSavedNotice('')
-    let target = effectiveTarget
-    if (mode === 'server' || platform === 'android') {
-      const check = validateServerUrl(serverUrl, allowInsecureLan)
-      if (!check.valid) {
-        setValidationError(check.error || 'Invalid server URL')
-        return
-      }
-      target = check.normalized
-    }
     setTesting(true)
-    const res = await testServerConnection(target)
-    setTesting(false)
-    setTestResult({ ok: res.ok, text: res.statusText })
+    try {
+      let target = effectiveTarget
+      if (mode === 'server') {
+        const check = validateServerUrl(serverUrl, allowInsecureLan)
+        if (!check.valid) {
+          setValidationError(check.error || 'Invalid server URL')
+          return
+        }
+        target = check.normalized
+      } else if (platform === 'android') {
+        if (getServerConfig().mode !== 'local') {
+          setValidationError('Apply Local workspace before testing the embedded backend.')
+          return
+        }
+        target = await ensureAndroidLocalBackend()
+      }
+      const res = await testServerConnection(target, mode === 'server')
+      setTestResult({ ok: res.ok, text: res.statusText })
+    } catch (error) {
+      setTestResult({ ok: false, text: error instanceof Error ? error.message : 'Backend unavailable' })
+    } finally {
+      setTesting(false)
+    }
   }
 
   const saveConfig = () => {
     setValidationError('')
     setSavedNotice('')
-    let nextMode: OperatingMode = mode
-    let normalizedUrl = serverUrl.trim()
-    if (nextMode === 'local' && platform === 'android' && !normalizedUrl) {
-      normalizedUrl = 'http://127.0.0.1:8000'
-      setServerUrl(normalizedUrl)
+    const previous = getServerConfig()
+    const normalized = mode === 'server' ? validateServerUrl(serverUrl, allowInsecureLan) : null
+    if (normalized && !normalized.valid) {
+      setValidationError(normalized.error || 'Invalid server URL')
+      return
     }
-    if (nextMode === 'server' || (platform === 'android' && normalizedUrl)) {
-      const check = validateServerUrl(normalizedUrl, allowInsecureLan)
-      if (!check.valid) {
-        setValidationError(check.error || 'Invalid server URL')
-        return
-      }
-      normalizedUrl = check.normalized
-      setServerUrl(normalizedUrl)
-      if (nextMode === 'local' && platform === 'android') {
-        try {
-          if (!isLoopbackHost(new URL(normalizedUrl).hostname)) {
-            nextMode = 'server'
-            setMode('server')
-          }
-        } catch {
-          // Keep local mode if URL parsing fails
-        }
-      }
+    const normalizedUrl = normalized?.normalized || ''
+    const changed = previous.mode !== mode || (mode === 'server' && previous.serverUrl !== normalizedUrl)
+    setServerConfig({ mode, serverUrl: normalizedUrl, allowInsecureLan })
+    if (platform === 'android' && changed) {
+      // Clear any in-memory UI/account state from the other workspace.
+      // Refresh credentials remain in separate secure-storage entries.
+      sessionStorage.removeItem('argus_session_token')
+      window.location.reload()
+      return
     }
-    setServerConfig({ mode: nextMode, serverUrl: normalizedUrl, allowInsecureLan })
     setSavedNotice(
-      nextMode === 'server'
+      mode === 'server'
         ? 'Connected server endpoint saved. Accounts and investigations belong to that backend instance.'
         : 'Local workspace mode saved.',
     )
@@ -92,26 +94,17 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
   return (
     <div className={compact ? 'server-panel server-panel-compact' : 'server-panel'}>
       <div className="server-mode-pills" role="group" aria-label="Backend operating mode">
-        <button
+        {(platform !== 'android' || hasEmbeddedAndroidBackend()) && <button
           type="button"
           className={mode === 'local' ? 'active' : ''}
           onClick={() => {
             setMode('local')
-            if (platform === 'android') {
-              try {
-                if (!serverUrl.trim() || !isLoopbackHost(new URL(serverUrl.trim()).hostname)) {
-                  setServerUrl('http://127.0.0.1:8000')
-                }
-              } catch {
-                setServerUrl('http://127.0.0.1:8000')
-              }
-            }
             setValidationError('')
             setTestResult(null)
           }}
         >
           <Laptop size={14} /> Local workspace
-        </button>
+        </button>}
         <button
           type="button"
           className={mode === 'server' ? 'active' : ''}
@@ -133,12 +126,12 @@ export function ServerConnectionPanel({ compact = false, onChanged }: Props) {
           ? (platform === 'windows'
               ? 'Starts ARGUS’s bundled local backend on 127.0.0.1 and stores investigations in your Windows application data directory.'
               : platform === 'android'
-                ? 'Connects to a local Termux or loopback ARGUS instance on this device (default 127.0.0.1:8000), or switch to Connected server for a remote host.'
+                ? 'Starts the backend bundled in this APK. Local accounts, investigations and imports work without Termux or a network. Live collection is unavailable in this workspace.'
                 : 'Uses the local or same-origin ARGUS backend. Investigations and accounts are stored in that backend’s database.')
           : 'Connects to your own ARGUS deployment or hosted backend. Accounts belong to the backend where they are registered; switching servers changes workspaces without moving local data.'}
       </p>
 
-      {(mode === 'server' || platform === 'android') && (
+      {mode === 'server' && (
         <div className="server-url-fields">
           <label>
             ARGUS backend URL

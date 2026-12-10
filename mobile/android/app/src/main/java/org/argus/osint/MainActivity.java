@@ -13,11 +13,9 @@ public class MainActivity extends BridgeActivity {
         if (uri == null) return true;
         String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
         String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
-        if ("capacitor".equals(scheme) || "file".equals(scheme) || "about".equals(scheme) || "data".equals(scheme)) {
-            return true;
-        }
-        return ("http".equals(scheme) || "https".equals(scheme))
-            && ("localhost".equals(host) || "127.0.0.1".equals(host));
+        // A navigated document must not inherit the privileged Capacitor bridge.
+        return "https".equals(scheme) && "localhost".equals(host)
+            && (uri.getPort() == -1 || uri.getPort() == 443);
     }
 
     private boolean openExternally(Uri uri) {
@@ -36,6 +34,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ArgusSecureStoragePlugin.class);
+        LocalBackendRegistration.register(this);
         super.onCreate(savedInstanceState);
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
@@ -43,7 +42,8 @@ public class MainActivity extends BridgeActivity {
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     Uri uri = request != null ? request.getUrl() : null;
                     if (uri != null && !isAppWebViewUri(uri)) {
-                        if (openExternally(uri)) return true;
+                        openExternally(uri);
+                        return true;
                     }
                     return super.shouldOverrideUrlLoading(view, request);
                 }

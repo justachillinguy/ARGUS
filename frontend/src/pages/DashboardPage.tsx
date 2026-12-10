@@ -1,3 +1,4 @@
+import { isAndroidOfflineWorkspace } from '../lib/platform'
 import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -54,7 +55,7 @@ export function DashboardPage() {
           authorization_confirmed: true,
         }),
       })
-      await api(`/api/v1/investigations/${created.id}/run`, {
+      if (!isAndroidOfflineWorkspace()) await api(`/api/v1/investigations/${created.id}/run`, {
         method: 'POST',
         body: JSON.stringify({ mode: 'standard' }),
       })
@@ -122,7 +123,7 @@ export function DashboardPage() {
           aria-label="Quick investigation target"
         />
         <Button type="submit" disabled={quickLaunch.isPending || quickTarget.trim().length < 2}>
-          <Radar size={15} /> {quickLaunch.isPending ? 'Starting...' : 'Investigate'}
+          <Radar size={15} /> {quickLaunch.isPending ? 'Creating...' : isAndroidOfflineWorkspace() ? 'Create workspace' : 'Investigate'}
         </Button>
       </form>
       {quickError && <div className="error-message">{quickError}</div>}

@@ -17,6 +17,16 @@ export type LocalBackendInfo = {
 const SERVER_CONFIG_KEY = 'argus_server_config_v1'
 let activeLocalBaseUrl = ''
 let csrfTokenMemory = ''
+let androidLocalBackend: (LocalBackendInfo & { accessKey: string }) | null = null
+
+export function hasEmbeddedAndroidBackend(): boolean {
+  return getPlatformKind() === 'android' &&
+    typeof getCapacitorPlugin<{ start?: unknown }>('ArgusLocalBackend')?.start === 'function'
+}
+
+export function isAndroidOfflineWorkspace(): boolean {
+  return hasEmbeddedAndroidBackend() && getServerConfig().mode === 'local'
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean((window as any).__TAURI_INTERNALS__?.invoke)
@@ -77,15 +87,15 @@ export function validateServerUrl(raw: string, allowInsecureLan = false): { vali
 }
 
 export function getServerConfig(): ServerConfig {
-  const platform = getPlatformKind()
-  const defaultMode: OperatingMode = 'local'
-  const defaultUrl = platform === 'android' ? 'http://127.0.0.1:8000' : ''
+  const connectedOnlyAndroid = getPlatformKind() === 'android' && !hasEmbeddedAndroidBackend()
+  const defaultMode: OperatingMode = connectedOnlyAndroid ? 'server' : 'local'
+  const defaultUrl = ''
   try {
     const raw = localStorage.getItem(SERVER_CONFIG_KEY)
     if (!raw) return { mode: defaultMode, serverUrl: defaultUrl, allowInsecureLan: false }
     const parsed = JSON.parse(raw)
     return {
-      mode: parsed?.mode === 'server' ? 'server' : 'local',
+      mode: parsed?.mode === 'server' || connectedOnlyAndroid ? 'server' : 'local',
       serverUrl: typeof parsed?.serverUrl === 'string' ? parsed.serverUrl : defaultUrl,
       allowInsecureLan: Boolean(parsed?.allowInsecureLan),
     }
@@ -115,20 +125,7 @@ export function getApiBase(): string {
   if (platform === 'windows') {
     return activeLocalBaseUrl || 'http://127.0.0.1:8000'
   }
-  if (platform === 'android') {
-    const candidate = cfg.serverUrl.trim().replace(/\/+$/, '')
-    if (candidate) {
-      try {
-        const parsed = new URL(candidate)
-        if (isLoopbackHost(parsed.hostname)) {
-          return `${parsed.origin}${parsed.pathname === '/' ? '' : parsed.pathname}`
-        }
-      } catch {
-        // Fall back to default Termux loopback endpoint
-      }
-    }
-    return 'http://127.0.0.1:8000'
-  }
+  if (platform === 'android') return cfg.mode === 'local' ? (androidLocalBackend?.baseUrl || '') : ''
   return (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 }
 
@@ -139,6 +136,29 @@ export async function ensureDesktopLocalBackend(): Promise<LocalBackendInfo | nu
     setActiveLocalBaseUrl(info.baseUrl)
   }
   return info
+}
+
+export async function ensureAndroidLocalBackend(): Promise<string> {
+  const local = getCapacitorPlugin<{ start(): Promise<LocalBackendInfo & { accessKey: string }> }>('ArgusLocalBackend')
+  if (!local) throw new Error('This APK has no embedded backend. Update ARGUS or choose Connected server.')
+  const info = await local.start()
+  if (
+    info.status !== 'ready' || !Number.isInteger(info.port) || info.port < 1024 || info.port > 65535 ||
+    info.baseUrl !== `http://127.0.0.1:${info.port}` || !/^[a-f0-9]{64}$/.test(info.accessKey)
+  ) {
+    throw new Error('Invalid response from the embedded Android backend.')
+  }
+  androidLocalBackend = info
+  return info.baseUrl
+}
+
+export function getLocalAndroidHeaders(url: string, initial?: HeadersInit): Headers | null {
+  if (!isAndroidOfflineWorkspace() || !androidLocalBackend) return null
+  if (new URL(url, androidLocalBackend.baseUrl).origin !== androidLocalBackend.baseUrl ||
+      !url.startsWith(`${androidLocalBackend.baseUrl}/api/`)) return null
+  const headers = new Headers(initial)
+  headers.set('X-Argus-Local-Key', androidLocalBackend.accessKey)
+  return headers
 }
 
 export function getCsrfToken(): string {
@@ -155,6 +175,7 @@ export function setCsrfToken(token: string | null): void {
 }
 
 function credentialKeyForServer(): string {
+  if (isAndroidOfflineWorkspace()) return 'refresh_android_local_workspace'
   const base = getApiBase() || 'same-origin'
   return `refresh_${base.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)}`
 }
@@ -269,7 +290,7 @@ export function formatConnectionError(err: unknown, targetUrl: string): Error {
   ) {
     if (getPlatformKind() === 'android' && isLoopback) {
       return new Error(
-        `Cannot reach local Termux backend at ${targetOrigin}. Start ARGUS in Termux (\`argus\`), or switch to Connected server above.`,
+        `Cannot reach the Android backend at ${targetOrigin}. Retry local startup or check the Connected server settings.`,
       )
     }
     return new Error(`Cannot reach ARGUS backend at ${targetOrigin} (${raw}).`)
@@ -298,9 +319,9 @@ const MAX_REDIRECT_HOPS = 5
 
 export async function platformFetch(
   url: string,
-  init: RequestInit & { timeoutMs?: number } = {},
+  init: RequestInit & { timeoutMs?: number; explicitServerTest?: boolean } = {},
 ): Promise<Response> {
-  const { timeoutMs, ...fetchInit } = init
+  const { timeoutMs, explicitServerTest, ...fetchInit } = init
   const platform = getPlatformKind()
   if (platform !== 'web' && /^https?:\/\//i.test(url)) {
     const cfg = getServerConfig()
@@ -308,6 +329,22 @@ export async function platformFetch(
     if (!check.valid) {
       throw new Error(check.error || 'Invalid ARGUS server URL')
     }
+  }
+
+  const localHeaders = explicitServerTest ? null : getLocalAndroidHeaders(url, fetchInit.headers)
+  if (localHeaders) {
+    // Use the unpatched WebView fetch for SSE, binary downloads and multipart.
+    // Never follow a redirect with the process capability.
+    const webFetch = ((window as any).CapacitorWebFetch || window.fetch).bind(window)
+    try {
+      return await webFetch(url, { ...fetchInit, headers: localHeaders, credentials: 'omit', redirect: 'error', targetAddressSpace: 'loopback' })
+    } catch (error) {
+      throw formatConnectionError(error, url)
+    }
+  }
+  if (isAndroidOfflineWorkspace() && !explicitServerTest) throw new Error('The embedded Android workspace is not ready.')
+  if (platform === 'android' && getServerConfig().mode === 'server' && !/^https?:\/\//i.test(url)) {
+    throw new Error('Add your ARGUS server URL in Connected server settings.')
   }
 
   const capHttp = isCapacitorNative() ? getCapacitorPlugin<any>('CapacitorHttp') : null
@@ -434,7 +471,7 @@ export async function platformFetch(
   }
 }
 
-export async function testServerConnection(targetUrl: string): Promise<{
+export async function testServerConnection(targetUrl: string, explicitServerTest = false): Promise<{
   ok: boolean
   url: string
   statusText: string
@@ -450,6 +487,7 @@ export async function testServerConnection(targetUrl: string): Promise<{
       signal: controller.signal,
       cache: 'no-store',
       timeoutMs: 7000,
+      explicitServerTest,
     })
     if (!healthRes.ok) {
       return { ok: false, url: base, statusText: `Server responded with HTTP ${healthRes.status}` }
@@ -459,6 +497,7 @@ export async function testServerConnection(targetUrl: string): Promise<{
       signal: controller.signal,
       cache: 'no-store',
       timeoutMs: 7000,
+      explicitServerTest,
     })
     const statusJson = statusRes.ok ? await statusRes.json() : {}
     return {
