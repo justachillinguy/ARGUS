@@ -16,6 +16,11 @@ SPEC.loader.exec_module(release)
 
 
 class ReleaseTest(unittest.TestCase):
+    @staticmethod
+    def android_version_code():
+        import re
+        return re.search(r"^\s*versionCode\s+(\d+)", release.read_text("mobile/android/app/build.gradle"), re.M)[1]
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -88,7 +93,7 @@ class ReleaseTest(unittest.TestCase):
         version = release.release_version()
         cert = "a" * 64
         with patch.object(release.subprocess, "check_output",
-                          return_value=f"package: name='org.argus.osint.standalone' versionCode='4' versionName='{version}'"), patch.object(
+                          return_value=f"package: name='org.argus.osint.standalone' versionCode='{self.android_version_code()}' versionName='{version}'"), patch.object(
             release.subprocess, "run", return_value=argparse.Namespace(returncode=0, stdout=
                 f"Signer #1 certificate DN: CN=Android Debug\nSigner #1 certificate SHA-256 digest: {cert}\n")
         ):
