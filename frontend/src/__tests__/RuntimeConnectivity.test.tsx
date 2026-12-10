@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { initConnectivityAndPwa, probeBackendHealth, useConnectivity, workspaceStatusLabel } from '../lib/connectivity'
+import { LocalCaseReview } from '../components/LocalCaseReview'
 import { ManualDnsLookup } from '../components/ManualDnsLookup'
 import { ensureAndroidLocalBackend, ensureDesktopLocalBackend, platformFetch, saveNativeRefreshToken, loadNativeRefreshToken, setServerConfig } from '../lib/platform'
 import { useAuth } from '../store/auth'
@@ -146,4 +147,38 @@ describe('independent runtime status and scope', () => {
     expect(onSettled).toHaveBeenCalledOnce()
     expect(nativeFetch).toHaveBeenCalledTimes(2)
   })
+  it('saves an offline hash review on the loopback backend without enabling the online routing action', async () => {
+    installAndroid('offline')
+    await ensureAndroidLocalBackend()
+    useConnectivity.getState().setNetworkStatus('offline')
+    useConnectivity.getState().setBackendStatus('ready')
+    const nativeFetch = vi.fn(async (url: string, _init: RequestInit) => {
+      if (url.endsWith('/runtime/capabilities')) {
+        return response({ capabilities: {
+          case_review: { status: 'available', targets: ['hash'], requires_internet: false },
+          public_routing: { status: 'available', targets: ['ip'], requires_internet: true },
+        }})
+      }
+      expect(url).toBe(`${local}/api/v1/runtime/cases/17/review`)
+      return response({ facts: { Bits: 256 }, case_counts: { 'Saved evidence': 0 }, limitation: 'Format only.' })
+    })
+    vi.stubGlobal('CapacitorWebFetch', nativeFetch)
+    const onSaved = vi.fn()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}>
+      <LocalCaseReview caseId={17} targetType="hash" onSaved={onSaved} />
+      <LocalCaseReview caseId={18} targetType="ip" action="routing" onSaved={onSaved} />
+    </QueryClientProvider>)
+    const button = screen.getByRole('button', { name: 'Review case data' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(screen.getByRole('checkbox', { name: /authorized to look up/i }))
+    expect(screen.getByRole('button', { name: 'Look up routing data' })).toBeDisabled()
+    fireEvent.click(button)
+    expect(await screen.findByText('256')).toBeInTheDocument()
+    expect(screen.getByText(/review saved to evidence/i)).toBeInTheDocument()
+    expect(onSaved).toHaveBeenCalledOnce()
+    expect(nativeFetch).toHaveBeenCalledTimes(2)
+    expect(new Headers(nativeFetch.mock.calls[1][1].headers).get('X-Argus-Local-Key')).toBe(key)
+  })
+
 })

@@ -1,5 +1,6 @@
 import { useWorkspaceStatusLabel } from '../lib/connectivity'
 import { useInvestigationExecutionCapability } from '../lib/runtimeCapabilities'
+import { LocalCaseReview } from '../components/LocalCaseReview'
 import { ManualDnsLookup } from '../components/ManualDnsLookup'
 import { FormEvent, Fragment, lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -335,7 +336,9 @@ export function WorkspacePage() {
   const item = data.investigation
   const localAndroid = usesEmbeddedAndroidBackend()
   const running = !localAndroid && ['running', 'pending'].includes(item.status)
-  const caseStatus = localAndroid && item.status === 'pending' ? 'Not started' : item.status.replace(/_/g, ' ')
+  const localReviewSaved = data.evidence.some((entry) => entry.module_id === 'local.case_review')
+  const caseStatus = localAndroid && item.status === 'pending'
+    ? (localReviewSaved ? 'Local review saved' : 'Not started') : item.status.replace(/_/g, ' ')
   const paused = item.status === 'paused'
   const relationships = data.relationships || []
   const contradictions = data.contradictions || []
@@ -468,10 +471,10 @@ export function WorkspacePage() {
           <Button onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}><Play size={15}/> Resume</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
-        {localAndroid && item.target_type === 'domain' && (
+        {localAndroid && (
           <Button aria-expanded={localRunCaseId === item.id} aria-controls="local-run-panel"
             onClick={() => setLocalRunCaseId(localRunCaseId === item.id ? null : item.id)}>
-            <Play size={15}/> Start collection
+            <Play size={15}/> {['domain', 'url', 'ip', 'asn'].includes(item.target_type) ? 'Start collection' : 'Run local review'}
           </Button>
         )}
         {canRunInvestigation && !running && !paused && (
@@ -496,17 +499,23 @@ export function WorkspacePage() {
         </Button>
       </div>
     </div>
-    {localAndroid && item.target_type === 'domain' && (
+    {localAndroid && (
       <div id="local-run-panel" hidden={localRunCaseId !== item.id}>
-        <ManualDnsLookup key={item.id} domain={item.target} caseId={item.id} onSettled={() => {
-          for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
-            void queryClient.invalidateQueries({ queryKey: key })
-          }
-        }}/>
+        {(['domain', 'url'].includes(item.target_type)) && <ManualDnsLookup key={`dns-${item.id}`} domain={item.target}
+          targetType={item.target_type === 'url' ? 'url' : 'domain'} caseId={item.id} onSettled={() => {
+            for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
+              void queryClient.invalidateQueries({ queryKey: key })
+            }
+          }}/>}
+        {['ip', 'asn'].includes(item.target_type) && <LocalCaseReview key={`routing-${item.id}`} targetType={item.target_type}
+          caseId={item.id} action="routing" onSaved={() => {
+            for (const key of [['investigation', id], ['investigations'], ['dashboard']]) {
+              void queryClient.invalidateQueries({ queryKey: key })
+            }
+          }}/>}
+        <LocalCaseReview key={`review-${item.id}`} targetType={item.target_type} caseId={item.id}
+          onSaved={() => { void queryClient.invalidateQueries({ queryKey: ['investigation', id] }) }}/>
       </div>
-    )}
-    {localAndroid && item.target_type !== 'domain' && (
-      <p className="muted">Local collection supports domain cases only. You can still add evidence manually here.</p>
     )}
     {bundleExportError && <div className="error-message" role="alert">{bundleExportError}</div>}
 

@@ -13,12 +13,13 @@ type DnsResult = {
   evidence_id?: number
 }
 
-export function ManualDnsLookup({ domain, caseId, onSettled }: {
+export function ManualDnsLookup({ domain, caseId, targetType = 'domain', onSettled }: {
   domain: string
   caseId: number
+  targetType?: 'domain' | 'url'
   onSettled: () => void
 }) {
-  const capability = useDomainDnsCapability('domain_case_run')
+  const capability = useDomainDnsCapability(targetType === 'url' ? 'url_case_dns' : 'domain_case_run')
   const [authorized, setAuthorized] = useState(false)
   const [result, setResult] = useState<DnsResult | null>(null)
   const [error, setError] = useState('')
@@ -46,7 +47,7 @@ export function ManualDnsLookup({ domain, caseId, onSettled }: {
     setResult(null)
     setError('')
     try {
-      const response = await api<DnsResult>(`/api/v1/runtime/domain-cases/${caseId}/run`, {
+      const response = await api<DnsResult>(`/api/v1/runtime/${targetType}-cases/${caseId}/run`, {
         method: 'POST',
         body: JSON.stringify({ authorized: true }),
         signal: controller.signal,
@@ -66,14 +67,15 @@ export function ManualDnsLookup({ domain, caseId, onSettled }: {
   return <Card className="settings-section-card">
     <div className="card-heading">
       <div>
-        <h2>Local domain investigation</h2>
-        <p>Check public A, AAAA, MX and TXT records for <strong>{domain}</strong> and save the findings to this case. Cloudflare receives the domain and record types, not your case or account information. Other collectors do not run in this mode.</p>
+        <h2>{targetType === 'url' ? 'Public DNS for this URL' : 'Local domain investigation'}</h2>
+        <p>{targetType === 'url' ? 'Check only the hostname of this URL. ARGUS does not open the URL or send its path or query.' :
+          <>Check public A, AAAA, MX and TXT records for <strong>{domain}</strong>.</>} Cloudflare receives the hostname and record types only. Results are saved in this case.</p>
       </div>
-      <Button variant="secondary" disabled={running || !authorized || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> {running ? 'Checking public DNS…' : 'Run domain check'}</Button>
+      <Button variant="secondary" disabled={running || !authorized || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> {running ? 'Checking public DNS…' : targetType === 'url' ? 'Run hostname check' : 'Run domain check'}</Button>
     </div>
     <label className="row-actions">
       <input type="checkbox" checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
-      I own this domain or am authorized to assess it.
+      {targetType === 'url' ? 'I own this hostname or am authorized to assess it.' : 'I own this domain or am authorized to assess it.'}
     </label>
     {running && <p role="status">Waiting for the DNS provider. You can reopen this case to see evidence saved by a completed request.</p>}
     {capability.status !== 'available' && <p role="status">{capability.reason}</p>}

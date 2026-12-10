@@ -44,8 +44,8 @@ android {
         applicationId (standalone ? "org.argus.osint.standalone" : "org.argus.osint")
         minSdkVersion (standalone ? 24 : rootProject.ext.minSdkVersion)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "0.2.3"
+        versionCode 6
+        versionName "0.2.4"
         resValue "string", "argus_edition_label", standalone ? "ARGUS Local" : "ARGUS"
         if (standalone) ndk { abiFilters(*localAbis) }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

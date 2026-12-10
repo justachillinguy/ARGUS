@@ -303,7 +303,7 @@ export function InvestigationsPage() {
                 </div>
                 <div className="investigation-metrics"><span><b>{item.entities_count}</b><small>ENTITIES</small></span><span><b>{item.evidence_count}</b><small>EVIDENCE</small></span></div>
                 {(item.is_hidden || item.exclude_from_correlation) && <Badge className="status-muted">Hidden · Not correlated</Badge>}
-                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{usesEmbeddedAndroidBackend() && item.status === 'pending' ? 'Not started' : item.status.replace(/_/g, ' ')}</Badge>
+                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{usesEmbeddedAndroidBackend() && item.status === 'pending' ? 'No live run' : item.status.replace(/_/g, ' ')}</Badge>
                 <div className="investigation-updated">{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</div>
                 <ArrowRight className="item-arrow" size={16}/>
               </Link>
@@ -489,20 +489,20 @@ function CreateModal({
             <option value="domain">Domain</option>
             <option value="ip">Public IP</option>
             <option value="url">Public URL</option>
-            <option value="asn">ASN (BGP Prefixes)</option>
+            <option value="asn">{canRunInvestigation ? 'ASN (BGP Prefixes)' : 'ASN'}</option>
             <option value="cert">TLS Cert Fingerprint</option>
             <option value="hash">File Hash (MD5/SHA1/SHA256)</option>
-            <option value="email">Email (Breaches + Platforms)</option>
+            <option value="email">{canRunInvestigation ? 'Email (Breaches + Platforms)' : 'Email'}</option>
             <option value="gaia">Google numeric ID (GAIA-shaped, unverified)</option>
-            <option value="username">Username (Social + Leaks)</option>
+            <option value="username">{canRunInvestigation ? 'Username (Social + Leaks)' : 'Username'}</option>
             <option value="name">Full Name / Person</option>
             <option value="organization">Organization</option>
             <option value="phone">Phone Number</option>
             <option value="crypto">Crypto Wallet</option>
-            <option value="image">Image (EXIF + GPS + Hashes)</option>
+            <option value="image">{canRunInvestigation ? 'Image (EXIF + GPS + Hashes)' : 'Image (File Properties + SHA-256)'}</option>
           </select>
         </label>
-        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={TARGET_PLACEHOLDERS[targetType]}/></label>
+        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={targetType === 'image' && !canRunInvestigation ? 'Upload an image below' : TARGET_PLACEHOLDERS[targetType]}/></label>
       </div>
       {targetType === 'domain' && /[/:@#]/.test(target) && (
         <div className="scope-note">
@@ -550,15 +550,22 @@ function CreateModal({
           {showSetupPrompt && <pre className="ai-setup-pre">{setupPromptText}</pre>}
         </div>
       )}
-      <label>Max pivot hops (0–4)
+      {canRunInvestigation && <label>Max pivot hops (0–4)
         <Input type="number" min={0} max={4} value={maxHops} onChange={(e) => setMaxHops(Number(e.target.value))}/>
-      </label>
+      </label>}
       {targetType === 'image' && <div className="image-upload-box"><label className="upload-trigger"><Upload size={15}/><span>{uploading ? 'Uploading & verifying image...' : 'Upload local image (JPEG, PNG, WebP, GIF, TIFF)'}</span><input type="file" accept="image/*" onChange={handleFile} hidden/></label>{isCapacitorNative() && <div className="row-actions" style={{marginTop: 8}}><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('camera')}><Camera size={13}/> Camera</Button><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('photos')}><ImageIcon size={13}/> Photo library</Button></div>}{uploaded && <div className="upload-preview"><AuthenticatedImage source={uploaded.target} alt={uploaded.original_name}/><div><b>{uploaded.original_name}</b><small>{uploaded.format} · {uploaded.width}×{uploaded.height} · {(uploaded.size_bytes / 1024).toFixed(1)} KB</small></div></div>}{uploadError && <div className="error-message">{uploadError}</div>}</div>}
       <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
       <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
-      {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own this email address or have explicit authorization to assess its public exposure and registered platforms.</span></label>}
+      {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>{canRunInvestigation ? 'I own this email address or have explicit authorization to assess its public exposure and registered platforms.' : 'I own this email address or have permission to include it in this case.'}</span></label>}
       {canRunInvestigation && <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>}
-      <div className="scope-note"><span>COLLECTION SCOPE</span><p>{SCOPE_DESCRIPTIONS[targetType]}</p></div>
+      <div className="scope-note"><span>COLLECTION SCOPE</span><p>{canRunInvestigation ? SCOPE_DESCRIPTIONS[targetType]
+        : targetType === 'domain' || targetType === 'url'
+          ? 'On-device case review and optional public DNS. The app does not open URLs or scan hosts.'
+          : targetType === 'ip' || targetType === 'asn'
+            ? 'On-device review and optional RIPEstat routing data. The app does not contact the target.'
+            : targetType === 'image'
+            ? 'The local engine reads the properties and SHA-256 of an image you upload. It does not identify a location or source.'
+            : 'Review the supplied target and saved evidence on-device. No external lookup runs for this target type.'}</p></div>
       {error && <div className="error-message">{error}</div>}
       <div className="modal-actions"><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" disabled={loading || uploading || (targetType === 'email' && !authorized)}>{loading ? 'Creating...' : autoRun ? 'Create & run' : 'Create workspace'}<ArrowRight size={15}/></Button></div>
     </form>
