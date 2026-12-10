@@ -105,7 +105,7 @@ Raw provider response bodies are generally not stored; normalized evidence JSON,
 Routes are currently colocated in `main.py` rather than modular routers:
 
 - `/api/health`, `/api/v1/auth/*`, `/api/v1/dashboard`, `/api/v1/modules`.
-- `/api/v1/investigations/*` for CRUD, run/pause/resume/cancel, targets, graph, timeline, evidence, hypotheses, contradictions, resolutions, annotations, AI, image/geo, reports and monitoring.
+- `/api/v1/investigations/*` for CRUD, run/pause/resume/cancel, targets, graph, map (`/map`, `/map/geocode`, `/map/summary`), timeline, evidence, hypotheses, contradictions, resolutions, annotations, AI, image/geo, reports and monitoring.
 - `/api/v1/entities`, `/api/v1/search*`, `/api/v1/collections*`, `/api/v1/saved-searches*`.
 - `/api/v1/apps/*`, `/api/v1/dorks*` (including suggestion-only contextual query compilation), `/api/v1/usernames/variants` (bounded candidate generation only), `/api/v1/plugins*`, `/api/v1/google/oauth/*`, `/api/v1/intelligence/*`, `/api/v1/users`, `/api/v1/audit-logs`.
 
@@ -119,7 +119,7 @@ A module's configuration status is not provider health. A live health result req
 
 ## Frontend route map
 
-`App.tsx` declares routes for dashboard, investigations/detail, graph, entities, search, dorks, the bounded username workbench, intelligence, analyst, reports, modules/data sources, settings, users and audit, behind a protected layout. `UtilityPages.tsx` contains several utility routes in a shared implementation. The 38 collectors are not 38 UI workspaces; coverage is uneven and some pages are aggregated. Username workbench links are syntax-compatible candidates, not verified accounts.
+`App.tsx` declares routes for dashboard, investigations/detail, graph, map intelligence (`/map` and `/investigations/:id/map`), entities, search, dorks, the bounded username workbench, intelligence, analyst, reports, modules/data sources, settings, users and audit, behind a protected layout. `UtilityPages.tsx` contains several utility routes in a shared implementation. The 38 collectors are not 38 UI workspaces; coverage is uneven and some pages are aggregated. Username workbench links are syntax-compatible candidates, not verified accounts.
 
 ## Security and responsible collection
 

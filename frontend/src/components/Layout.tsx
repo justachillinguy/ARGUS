@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown,
-  Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, Menu, MoreHorizontal,
+  Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Menu, MoreHorizontal,
   PanelLeftClose, PanelLeftOpen, Plus, Radar, RefreshCw, Search, Settings, Shield, Terminal,
   UserPlus, Users, WifiOff,
 } from 'lucide-react'
@@ -21,6 +21,7 @@ const nav = [
   { label: 'Investigations', path: '/investigations', icon: BriefcaseBusiness },
   { label: 'Intelligence engine', path: '/intelligence', icon: Binary },
   { label: 'Intelligence graph', path: '/graph', icon: GitFork },
+  { label: 'Map intelligence', path: '/map', icon: MapPin },
   { label: 'Entity explorer', path: '/entities', icon: Globe2 },
   { label: 'Search center', path: '/search', icon: Search },
   { label: 'Search Fabric', path: '/search-fabric', icon: Globe2 },

@@ -2,62 +2,79 @@
 
 ## Before running
 
-1. Download the repository ZIP (named `ARGUS_OSINT.zip` below) to Android's Downloads folder.
-2. Open Termux (use a current Termux build from a trusted source) and install required packages:
+1. Open Termux (use a current Termux build from a trusted F-Droid/GitHub release) and install required system packages — **using Termux's native `python-cryptography` package** so pip never has to compile Rust/C cryptography extensions from source:
 
 ```bash
-pkg install -y python nodejs-lts rust clang make pkg-config libffi openssl unzip
-termux-setup-storage
-mkdir -p ~/argus-source
-unzip -o ~/storage/downloads/ARGUS_OSINT.zip -d ~/argus-source
+pkg install -y python python-cryptography nodejs-lts git unzip
 ```
 
-3. Change into the extracted repository root — the directory containing `install.sh` (the ZIP may add a repository-name subdirectory), then run:
+*(You do **not** need `pkg upgrade` or `rust`/`clang` just to install `cryptography` on Termux; `install.sh` automatically checks for `python-cryptography` and installs it via `pkg install -y python-cryptography` if missing.)*
+
+2. Clone the repository (or extract the ZIP to `~/argus-source`):
 
 ```bash
-cd ~/argus-source/<extracted-repository-directory>
+git clone https://github.com/justachillinguy/ARGUS.git
+cd ARGUS
 bash install.sh
 argus
 ```
 
-Replace the placeholder directory with the actual folder shown by `ls ~/argus-source`; do not type the angle brackets.
+## What `install.sh` does on Termux
 
-Run the installer from the extracted repository root. It copies the project to `~/.argus`, builds the React frontend, installs Python dependencies in a virtual environment, and adds the `argus` command to Termux's executable path. It leaves local data and `.env` in place when updating an existing installation.
+1. `[ARGUS] Detecting Termux...` — detects Android Termux via `TERMUX_VERSION` / `$PREFIX`.
+2. `[ARGUS] Checking native dependencies...` — ensures `python`, `node`, `npm`, and native `python-cryptography` (`>=50.0.0,<52.0`, matching Termux's `51.0.1` package) are installed.
+3. `[ARGUS] Validating cryptography...` — builds or safely repairs `~/.argus/backend/.venv` with `--system-site-packages` (so the virtualenv uses Termux's native `python-cryptography`), verifies `cryptography.fernet.Fernet` inside `.venv`, and reconciles Python dependencies without compiling `cryptography` from source.
+4. `[ARGUS] Checking environment configuration...` — creates a fresh local configuration (`ENVIRONMENT=development`, `TRUSTED_HOSTS=127.0.0.1,localhost`, loopback `CORS_ORIGINS`, `ARGUS_BOOTSTRAP_DEFAULT_ADMIN=true`) or **safely migrates legacy Termux `.env` files** (creating a timestamped `.env.bak.*` backup while preserving `SECRET_KEY`, `DATABASE_URL`, provider credentials, and user data). Genuine remote/custom production deployments are never downgraded.
+5. `[ARGUS] Building frontend...` — installs frontend packages, runs `termux-fix-shebang` on `node_modules/.bin/*`, and builds `frontend/dist`.
+6. `[ARGUS] Installation verified successfully.` — validates `Settings`, `app.main`, `Fernet`, and SQLite schema readiness.
 
-On a new empty database the installer enables a **local-only captive bootstrap account**: sign in as `argus@localhost` with initial password `argus`, then immediately set a new password when prompted. Do not expose this setup to other devices or the public Internet. The bootstrap is disabled for production Docker configuration.
+## Permanent fix for `Production requires an explicit trusted_hosts allowlist`
 
-Open this address in Android Chrome or another browser:
+Older ARGUS Termux installations wrote `ENVIRONMENT=production` with loopback `CORS_ORIGINS` and no `TRUSTED_HOSTS`, causing upgrades to fail at startup with `ValidationError: Production requires an explicit trusted_hosts allowlist`.
+
+- Fresh Termux installs now configure `ENVIRONMENT=development` and `TRUSTED_HOSTS=127.0.0.1,localhost`.
+- Existing Termux installs are automatically migrated with a backup of `.env` by `bash install.sh`, `argus repair`, or `argus start` preflight checks whenever the `.env` matches a local SQLite/loopback Termux profile.
+- Genuine remote production deployments (non-loopback hosts, HTTPS origins, or PostgreSQL) remain strictly validated and are never silently weakened.
+
+## Opening ARGUS
+
+On a new empty database the installer enables a **local-only captive bootstrap account**: sign in as `argus@localhost` (or username `argus`) with initial password `argus`, then immediately set a new password when prompted. Do not expose this local setup to other devices or the public Internet.
+
+Open in Android Chrome or another browser on your device:
 
 ```text
 http://127.0.0.1:8000
 ```
 
-The first sign-in requires a password change. Registration is then closed because the administrator account already exists.
-
 ## Commands
 
 ```bash
-argus          # start ARGUS (default command)
+argus          # start ARGUS on 127.0.0.1:8000 (default command)
 argus status   # check whether the API is responding
 argus stop     # stop the local service
 argus restart  # restart the service
 argus logs     # follow the application log
+argus doctor   # diagnose Python, venv, cryptography, .env, DB, frontend, and port
+argus repair   # safely migrate legacy local Termux .env (creates timestamped backup)
 argus help     # show commands
 ```
+
+## Upgrading an existing installation
+
+Run `bash install.sh` from the updated repository directory. Your SQLite database (`~/.argus/backend/data/argus.db`), uploaded media (`~/.argus/backend/data/uploads/`), `SECRET_KEY`, provider credentials, and logs are preserved; legacy `.env` files are backed up and migrated automatically, and any older Termux `.venv` created without `--system-site-packages` is safely rebuilt without touching your database or `.env`.
 
 ## Data and configuration locations
 
 - Application source: `~/.argus/`
 - SQLite database: `~/.argus/backend/data/argus.db`
-- Backend environment: `~/.argus/backend/.env`
+- Backend environment: `~/.argus/backend/.env` (backups: `~/.argus/backend/.env.bak.*`)
 - Service log: `~/.argus/logs/argus.log`
 - PID file: `~/.argus/run/argus.pid`
 
-Back up the database file and `.env` separately. Keep the `.env` private because it contains the signing secret and may contain provider API keys.
+Back up the database file and `.env` separately. Keep `.env` private because it contains the signing secret and any provider API keys.
 
 ## Termux notes
 
 - Keep Termux running while using ARGUS; Android may suspend or terminate background processes under battery optimization.
 - The service binds to `127.0.0.1` by default and is not reachable by other devices on your network.
-- The initial npm/Python installation needs an internet connection and may use substantial storage for the frontend dependencies.
-- If a package fails to compile on your device, capture the complete error with `argus logs` or rerun the failing package command. Do not run ARGUS as root.
+- Run `argus doctor` if ARGUS ever fails to start; it prints concise `[OK]`/`[WARN]`/`[FAIL]` diagnostics and exact fix commands instead of raw tracebacks. Do not run ARGUS as root.

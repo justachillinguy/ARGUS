@@ -357,3 +357,8 @@ class Image2LocationRequest(BaseModel):
     run_external_lookups: bool = True
     save_hypotheses: bool = False
     enrich_urls: bool = False
+
+
+class MapGeocodeRequest(BaseModel):
+    max_lookups: int = Field(default=5, ge=1, le=10)
+    provider: str = Field(default="", max_length=32)

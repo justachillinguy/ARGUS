@@ -230,6 +230,237 @@ export type InvestigationDetail = {
 }
 export type UploadedImage = { target: string; filename: string; original_name: string; format: string; width: number; height: number; size_bytes: number }
 
+export type GeoObservation = {
+  observation_id: string
+  investigation_id: number
+  entity_id: number | null
+  entity_scope_key: string
+  entity_label: string
+  entity_type: string
+  evidence_id: number | null
+  module_id: string
+  source_name: string
+  source_url: string
+  lat: number | null
+  lon: number | null
+  geocoded_from_cache?: boolean
+  country: string
+  country_code: string
+  region: string
+  city: string
+  location_description: string
+  precision_level: string
+  accuracy_radius_m: number | null
+  source_reliability: number
+  verification_status: string
+  evidence_confidence: number
+  is_direct: boolean
+  location_role: string
+  location_role_label: string
+  source_independence_group: string
+  observation_timestamp: string | null
+  collection_timestamp: string | null
+  freshness_status: string
+  historical_validity_period: { start?: string; end?: string; is_historical?: boolean } | null
+  is_historical: boolean
+  is_contradicted: boolean
+  contradiction_reason: string | null
+  weight_breakdown: {
+    source_reliability: number
+    precision_weight: number
+    verification_weight: number
+    entity_link_weight: number
+    temporal_weight: number
+    evidence_weight: number
+  }
+}
+
+export type MapArea = {
+  area_id: string
+  area_key: string
+  label: string
+  country: string
+  country_code: string
+  region: string
+  city: string
+  lat: number | null
+  lon: number | null
+  precision_level: string
+  accuracy_radius_m: number | null
+  support_score: number
+  confidence_level: 'weak' | 'moderate' | 'strong' | 'very_strong'
+  confidence_label: string
+  independent_source_count: number
+  total_observation_count: number
+  collapsed_duplicate_count: number
+  contradiction_count: number
+  has_contradiction: boolean
+  is_historical_only: boolean
+  location_roles: string[]
+  entities: { entity_id: number; label: string; type: string }[]
+  supporting_source_groups: string[]
+  observations: GeoObservation[]
+  contradicting_observations: {
+    observation_id: string
+    location_description: string
+    source_name: string
+    evidence_id: number | null
+    evidence_weight: number
+  }[]
+  score_explanation: string
+  score_breakdown: {
+    raw_support: number
+    contradiction_penalty: number
+    final_score: number
+    independent_source_count: number
+    collapsed_duplicates: number
+  }
+  first_seen: string | null
+  last_seen: string | null
+}
+
+export type AdminCluster = {
+  cluster_id: string
+  level: 'country' | 'region' | 'city'
+  label: string
+  lat: number
+  lon: number
+  area_count: number
+  area_ids: string[]
+  independent_source_count: number
+  support_score: number
+  confidence_level: 'weak' | 'moderate' | 'strong' | 'very_strong'
+  confidence_label: string
+  has_contradiction: boolean
+}
+
+export type HeatmapPoint = {
+  area_id: string
+  label: string
+  lat: number
+  lon: number
+  intensity: number
+  independent_sources: number
+  support_score: number
+}
+
+export type TelecomContextItem = {
+  evidence_id: number | null
+  entity_id: number | null
+  phone: string
+  country_code: number | null
+  region_code: string
+  numbering_region: string
+  timezones: string[]
+  is_map_marker: boolean
+  limitation: string
+}
+
+export type MapIntelligenceResponse = {
+  investigation: { id: number; public_id: string; title: string; target: string; target_type: string }
+  score_methodology_note: string
+  summary_metrics: {
+    total_observations: number
+    mapped_observations: number
+    unique_areas: number
+    mapped_areas: number
+    independent_sources: number
+    strongest_location: {
+      area_id: string
+      label: string
+      support_score: number
+      confidence_level: string
+      confidence_label: string
+      lat: number | null
+      lon: number | null
+    } | null
+    average_support_score: number
+    contradictory_observations: number
+    unmapped_findings_count: number
+    telecom_context_count: number
+    collapsed_duplicates_count: number
+  }
+  areas: MapArea[]
+  clusters: { countries: AdminCluster[]; regions: AdminCluster[]; cities: AdminCluster[] }
+  heatmap_points: HeatmapPoint[]
+  observations: GeoObservation[]
+  unmapped_findings: GeoObservation[]
+  telecom_context: TelecomContextItem[]
+  timeline: {
+    events: {
+      observation_id: string
+      timestamp: string
+      location_description: string
+      country: string
+      city: string
+      lat: number | null
+      lon: number | null
+      source_name: string
+      location_role: string
+      precision_level: string
+      is_historical: boolean
+      is_contradicted: boolean
+      evidence_id: number | null
+      entity_id: number | null
+    }[]
+    shifts: {
+      entity_id: number | null
+      from_location: string
+      from_timestamp: string
+      to_location: string
+      to_timestamp: string
+      historical_to_recent: boolean
+      note: string
+    }[]
+    historical_count: number
+    recent_count: number
+  }
+  intelligence_summary: {
+    title: string
+    hypothesis_notice: string
+    narrative: string
+    strongest_regions: {
+      area_id: string
+      label: string
+      support_score: number
+      confidence_label: string
+      independent_sources: number
+      supporting_source_groups: string[]
+      relevance: string
+      mapped: boolean
+    }[]
+    approximate_observations_count: number
+    approximate_observations: {
+      observation_id: string
+      location_description: string
+      location_role: string
+      precision_level: string
+      source_name: string
+    }[]
+    contradictions_count: number
+    contradictions: {
+      area_label: string
+      support_score: number
+      conflicting_observations: { observation_id: string; location_description: string; source_name: string }[]
+    }[]
+    temporal_shifts_count: number
+    next_verification_steps: string[]
+  }
+  available_filters: {
+    sources: string[]
+    entities: { id: number; label: string; type: string }[]
+    precision_levels: string[]
+    location_roles: string[]
+  }
+  map_config: {
+    tile_url: string
+    tile_attribution: string
+    tile_max_zoom: number
+    geocoding_provider: string
+    requires_paid_api_key: boolean
+  }
+}
+
 const TOKEN_KEY = 'argus_session_token'
 let accessTokenMemory: string | null = null
 let refreshInFlight: Promise<AuthSessionResponse | null> | null = null

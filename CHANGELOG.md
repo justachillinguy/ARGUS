@@ -2,6 +2,20 @@
 
 All notable changes to ARGUS. Dates are ISO-8601.
 
+## [Unreleased] — 2026-12-09
+
+### Fixed — Termux reliability & native cryptography
+* **Permanent `trusted_hosts` startup fix:** Added `backend/app/core/env_migration.py` to detect legacy local Termux `.env` files (`ENVIRONMENT=production` with SQLite + loopback settings) and safely migrate them (with timestamped `.env.bak.*` backups) to `ENVIRONMENT=development` and `TRUSTED_HOSTS=127.0.0.1,localhost` while preserving `SECRET_KEY`, `DATABASE_URL`, provider keys, and databases. Genuine remote production configurations are strictly preserved and never downgraded.
+* **Actionable startup errors & CLI diagnostics:** Added readable configuration validation formatting in `backend/app/core/config.py`, plus `argus doctor` (10-point runtime/dependency/crypto/env/DB/port check) and `argus repair` in `argus_cli.py`.
+* **Native Termux cryptography:** Updated `backend/requirements.txt` to `cryptography>=50.0.0,<52.0` to accept Termux's native `python-cryptography` (`51.0.1`). Upgraded `install.sh` to detect Termux, install/verify `python-cryptography` via `pkg`, build/repair `.venv` with `--system-site-packages`, exclude `cryptography` from Termux `pip install` to prevent source compilation, verify `Fernet` inside `.venv`, and emit clear step-by-step progress output.
+
+### Added — ARGUS Map Intelligence (GeoINT)
+* **Unified geographic intelligence service (`backend/app/services/map_intelligence.py`):** Extracts geographic observations from existing immutable `Evidence`, `Entity`, `IntelligenceRecord`/`ExtractedAttribute`, and `Hypothesis` records without inventing coordinates for unresolved places and while isolating phone numbering-plan context (`phone.intel`) from map markers.
+* **Evidence-based corroboration engine:** Computes a heuristic `0–100` Geographic Evidence Support Score (`evidence_weight = source_reliability × precision_weight × verification_weight × entity_link_weight × temporal_weight`) grouped by independent source families (collapsing duplicates), with diminishing returns, explicit contradiction penalties, temporal shift detection, and entity isolation.
+* **Owner-scoped Map APIs:** Added `GET /api/v1/investigations/{id}/map`, `POST /api/v1/investigations/{id}/map/geocode` (bounded, rate-limited, `ProviderCache`-backed Nominatim), and `POST /api/v1/investigations/{id}/map/summary`.
+* **Interactive Leaflet Map Intelligence workspace:** Added `/map`, `/investigations/:id/map`, and the Workspace `Map Intelligence` tab (`ArgusWorldMap.tsx`, `MapIntelligenceWorkspace.tsx`, `MapPage.tsx`) featuring configurable OSM tiles, bundled Natural Earth 110m GeoJSON boundaries, Canvas heatmap, zoom-dependent admin/precision-aware clustering, confidence/source/entity/precision/verification/role/timeline filters, detailed location provenance inspector with direct links to original evidence, unmapped findings, and separate telecom context.
+* **Tests & Docs:** Added `backend/tests/test_termux_reliability.py`, `backend/tests/test_map_intelligence.py`, `frontend/src/__tests__/MapIntelligence.test.tsx`, and `docs/MAP_INTELLIGENCE.md`; updated `docs/TERMUX.md`, `README.md`, `docs/FEATURE_INVENTORY.md`, `docs/ARCHITECTURE.md`, `DEVELOPMENT_STATUS.md`, and `THIRD_PARTY_NOTICES.md`.
+
 ## [Unreleased] — 2026-12-08
 
 ### Added & Changed
