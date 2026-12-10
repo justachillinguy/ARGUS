@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -146,12 +147,17 @@ def test_argus_cli_doctor_and_repair_preserve_database(tmp_path: Path):
 
     # Create symlink to repo backend/app so doctor runs against isolated home
     (home / "backend" / "app").symlink_to(repo_root / "backend" / "app")
-    venv_bin = home / "backend" / ".venv" / "bin"
+    venv_bin = home / "backend" / ".venv" / ("Scripts" if os.name == "nt" else "bin")
     venv_bin.mkdir(parents=True)
-    (venv_bin / "python").symlink_to(sys.executable)
-    (home / "backend" / ".venv" / "pyvenv.cfg").write_text("include-system-site-packages = true\n", encoding="utf-8")
+    (venv_bin / ("python.exe" if os.name == "nt" else "python")).symlink_to(sys.executable)
+    (home / "backend" / ".venv" / "pyvenv.cfg").write_text(
+        f"home = {Path(sys.executable).parent}\ninclude-system-site-packages = true\n",
+        encoding="utf-8",
+    )
 
-    env_vars = {"ARGUS_HOME": str(home), "PATH": "/data/data/com.termux/files/usr/bin:/usr/bin:/bin"}
+    env_vars = {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP")}
+    env_vars["ARGUS_HOME"] = str(home)
+    env_vars["PATH"] = "/data/data/com.termux/files/usr/bin:/usr/bin:/bin"
     proc_rep = subprocess.run([sys.executable, str(cli), "repair"], capture_output=True, text=True, env=env_vars)
     assert proc_rep.returncode == 0, proc_rep.stderr
     assert db_file.read_bytes() == b"SQLite-placeholder-preserve-me"

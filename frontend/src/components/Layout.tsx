@@ -2,14 +2,19 @@ import { ReactNode, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown,
-  FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Menu, PanelLeftClose,
-  PanelLeftOpen, Plus, Radar, Search, Settings, Shield, Terminal, Users,
+  Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Menu, MoreHorizontal,
+  PanelLeftClose, PanelLeftOpen, Plus, Radar, RefreshCw, Search, Settings, Shield, Terminal,
+  UserPlus, Users, WifiOff,
 } from 'lucide-react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/auth'
-import { api, Investigation, setToken } from '../lib/api'
+import { api, downloadInvestigationBundle, Investigation, logoutSession } from '../lib/api'
+import { applyPwaUpdate, useConnectivity } from '../lib/connectivity'
+import { getPlatformKind, getServerConfig } from '../lib/platform'
 import { ArgusEyeMark, ArgusLogoLockup } from './ArgusBrand'
 import { Badge } from './ui/Badge'
+import { Button } from './ui/Button'
+import { GuestConversionModal } from './GuestConversionModal'
 
 const nav = [
   { label: 'Overview', path: '/', icon: LayoutDashboard },
@@ -39,11 +44,19 @@ export function Layout({ children }: { children: ReactNode }) {
   const clear = useAuth((state) => state.clear)
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const connectivity = useConnectivity((s) => s.status)
+  const connectivityDetail = useConnectivity((s) => s.detail)
+  const updateAvailable = useConnectivity((s) => s.updateAvailable)
+  const installPromptEvent = useConnectivity((s) => s.installPromptEvent)
+  const setInstallPromptEvent = useConnectivity((s) => s.setInstallPromptEvent)
+
   const activeRouteLabel = useMemo(() => {
     const found = [...nav, ...systemNav].find((item) => item.path === '/' ? pathname === '/' : pathname.startsWith(item.path))
     return found?.label || 'Workspace detail'
   }, [pathname])
+
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [showConvertModal, setShowConvertModal] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('argus_sidebar_collapsed') === '1' } catch { return false }
   })
@@ -90,17 +103,34 @@ export function Layout({ children }: { children: ReactNode }) {
   const alertCount = (dash?.unresolved_contradictions || 0) + (dash?.pending_resolutions || 0) + (dash?.recent_failed_runs?.length || 0)
   const registeredCount = dash?.source_summary?.registered_collectors ?? 38
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
+  const serverCfg = getServerConfig()
+  const platform = getPlatformKind()
+  const isRemote = serverCfg.mode === 'server'
+  const isGuest = Boolean(user?.is_guest)
+
+  const guestDaysLeft = useMemo(() => {
+    if (!user?.guest_expires_at) return null
+    const ms = new Date(user.guest_expires_at).getTime() - Date.now()
+    return Math.max(0, Math.ceil(ms / 86400000))
+  }, [user?.guest_expires_at])
+
   const logout = async () => {
-    try {
-      await api('/api/v1/auth/logout', { method: 'POST' })
-    } catch {
-      // Always clear local state; if offline, server-side expiry still applies.
-    } finally {
-      setToken(null)
-      clear()
-      navigate('/login')
-    }
+    await logoutSession()
+    clear()
+    navigate('/login')
   }
+
+  const triggerPwaInstall = async () => {
+    if (!installPromptEvent) return
+    await installPromptEvent.prompt()
+    setInstallPromptEvent(null)
+  }
+
+  const visibleSystemNav = useMemo(() => {
+    if (!isGuest) return systemNav
+    return systemNav.filter((item) => item.path !== '/users' && item.path !== '/audit')
+  }, [isGuest])
+
   const sidebar = <>
     <div className="brand-header-row">
       <Link to="/" className="brand" style={{ padding: 0 }} title="ARGUS Intelligence Platform" onClick={() => setMobileOpen(false)}>
@@ -127,7 +157,10 @@ export function Layout({ children }: { children: ReactNode }) {
         onClick={() => { setWorkspaceOpen((v) => !v); setNotifOpen(false) }}
       >
         <div className="workspace-symbol"><Radar size={14} /></div>
-        <div className="workspace-meta"><b>Personal workspace</b><span>{registeredCount} collectors · Local SQLite</span></div>
+        <div className="workspace-meta">
+          <b>{isGuest ? 'Guest workspace' : 'Personal workspace'}</b>
+          <span>{registeredCount} collectors · {isRemote ? 'Remote server' : 'Local node'}</span>
+        </div>
         <ChevronDown size={14} />
       </button>
       {workspaceOpen && (
@@ -177,7 +210,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </NavLink>
     ))}</nav>
     <div className="nav-label nav-label-spaced">MANAGE</div>
-    <nav aria-label="Management navigation">{systemNav.map(({ label, path, icon: Icon }) => (
+    <nav aria-label="Management navigation">{visibleSystemNav.map(({ label, path, icon: Icon }) => (
       <NavLink
         key={path}
         to={path}
@@ -189,14 +222,29 @@ export function Layout({ children }: { children: ReactNode }) {
       </NavLink>
     ))}</nav>
     <div className="sidebar-bottom">
-      <div className="system-status" title="Local node operational status">
+      <div className="system-status" title="Backend operational status">
         <span className={`status-dot ${(dash?.task_queue?.running || 0) > 0 ? '' : 'status-neutral'}`} />
-        <span>{(dash?.task_queue?.running || 0) > 0 ? `${dash.task_queue.running} task(s) running` : 'Local instance'}</span>
-        <small>LOCAL</small>
+        <span>
+          {connectivity !== 'online'
+            ? connectivity.replace('_', ' ')
+            : (dash?.task_queue?.running || 0) > 0
+              ? `${dash.task_queue.running} task(s) running`
+              : (isRemote ? 'Connected server' : 'Local instance')}
+        </span>
+        <small>{platform.toUpperCase()}</small>
       </div>
+      {isGuest && (
+        <button
+          type="button"
+          className="sidebar-guest-cta"
+          onClick={() => { setMobileOpen(false); setShowConvertModal(true) }}
+        >
+          <UserPlus size={14} /> <span>Save guest work to account</span>
+        </button>
+      )}
       <button className="user-card" onClick={logout} title={`Sign out (${user?.email || 'Analyst'})`}>
         <div className="avatar">{initials}</div>
-        <div className="user-meta"><b>{user?.display_name || 'Analyst'}</b><span>{user?.role || 'analyst'}</span></div>
+        <div className="user-meta"><b>{user?.display_name || 'Analyst'}</b><span>{isGuest ? 'guest session' : (user?.role || 'analyst')}</span></div>
         <LogOut size={15} />
       </button>
     </div>
@@ -220,6 +268,11 @@ export function Layout({ children }: { children: ReactNode }) {
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search intelligence..." aria-label="Search intelligence" />
             <kbd>↵</kbd>
           </form>
+          {installPromptEvent && (
+            <Button size="sm" variant="secondary" onClick={triggerPwaInstall} title="Install ARGUS web app">
+              Install App
+            </Button>
+          )}
           <div className="notif-wrapper">
             <button
               type="button"
@@ -276,12 +329,76 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="top-avatar" title={user?.display_name || user?.email || 'Analyst'}>{initials}</div>
         </div>
       </header>
+
+      {(connectivity !== 'online' || updateAvailable || isGuest) && (
+        <div className="status-banner-stack">
+          {connectivity !== 'online' && (
+            <div className="status-banner status-banner-warn" role="status">
+              <WifiOff size={14} />
+              <span>
+                <b>{connectivity === 'offline' ? 'Offline' : 'Server unavailable'}:</b>{' '}
+                {connectivityDetail || 'Live OSINT collectors and server sync require an active backend connection.'}
+              </span>
+            </div>
+          )}
+          {updateAvailable && (
+            <div className="status-banner status-banner-info" role="status">
+              <RefreshCw size={14} />
+              <span>A newer ARGUS web shell is ready.</span>
+              <Button size="sm" variant="secondary" onClick={applyPwaUpdate}>Reload to update</Button>
+            </div>
+          )}
+          {isGuest && (
+            <div className="status-banner status-banner-guest" role="status">
+              <span>
+                <b>Guest workspace</b>
+                {guestDaysLeft !== null ? ` · expires in ${guestDaysLeft} day(s)` : ''} · Passive OSINT active. Create an account or sign in to keep work permanently.
+              </span>
+              <div className="row-actions">
+                <Button size="sm" variant="secondary" onClick={() => void downloadInvestigationBundle()}>
+                  <Download size={12} /> Export
+                </Button>
+                <Button size="sm" onClick={() => setShowConvertModal(true)}>
+                  <UserPlus size={12} /> Save to Account
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="page-content">{children}</div>
       <footer className="footer">
-        <span>ARGUS · Local Intelligence Node</span>
+        <span>ARGUS · {isRemote ? 'Connected Server Node' : 'Local Intelligence Node'}</span>
         <span>Evidence-first OSINT · Provenance-tracked &amp; boundary-guarded</span>
-        <Link to="/settings">System configuration</Link>
+        <Link to="/settings">System &amp; device settings</Link>
       </footer>
     </main>
+
+    <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
+      <NavLink to="/" end className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
+        <LayoutDashboard size={18} />
+        <span>Overview</span>
+      </NavLink>
+      <NavLink to="/investigations" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
+        <BriefcaseBusiness size={18} />
+        <span>Cases</span>
+      </NavLink>
+      <NavLink to="/graph" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
+        <GitFork size={18} />
+        <span>Graph</span>
+      </NavLink>
+      <button
+        type="button"
+        className={`mobile-nav-item ${mobileOpen ? 'active' : ''}`}
+        aria-label="More navigation destinations"
+        onClick={() => setMobileOpen((v) => !v)}
+      >
+        <MoreHorizontal size={18} />
+        <span>More</span>
+      </button>
+    </nav>
+
+    {showConvertModal && <GuestConversionModal onClose={() => setShowConvertModal(false)} />}
   </div>
 }

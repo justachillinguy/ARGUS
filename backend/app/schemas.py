@@ -25,15 +25,43 @@ INVESTIGATION_MODES = Literal["quick", "standard", "deep", "targeted", "monitori
 AI_INTERACTION_MODES = Literal["manual", "hybrid", "ai_only"]
 
 
+CLIENT_TYPES = Literal["web", "android", "windows", "cli"]
+
+
 class RegisterRequest(BaseModel):
     email: str = Field(min_length=5, max_length=255)
     password: str = Field(min_length=12, max_length=200)
     display_name: str = Field(min_length=2, max_length=120)
+    client_type: CLIENT_TYPES = "web"
 
 
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=200)
+    client_type: CLIENT_TYPES = "web"
+
+
+class GuestSessionRequest(BaseModel):
+    client_type: CLIENT_TYPES = "web"
+
+
+class RefreshSessionRequest(BaseModel):
+    refresh_token: str = Field(default="", max_length=512)
+    client_type: CLIENT_TYPES = "web"
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: str = Field(default="", max_length=512)
+    all_sessions: bool = True
+
+
+class GuestConvertRequest(BaseModel):
+    mode: Literal["register", "login"]
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=200)
+    display_name: str = Field(default="Analyst", min_length=2, max_length=120)
+    confirm_transfer: bool = True
+    client_type: CLIENT_TYPES = "web"
 
 
 class PasswordChangeRequest(BaseModel):

@@ -1,8 +1,9 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { ArrowRight, Camera, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Image as ImageIcon, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, AIInteractionMode, downloadInvestigationBundle, Investigation, InvestigationMode, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
+import { copyTextCrossPlatform, isCapacitorNative, pickImageCrossPlatform } from '../lib/platform'
 import { AuthenticatedImage } from '../components/AuthenticatedImage'
 import { buildFullAISetupPrompt } from '../lib/aiOnboardingPrompt'
 import { Card } from '../components/ui/Card'
@@ -421,14 +422,12 @@ function CreateModal({
 
   const setupPromptText = buildFullAISetupPrompt({ target, targetType })
   const copySetupPrompt = () => {
-    navigator.clipboard?.writeText(setupPromptText)
+    void copyTextCrossPlatform(setupPromptText)
     setCopiedSetup(true)
     setTimeout(() => setCopiedSetup(false), 1600)
   }
 
-  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+  const uploadSelectedFile = async (file: File) => {
     setUploading(true)
     setUploadError('')
     try {
@@ -440,6 +439,22 @@ function CreateModal({
       setUploadError(err.message || 'Image upload failed')
     } finally {
       setUploading(false)
+    }
+  }
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await uploadSelectedFile(file)
+  }
+
+  const handleNativeImage = async (source: 'camera' | 'photos') => {
+    setUploadError('')
+    try {
+      const file = await pickImageCrossPlatform(source)
+      if (file) await uploadSelectedFile(file)
+    } catch (err: any) {
+      setUploadError(err?.message || 'Unable to capture or select image')
     }
   }
 
@@ -534,7 +549,7 @@ function CreateModal({
       <label>Max pivot hops (0–4)
         <Input type="number" min={0} max={4} value={maxHops} onChange={(e) => setMaxHops(Number(e.target.value))}/>
       </label>
-      {targetType === 'image' && <div className="image-upload-box"><label className="upload-trigger"><Upload size={15}/><span>{uploading ? 'Uploading & verifying image...' : 'Upload local image (JPEG, PNG, WebP, GIF, TIFF)'}</span><input type="file" accept="image/*" onChange={handleFile} hidden/></label>{uploaded && <div className="upload-preview"><AuthenticatedImage source={uploaded.target} alt={uploaded.original_name}/><div><b>{uploaded.original_name}</b><small>{uploaded.format} · {uploaded.width}×{uploaded.height} · {(uploaded.size_bytes / 1024).toFixed(1)} KB</small></div></div>}{uploadError && <div className="error-message">{uploadError}</div>}</div>}
+      {targetType === 'image' && <div className="image-upload-box"><label className="upload-trigger"><Upload size={15}/><span>{uploading ? 'Uploading & verifying image...' : 'Upload local image (JPEG, PNG, WebP, GIF, TIFF)'}</span><input type="file" accept="image/*" onChange={handleFile} hidden/></label>{isCapacitorNative() && <div className="row-actions" style={{marginTop: 8}}><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('camera')}><Camera size={13}/> Camera</Button><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('photos')}><ImageIcon size={13}/> Photo library</Button></div>}{uploaded && <div className="upload-preview"><AuthenticatedImage source={uploaded.target} alt={uploaded.original_name}/><div><b>{uploaded.original_name}</b><small>{uploaded.format} · {uploaded.width}×{uploaded.height} · {(uploaded.size_bytes / 1024).toFixed(1)} KB</small></div></div>}{uploadError && <div className="error-message">{uploadError}</div>}</div>}
       <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
       <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
       {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own this email address or have explicit authorization to assess its public exposure and registered platforms.</span></label>}

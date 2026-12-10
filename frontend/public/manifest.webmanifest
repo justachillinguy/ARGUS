@@ -1,15 +1,33 @@
 {
+  "id": "/",
   "name": "ARGUS Intelligence Platform",
   "short_name": "ARGUS",
   "description": "Evidence-first OSINT investigation platform — SEE THE CONNECTIONS. FOLLOW THE EVIDENCE.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#07080C",
   "theme_color": "#07080C",
+  "categories": ["security", "utilities", "productivity"],
   "icons": [
     { "src": "/argus-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-256.png", "sizes": "256x256", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Investigation",
+      "short_name": "Investigate",
+      "url": "/investigations?new=1",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Knowledge Graph",
+      "short_name": "Graph",
+      "url": "/graph",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

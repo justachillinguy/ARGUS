@@ -1,0 +1,26 @@
+{
+  "appId": "org.argus.osint",
+  "appName": "ARGUS",
+  "webDir": "../frontend/dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "backgroundColor": "#07080C",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_INSIDE"
+    },
+    "StatusBar": {
+      "backgroundColor": "#07080C",
+      "style": "DARK"
+    }
+  },
+  "android": {
+    "backgroundColor": "#07080C"
+  }
+}

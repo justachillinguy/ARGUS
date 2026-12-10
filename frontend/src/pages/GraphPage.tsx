@@ -168,8 +168,10 @@ function GraphCanvasInner() {
   const [nodeQuery, setNodeQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
   const [focusNeighbors, setFocusNeighbors] = useState(false)
-  const [dragLocked, setDragLocked] = useState(false)
-  const [showMinimap, setShowMinimap] = useState(true)
+  const [dragLocked, setDragLocked] = useState(() => (typeof window !== 'undefined' && window.innerWidth <= 760))
+  const [viewMode, setViewMode] = useState<'canvas' | 'list'>('canvas')
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(() => (typeof window === 'undefined' || window.innerWidth > 760))
+  const [showMinimap, setShowMinimap] = useState(() => (typeof window === 'undefined' || window.innerWidth > 760))
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<any>(null)
   const [guideEntityId, setGuideEntityId] = useState<number | null>(null)
@@ -421,6 +423,13 @@ function GraphCanvasInner() {
             <button key={mode} className={layoutMode === mode ? 'active' : ''} onClick={() => switchLayout(mode)}>{mode}</button>
           ))}
         </div>
+        <div className="layout-pills" role="group" aria-label="Graph view mode">
+          <button type="button" className={viewMode === 'canvas' ? 'active' : ''} onClick={() => setViewMode('canvas')}>Canvas</button>
+          <button type="button" className={viewMode === 'list' ? 'active' : ''} onClick={() => setViewMode('list')}>List view</button>
+        </div>
+        <Button size="sm" variant="secondary" className="mobile-only-inline" onClick={() => setMobileFiltersOpen((v) => !v)}>
+          {mobileFiltersOpen ? 'Hide filters' : 'Filters & path'}
+        </Button>
         {nodes.length > 0 && (
           <Button size="sm" variant="secondary" onClick={() => downloadSvgDrawing(nodes, edges, detail?.investigation?.title || 'investigation')}>
             <Download size={13}/> SVG
@@ -429,7 +438,7 @@ function GraphCanvasInner() {
       </div>
     </div>
 
-    {investigationId && (
+    {investigationId && mobileFiltersOpen && (
       <Card className="graph-filter-bar">
         <div className="graph-search-box">
           <Search size={14}/>
@@ -508,7 +517,43 @@ function GraphCanvasInner() {
       <Card><EmptyState icon={<GitFork size={22}/>} title="No graph data" description="Create an investigation and run collection to populate a knowledge graph."/></Card>
     ) : (
       <div className="graph-layout">
-        <Card className="graph-canvas">
+        {viewMode === 'list' ? (
+          <Card className="graph-list-view">
+            <div className="card-heading">
+              <div>
+                <h2>Compact relationship &amp; entity view</h2>
+                <p>{filteredRawNodes.length} entities · {displayEdges.length} relationship items · Tap any item to inspect provenance</p>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => setViewMode('canvas')}>Open canvas</Button>
+            </div>
+            <div className="graph-mobile-list">
+              {displayEdges.length ? displayEdges.map((edge: any) => {
+                const srcNode = nodes.find((n) => n.id === String(edge.source))
+                const tgtNode = nodes.find((n) => n.id === String(edge.target))
+                return (
+                  <button
+                    key={String(edge.id)}
+                    type="button"
+                    className="graph-list-card"
+                    onClick={() => { setSelectedEdge(edge); setSelectedNodeId(null) }}
+                  >
+                    <div className="graph-list-chain">
+                      <b>{(srcNode?.data as any)?.label || edge.source}</b>
+                      <Badge>{String(edge.label || 'link')}</Badge>
+                      <b>{(tgtNode?.data as any)?.label || edge.target}</b>
+                    </div>
+                    <small className="muted">
+                      {edge.data?.isBundle
+                        ? `${edge.data.count} records · ${edge.data.relationshipFamily}`
+                        : `${edge.data?.verificationStatus || 'observed'} · ${Math.round(Number(edge.data?.confidence || 0) * 100)}% confidence`}
+                    </small>
+                  </button>
+                )
+              }) : <div className="empty-inline">No relationships match the current filters.</div>}
+            </div>
+          </Card>
+        ) : (
+          <Card className="graph-canvas">
           <div className="graph-toolbar">
             <span><i className="status-dot"/> {nodes.length} nodes <i>·</i> {edges.length} edges {metrics ? `· density ${metrics.density}` : ''}</span>
             <div className="graph-canvas-actions">
@@ -538,6 +583,7 @@ function GraphCanvasInner() {
               panOnDrag={true}
               zoomOnPinch={true}
               zoomOnDoubleClick={false}
+              preventScrolling={!dragLocked}
               nodesDraggable={!dragLocked}
               nodesConnectable={false}
               elementsSelectable={true}
@@ -558,7 +604,8 @@ function GraphCanvasInner() {
           ) : (
             <EmptyState icon={<GitFork size={22}/>} title="Drawing is empty" description="Adjust filters or start collection in the workspace." action={<Link className="text-link" to={`/investigations/${investigationId}`}>Open investigation <ArrowLeft size={14}/></Link>}/>
           )}
-        </Card>
+          </Card>
+        )}
 
         <div className="graph-sidebar-stack">
           {selectedEdge && (

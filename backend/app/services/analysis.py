@@ -16,7 +16,7 @@ from app.services.ip_classification import classify_public_ip
 from app.services.probability import probability_assessment
 from app.models import (
     ChangeEvent, Contradiction, Entity, EntityResolution, Evidence,
-    ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation, InvestigationSummary, Relationship,
+    ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation, InvestigationSummary, Relationship, User,
 )
 
 
@@ -974,6 +974,11 @@ def _call_configured_llm(prompt: str) -> tuple[str, str] | None:
     return response["choices"][0]["message"]["content"], provider_name
 
 
+def _owner_allows_external_llm(db: Session, investigation: Investigation) -> bool:
+    owner = db.query(User).filter_by(id=investigation.owner_id).first()
+    return not (owner and owner.is_guest)
+
+
 def generate_investigation_summary(db: Session, investigation: Investigation) -> dict:
     context = build_correlated_context(db, investigation)
     generate_hypotheses(db, investigation, context)
@@ -985,12 +990,13 @@ def generate_investigation_summary(db: Session, investigation: Investigation) ->
     )
     provider = "local-correlated-analyst"
     summary_text = ""
-    try:
-        llm_out = _call_configured_llm(prompt)
-        if llm_out:
-            summary_text, provider = llm_out
-    except Exception:
-        summary_text = ""
+    if _owner_allows_external_llm(db, investigation):
+        try:
+            llm_out = _call_configured_llm(prompt)
+            if llm_out:
+                summary_text, provider = llm_out
+        except Exception:
+            summary_text = ""
 
     if not summary_text:
         summary_text = _synthesize_local_summary(context)
@@ -1178,21 +1184,22 @@ def answer_question(db: Session, investigation: Investigation, question: str) ->
         {"action": "launch_pivot", "target_type": p["target_type"], "target": p["target"], "reason": p["reason"]}
         for p in (context["correlations"].get("recommended_pivots") or [])[:4]
     ]
-    try:
-        llm_out = _call_configured_llm(prompt)
-        if llm_out:
-            content, provider_name = llm_out
-            return {
-                "answer": content,
-                "provider": provider_name,
-                "correlations": context["correlations"],
-                "hypotheses": context.get("hypotheses", []),
-                "contradictions": context.get("contradictions", []),
-                "proposed_actions": proposed_actions,
-                "evidence_refs": [f"E{item['id']}" for item in context["evidence"]],
-            }
-    except Exception:
-        pass
+    if _owner_allows_external_llm(db, investigation):
+        try:
+            llm_out = _call_configured_llm(prompt)
+            if llm_out:
+                content, provider_name = llm_out
+                return {
+                    "answer": content,
+                    "provider": provider_name,
+                    "correlations": context["correlations"],
+                    "hypotheses": context.get("hypotheses", []),
+                    "contradictions": context.get("contradictions", []),
+                    "proposed_actions": proposed_actions,
+                    "evidence_refs": [f"E{item['id']}" for item in context["evidence"]],
+                }
+        except Exception:
+            pass
     return {
         "answer": _answer_local_question(context, question),
         "provider": "local-correlated-analyst",

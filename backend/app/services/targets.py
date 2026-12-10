@@ -1,4 +1,5 @@
 import ipaddress
+import os
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -22,7 +23,11 @@ CERT_FINGERPRINT_RE = re.compile(r"^(?:sha256:)?([a-fA-F0-9]{2}(?::[a-fA-F0-9]{2
 ORG_SUFFIX_RE = re.compile(r"\b(?:inc|llc|ltd|corp|corporation|gmbh|ag|sa|plc|foundation|labs|technologies|systems|group|org|co)\b", re.IGNORECASE)
 GAIA_ID_RE = re.compile(r"^(?:gaia:)?(\d{18,22})$", re.IGNORECASE)
 
-UPLOADS_DIR = Path(__file__).resolve().parents[2] / "data" / "uploads"
+UPLOADS_DIR = (
+    Path(os.environ["ARGUS_DATA_DIR"]) / "uploads"
+    if os.environ.get("ARGUS_DATA_DIR")
+    else Path(__file__).resolve().parents[2] / "data" / "uploads"
+)
 
 
 def detect_crypto_network(value: str) -> str | None:

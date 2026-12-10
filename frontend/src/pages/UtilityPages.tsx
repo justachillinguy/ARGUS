@@ -1,14 +1,24 @@
 import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Bookmark, Database, Download, FileText, Globe2, KeyRound, Search, ShieldCheck, Sparkles, Users, Workflow } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { api, downloadReport, Entity, Investigation } from '../lib/api'
+import {
+  ArrowUpRight, Bookmark, Camera, Database, Download, FileText, Globe2, KeyRound, Laptop, LogOut,
+  Search, Server, ShieldCheck, Smartphone, Sparkles, Trash2, UserPlus, Users, Workflow,
+} from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  api, deleteGuestWorkspace, downloadInvestigationBundle, downloadReport, Entity,
+  fetchGuestSummary, Investigation, logoutSession,
+} from '../lib/api'
+import { getApiBase, getPlatformKind, getServerConfig } from '../lib/platform'
+import { useAuth } from '../store/auth'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { EmptyState } from '../components/EmptyState'
 import { PasswordChangeForm } from '../components/PasswordChangeForm'
+import { ServerConnectionPanel } from '../components/ServerConnectionPanel'
+import { GuestConversionModal } from '../components/GuestConversionModal'
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
@@ -178,11 +188,196 @@ export function ReportsPage() {
 }
 
 export function SettingsPage() {
+  const user = useAuth((s) => s.user)
+  const clear = useAuth((s) => s.clear)
+  const navigate = useNavigate()
+  const platform = getPlatformKind()
+  const [serverVersion, setServerVersion] = useState(0)
+  const [showConvert, setShowConvert] = useState(false)
+  const [exportErr, setExportErr] = useState('')
+  const [exportMsg, setExportMsg] = useState('')
+  const [deletingGuest, setDeletingGuest] = useState(false)
+
+  const serverCfg = getServerConfig()
+  const isGuest = Boolean(user?.is_guest)
+  const effectiveEndpoint = serverCfg.mode === 'server'
+    ? serverCfg.serverUrl
+    : (getApiBase() || (typeof window !== 'undefined' ? window.location.origin : 'local'))
+
+  const { data: guestSummary } = useQuery({
+    queryKey: ['guest-summary', serverVersion],
+    queryFn: fetchGuestSummary,
+    enabled: isGuest,
+  })
+
+  const handleLogout = async () => {
+    await logoutSession()
+    clear()
+    navigate('/login')
+  }
+
+  const handleExportAll = async () => {
+    setExportErr('')
+    setExportMsg('')
+    try {
+      await downloadInvestigationBundle()
+      setExportMsg('Exported all owned investigations as a checksummed JSON bundle.')
+    } catch (e) {
+      setExportErr(e instanceof Error ? e.message : 'Export failed')
+    }
+  }
+
+  const handleDeleteGuest = async () => {
+    if (!window.confirm('Permanently delete this guest workspace and all its investigations, evidence, and uploaded files? This cannot be undone.')) {
+      return
+    }
+    setDeletingGuest(true)
+    setExportErr('')
+    try {
+      await deleteGuestWorkspace()
+      clear()
+      navigate('/login')
+    } catch (e) {
+      setExportErr(e instanceof Error ? e.message : 'Could not delete guest workspace')
+    } finally {
+      setDeletingGuest(false)
+    }
+  }
+
   return <div className="page-stack">
-    <div className="page-heading"><div><div className="eyebrow">CONFIGURATION</div><h1>Settings</h1><p>Manage account security and local deployment configuration.</p></div></div>
-    <Card className="settings-password-card"><div><h2>Account password</h2><p>Use a unique password; ARGUS stores a scrypt hash and never returns it.</p></div><PasswordChangeForm /></Card>
-    <div className="settings-grid"><Card className="settings-card"><div className="settings-icon"><Database size={18}/></div><div><h3>Storage & migrations</h3><p>SQLite is the default storage engine for Termux. Automatic schema migrations and Alembic support both SQLite and PostgreSQL.</p><Badge className="status-completed">Local persistence</Badge></div></Card><Card className="settings-card"><div className="settings-icon"><KeyRound size={18}/></div><div><h3>Provider credentials</h3><p>Set integration keys in <code>backend/.env</code>. Never paste provider secrets into the frontend or commit them to source control.</p><Badge className="status-warning">Backend environment</Badge></div></Card><Card className="settings-card"><div className="settings-icon"><ShieldCheck size={18}/></div><div><h3>Authentication</h3><p>Sessions use signed bearer tokens. Fresh local installs may bootstrap `argus` / `argus` and require changing the password before other APIs can be used.</p><Badge className="status-completed">Password rotation enforced</Badge></div></Card><Card className="settings-card"><div className="settings-icon"><Workflow size={18}/></div><div><h3>Collection safety</h3><p>Passive modules only. Public IP validation, pinned-IP HTTP/TLS connections, response-size limits and isolated plugin workers protect boundaries.</p><Badge className="status-completed">Enforced</Badge></div></Card></div>
-    <Card className="settings-help"><h3>Environment configuration</h3><pre>{`# backend/.env\nARGUS_BOOTSTRAP_DEFAULT_ADMIN=true # installer only; must rotate password\nDATABASE_URL=sqlite:///./data/argus.db\nENVIRONMENT=production\n# Optional SearXNG Docker profile\nSEARXNG_URL=http://searxng:8080\nSEARXNG_ALLOW_PRIVATE_NETWORK=true`}</pre><p>Restart ARGUS after changing environment variables. The installer binds to loopback; do not expose the default credentials on a network.</p></Card>
+    <div className="page-heading">
+      <div>
+        <div className="eyebrow">DEVICE &amp; WORKSPACE CONFIGURATION</div>
+        <h1>Settings</h1>
+        <p>Manage account session security, guest workspace retention, backend server connection, and local backups.</p>
+      </div>
+      <Badge>{platform.toUpperCase()} · {serverCfg.mode === 'server' ? 'SERVER MODE' : 'LOCAL MODE'}</Badge>
+    </div>
+
+    <Card className="settings-section-card">
+      <div className="card-heading">
+        <div>
+          <h2>Account &amp; session security</h2>
+          <p>Current identity, session lifetime, and credential controls for this ARGUS backend instance.</p>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => void handleLogout()}>
+          <LogOut size={14} /> Sign out
+        </Button>
+      </div>
+      <div className="settings-kv-grid">
+        <div><span>Session type</span><b>{isGuest ? 'Anonymous Guest Session' : 'Registered Account'}</b></div>
+        <div><span>Identity</span><b className="mono">{isGuest ? 'Guest Investigator' : (user?.email || '—')}</b></div>
+        <div><span>Role</span><b>{user?.role || '—'}</b></div>
+        <div><span>Session expiry</span><b>{user?.session_expires_at ? new Date(user.session_expires_at).toLocaleString() : 'Active session'}</b></div>
+      </div>
+    </Card>
+
+    {isGuest ? (
+      <Card className="settings-section-card settings-guest-card">
+        <div className="card-heading">
+          <div>
+            <h2>Guest workspace retention</h2>
+            <p>
+              Guest data is stored on this backend instance until{' '}
+              <b>{user?.guest_expires_at ? new Date(user.guest_expires_at).toLocaleDateString() : 'expiry'}</b> and is not recoverable after deletion.
+            </p>
+          </div>
+          <Badge className="status-warning">Temporary workspace</Badge>
+        </div>
+        {guestSummary && (
+          <p className="muted">
+            Current workspace: <b>{guestSummary.investigations_count}</b> investigation(s) ·{' '}
+            <b>{guestSummary.evidence_count}</b> evidence record(s) · <b>{guestSummary.entities_count}</b> entities ·{' '}
+            <b>{guestSummary.attachments_count}</b> attachment(s).
+          </p>
+        )}
+        <div className="row-actions">
+          <Button onClick={() => setShowConvert(true)}><UserPlus size={14} /> Convert to account</Button>
+          <Button variant="secondary" onClick={() => void handleExportAll()}><Download size={14} /> Export guest workspace</Button>
+          <Button variant="danger" onClick={() => void handleDeleteGuest()} disabled={deletingGuest}>
+            <Trash2 size={14} /> {deletingGuest ? 'Deleting...' : 'Delete guest workspace'}
+          </Button>
+        </div>
+      </Card>
+    ) : (
+      <Card className="settings-password-card">
+        <div>
+          <h2>Account password</h2>
+          <p>Use a unique password (12+ characters with letters and numbers). ARGUS stores scrypt hashes and revokes old sessions upon rotation.</p>
+        </div>
+        <PasswordChangeForm />
+      </Card>
+    )}
+
+    <Card className="settings-section-card">
+      <div className="card-heading">
+        <div>
+          <h2><Server size={16} style={{ display: 'inline', verticalAlign: '-2px' }} /> Server connection &amp; operating mode</h2>
+          <p>Current endpoint: <code className="mono">{effectiveEndpoint}</code></p>
+        </div>
+        <Badge className={serverCfg.mode === 'server' ? 'status-running' : 'status-completed'}>
+          {serverCfg.mode === 'server' ? 'Connected server' : 'Local workspace'}
+        </Badge>
+      </div>
+      <ServerConnectionPanel onChanged={() => setServerVersion((v) => v + 1)} />
+    </Card>
+
+    <div className="settings-grid">
+      <Card className="settings-card">
+        <div className="settings-icon"><Database size={18}/></div>
+        <div>
+          <h3>Local storage, export &amp; backup</h3>
+          <p>
+            {platform === 'windows'
+              ? 'Desktop mode stores SQLite, media uploads, and logs inside your Windows %APPDATA%\\ARGUS directory, separate from program binaries so upgrades preserve investigations.'
+              : 'SQLite is the default storage engine (Termux & local desktop); PostgreSQL is supported for multi-user deployments.'}
+          </p>
+          <div className="row-actions" style={{ marginTop: 10 }}>
+            <Button size="sm" variant="secondary" onClick={() => void handleExportAll()}><Download size={13} /> Export JSON backup</Button>
+            <Link to="/investigations" className="text-link">Import bundle <ArrowUpRight size={12} /></Link>
+          </div>
+          {exportMsg && <div className="success-message" style={{ marginTop: 8 }}>{exportMsg}</div>}
+          {exportErr && <div className="error-message" style={{ marginTop: 8 }}>{exportErr}</div>}
+        </div>
+      </Card>
+
+      <Card className="settings-card">
+        <div className="settings-icon"><Camera size={18}/></div>
+        <div>
+          <h3>Mobile &amp; device permissions</h3>
+          <p>
+            Camera and photo library permissions are requested only when uploading an image target. ARGUS never requests contacts,
+            SMS, microphone, or background device GPS. Image geolocation inspects only EXIF/XMP metadata in user-supplied images.
+          </p>
+          <Badge className="status-completed">Least-privilege permissions</Badge>
+        </div>
+      </Card>
+
+      <Card className="settings-card">
+        <div className="settings-icon"><KeyRound size={18}/></div>
+        <div>
+          <h3>Provider credentials &amp; secrets</h3>
+          <p>Integration keys (HIBP, NVD, OTX, Google OAuth, LLM endpoints) remain exclusively on the backend in <code>backend/.env</code> and are never exposed to clients or guests.</p>
+          <Badge className="status-warning">Backend environment only</Badge>
+        </div>
+      </Card>
+
+      <Card className="settings-card">
+        <div className="settings-icon"><Laptop size={18}/></div>
+        <div>
+          <h3>About ARGUS &amp; appearance</h3>
+          <p>
+            ARGUS Intelligence Platform v0.2.0 ({platform} client). Honors OS reduced-motion preferences and maintains strict passive-OSINT boundaries.
+          </p>
+          <div className="row-actions" style={{ marginTop: 8 }}>
+            <Badge className="status-completed">Passive OSINT</Badge>
+            <Badge><Smartphone size={11} /> Cross-platform</Badge>
+          </div>
+        </div>
+      </Card>
+    </div>
+
+    {showConvert && <GuestConversionModal onClose={() => setShowConvert(false)} />}
   </div>
 }
 

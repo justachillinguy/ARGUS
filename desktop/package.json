@@ -1,0 +1,14 @@
+{
+  "name": "argus-desktop",
+  "private": true,
+  "version": "0.2.0",
+  "description": "ARGUS Windows Desktop Application (Tauri 2)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  },
+  "license": "MIT"
+}

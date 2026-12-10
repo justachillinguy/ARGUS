@@ -22,6 +22,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 from urllib.parse import quote, urlsplit
@@ -33,7 +34,8 @@ from app.collectors.safe_http import SafeFetchError, safe_http_get
 GPLAY_ID_RE = re.compile(r"/store/apps/details\?id=([A-Za-z0-9_.]+)")
 MAILTO_RE = re.compile(r"mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63})", re.I)
 PACKAGE_RE = re.compile(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+")
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "data" / "play_packages_catalog.json.gz"
+_APP_BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+CATALOG_PATH = _APP_BASE_DIR / "data" / "play_packages_catalog.json.gz"
 
 # Confidence bands. These are fixed, documented bands rather than per-call guesses.
 CONF_EXACT_PACKAGE = 0.97

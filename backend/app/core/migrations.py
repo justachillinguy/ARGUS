@@ -13,14 +13,16 @@ from app.core.database import Base
 from app.models import SchemaMigration
 
 
-MIGRATION_VERSION = "2026_12_07_007_initial_admin_media_ownership"
-MIGRATION_DESCRIPTION = "Atomic first-admin registration and owner-scoped media metadata"
+MIGRATION_VERSION = "2026_12_09_008_guest_sessions_and_auth_refresh"
+MIGRATION_DESCRIPTION = "Guest identities, retention expiry, and revocable refresh-token sessions"
 
 COLUMN_ADDITIONS: dict[str, list[tuple[str, str]]] = {
     "users": [
         ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0"),
         ("auth_token_version", "INTEGER NOT NULL DEFAULT 0"),
         ("is_initial_admin", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("is_guest", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("guest_expires_at", "DATETIME"),
     ],
     "google_oauth_states": [
         ("requested_scopes", "TEXT NOT NULL DEFAULT ''"),

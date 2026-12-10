@@ -13,7 +13,7 @@ from app.collectors.base import CollectionResult
 from app.collectors.registry import COLLECTORS, collectors_for
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
-from app.models import Entity, Investigation, InvestigationTask, ModuleRun, ProviderCache
+from app.models import Entity, Investigation, InvestigationTask, ModuleRun, ProviderCache, User
 from app.services.analysis import refresh_investigation_summary
 from app.services.contradictions import detect_contradictions
 from app.services.correlation import persist_result
@@ -209,6 +209,19 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
             if collector is None:
                 task.status = "failed"
                 task.error_message = f"Unknown module '{task.module_id}'"
+                task.finished_at = _now()
+                clear_lease(task)
+                run.status = "failed"
+                run.error_message = task.error_message
+                run.finished_at = _now()
+                db.commit()
+                failed += 1
+                continue
+
+            owner = db.query(User).filter_by(id=investigation.owner_id).first()
+            if owner and owner.is_guest and (collector.risk != "passive" or bool(collector.required_credentials)):
+                task.status = "failed"
+                task.error_message = "Skipped for guest session: active or credentialed module requires a registered account."
                 task.finished_at = _now()
                 clear_lease(task)
                 run.status = "failed"

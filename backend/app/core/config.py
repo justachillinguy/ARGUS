@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,7 +14,16 @@ class Settings(BaseSettings):
     environment: str = "development"
     secret_key: str = "change-this-before-production"
     database_url: str = "sqlite:///./data/argus.db"
-    access_token_minutes: int = 720
+    access_token_minutes: int = 30
+    refresh_token_days: int = 30
+    guest_enabled: bool = True
+    guest_session_hours: int = 24
+    guest_retention_days: int = 7
+    guest_max_investigations: int = 10
+    guest_max_tasks_per_investigation: int = 25
+    allow_public_registration: bool = False
+    auth_rate_limit_per_minute: int = 40
+    guest_create_rate_limit_per_minute: int = 15
     # Optional local installer bootstrap; the account is captive until its password is changed.
     argus_bootstrap_default_admin: bool = False
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
@@ -51,7 +61,11 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=None if os.environ.get("ARGUS_IGNORE_DOTENV") == "1" else ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     @property
     def cors_list(self) -> list[str]:

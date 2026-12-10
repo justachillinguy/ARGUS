@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
+import hmac
 import io
 import json
 import os
@@ -36,9 +37,15 @@ from app.core.config import settings
 from app.core.database import SessionLocal, engine, get_db
 from app.core.logging import configure_logging, get_logger
 from app.core.migrations import migrate_schema
-from app.core.security import create_access_token, get_current_user, hash_password, resolve_bearer_user, verify_password
+from app.core.security import (
+    CSRF_COOKIE_NAME, CSRF_HEADER_NAME, REFRESH_COOKIE_NAME,
+    client_ip_for, create_access_token, create_auth_session, decode_access_token,
+    enforce_rate_limit, ensure_utc, get_current_user, get_current_user_with_claims,
+    hash_password, hash_refresh_token, require_admin_user, require_registered_user,
+    resolve_bearer_user, revoke_user_sessions, rotate_auth_session, utcnow, verify_password,
+)
 from app.models import (
-    AITaskPrompt, AnalystAnnotation, AuditLog, ChangeEvent, CollectionMember, Contradiction, Entity,
+    AITaskPrompt, AnalystAnnotation, AuditLog, AuthSession, ChangeEvent, CollectionMember, Contradiction, Entity,
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
     InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
@@ -47,12 +54,17 @@ from app.models import (
 from app.schemas import (
     AIQuery, AIModeUpdateRequest, AITaskApproveRequest, AITaskExecuteRequest, AITaskPromptBuildRequest,
     AnnotationCreateRequest, CollectionCreateRequest, ContradictionUpdateRequest, CustomDorkBuildRequest,
-    ContextualDorkRequest, DorkSearchRequest, HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
+    ContextualDorkRequest, DorkSearchRequest, GuestConvertRequest, GuestSessionRequest,
+    HypothesisCreateRequest, HypothesisUpdateRequest, Image2LocationRequest,
     IntelligenceCorrelateRequest, IntelligenceIngestRequest, IntelligenceTextRequest, InvestigationCreate,
-    InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, MapGeocodeRequest, MonitoringScheduleRequest,
-    NLSearchRequest, PluginRegisterRequest, RegisterRequest, ResolutionDecisionRequest, PasswordChangeRequest,
-    SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
+    InvestigationRunRequest, InvestigationUpdateRequest, LoginRequest, LogoutRequest, MapGeocodeRequest, MonitoringScheduleRequest,
+    NLSearchRequest, PluginRegisterRequest, RefreshSessionRequest, RegisterRequest, ResolutionDecisionRequest,
+    PasswordChangeRequest, SavedSearchCreateRequest, TargetAddRequest, GoogleOAuthCollectRequest, GoogleOAuthStartRequest,
     UsernameVariantsRequest, ProviderScoutSearchRequest, ProviderScoutReviewRequest, SearchFabricRequest,
+)
+from app.services.guest_lifecycle import (
+    GuestConversionError, cleanup_expired_guests, delete_guest_workspace,
+    guest_workspace_summary, transfer_guest_workspace,
 )
 from app.services.image_geolocation import analyze_image2location
 from app.services.map_intelligence import (
@@ -108,7 +120,7 @@ async def lifespan(_app: FastAPI):
     configure_logging()
     migrate_schema(engine)
     with SessionLocal() as db:
-        if settings.argus_bootstrap_default_admin and db.query(User).count() == 0:
+        if settings.argus_bootstrap_default_admin and db.query(User).filter(User.is_guest.is_(False)).count() == 0:
             bootstrap = User(email="argus@localhost", password_hash=hash_password("argus"),
                              display_name="ARGUS Administrator", role="admin", must_change_password=True)
             db.add(bootstrap)
@@ -116,6 +128,9 @@ async def lifespan(_app: FastAPI):
             db.refresh(bootstrap)
             audit(db, bootstrap, "auth.default_bootstrap", "user", bootstrap.id,
                   {"username": "argus", "password_change_required": True})
+        purged = cleanup_expired_guests(db)
+        if purged["purged_workspaces"]:
+            _log.info("cleaned expired guest workspaces", extra={"structured": purged})
         recovered = recover_interrupted_tasks(db)
         if recovered:
             _log.info("recovered interrupted tasks on startup", extra={"structured": {"recovered": recovered}})
@@ -134,9 +149,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_list,
-    allow_credentials=False,
+    allow_credentials="*" not in settings.cors_list,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
+    allow_headers=["Authorization", "Content-Type", "Last-Event-ID", "X-ARGUS-CSRF", "X-ARGUS-Client"],
 )
 if "*" not in settings.trusted_host_list:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list)
@@ -301,24 +316,191 @@ def health():
     return {"status": "ok", "service": "argus-api", "name": settings.app_name, "version": app.version}
 
 
+@app.post("/api/v1/internal/shutdown", include_in_schema=False)
+def internal_shutdown(request: Request):
+    expected = os.environ.get("ARGUS_LOCAL_HANDSHAKE", "")
+    provided = request.headers.get("x-argus-handshake", "")
+    client_host = request.client.host if request.client else ""
+    if not expected or not provided or not hmac.compare_digest(expected, provided):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if client_host not in {"127.0.0.1", "::1", "localhost"}:
+        raise HTTPException(status_code=403, detail="Loopback only")
+    server = getattr(app.state, "uvicorn_server", None)
+    if server is not None:
+        server.should_exit = True
+    return {"shutting_down": True}
+
+
+def _serialize_user(user: User, session: AuthSession | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "id": user.id,
+        "email": user.email,
+        "display_name": user.display_name,
+        "role": user.role,
+        "is_guest": bool(user.is_guest),
+        "must_change_password": bool(user.must_change_password),
+    }
+    if user.is_guest and user.guest_expires_at:
+        exp = ensure_utc(user.guest_expires_at)
+        payload["guest_expires_at"] = exp.isoformat() if exp else None
+    if session and session.expires_at:
+        sexp = ensure_utc(session.expires_at)
+        payload["session_expires_at"] = sexp.isoformat() if sexp else None
+        payload["session_id"] = session.session_id
+    return payload
+
+
+def _cookie_secure(request: Request) -> bool:
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return settings.environment.lower() == "production" or request.url.scheme == "https" or forwarded_proto == "https"
+
+
+def _set_auth_cookies(response: Response, request: Request, raw_refresh: str, csrf_token: str, expires_at: datetime) -> None:
+    max_age = max(60, int((ensure_utc(expires_at) - utcnow()).total_seconds())) if expires_at else settings.refresh_token_days * 86400
+    secure = _cookie_secure(request)
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=raw_refresh,
+        max_age=max_age,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path="/api/v1/auth",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        max_age=max_age,
+        httponly=False,
+        samesite="lax",
+        secure=secure,
+        path="/api/v1/auth",
+    )
+
+
+def _clear_auth_cookies(response: Response, request: Request) -> None:
+    secure = _cookie_secure(request)
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/api/v1/auth", httponly=True, samesite="lax", secure=secure)
+    response.delete_cookie(key=CSRF_COOKIE_NAME, path="/api/v1/auth", httponly=False, samesite="lax", secure=secure)
+
+
+def _issue_session_payload(
+    request: Request,
+    response: Response,
+    db: Session,
+    user: User,
+    *,
+    client_type: str,
+    existing_session: AuthSession | None = None,
+    raw_refresh: str | None = None,
+    access_token: str | None = None,
+) -> dict[str, Any]:
+    if existing_session is None or raw_refresh is None or access_token is None:
+        session, access_token, raw_refresh = create_auth_session(
+            db,
+            user,
+            client_type=client_type,
+            user_agent=request.headers.get("user-agent", ""),
+        )
+        db.commit()
+    else:
+        session = existing_session
+    csrf_token = secrets.token_urlsafe(24)
+    if client_type == "web":
+        _set_auth_cookies(response, request, raw_refresh, csrf_token, session.expires_at)
+    result: dict[str, Any] = {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_minutes * 60,
+        "csrf_token": csrf_token,
+        "user": _serialize_user(user, session),
+    }
+    if client_type in {"android", "windows", "cli"}:
+        result["refresh_token"] = raw_refresh
+    return result
+
+
+def _validate_new_account_fields(email: str, password: str, display_name: str) -> str:
+    cleaned_email = email.strip().lower()
+    if "@" not in cleaned_email or "." not in cleaned_email.rsplit("@", 1)[-1]:
+        raise HTTPException(status_code=422, detail="Enter a valid email address")
+    if cleaned_email.endswith("@guest.argus.local"):
+        raise HTTPException(status_code=422, detail="Reserved guest email domain cannot be registered")
+    if len(display_name.strip()) < 2:
+        raise HTTPException(status_code=422, detail="Display name must be at least 2 characters")
+    if len(password) < 12 or not any(c.isdigit() for c in password) or not any(c.isalpha() for c in password):
+        raise HTTPException(status_code=422, detail="Password must be at least 12 characters and include letters and numbers")
+    return cleaned_email
+
+
 @app.get("/api/v1/auth/status")
 def auth_status(db: Session = Depends(get_db)):
-    initialized = db.query(User).count() > 0
-    bootstrap = db.query(User).filter_by(email="argus@localhost", must_change_password=True).first() if initialized else None
-    return {"initialized": initialized, "registration_open": not initialized,
-            "default_login_available": bool(bootstrap), "default_username": "argus" if bootstrap else None}
+    initialized = db.query(User).filter(User.is_guest.is_(False)).count() > 0
+    bootstrap = (
+        db.query(User).filter_by(email="argus@localhost", must_change_password=True, is_guest=False).first()
+        if initialized else None
+    )
+    return {
+        "initialized": initialized,
+        "initial_setup_required": not initialized,
+        "registration_open": (not initialized) or bool(settings.allow_public_registration),
+        "public_registration_enabled": bool(settings.allow_public_registration),
+        "guest_enabled": bool(settings.guest_enabled),
+        "guest_retention_days": settings.guest_retention_days,
+        "password_recovery_configured": False,
+        "email_verification_configured": False,
+        "default_login_available": bool(bootstrap),
+        "default_username": "argus" if bootstrap else None,
+    }
+
+
+@app.post("/api/v1/auth/guest")
+def create_guest_session(
+    request: Request,
+    response: Response,
+    payload: GuestSessionRequest = Body(default=GuestSessionRequest()),
+    db: Session = Depends(get_db),
+):
+    if not settings.guest_enabled:
+        raise HTTPException(status_code=403, detail="Guest sessions are disabled on this server")
+    enforce_rate_limit("guest_create", client_ip_for(request), settings.guest_create_rate_limit_per_minute)
+    guest_email = f"guest-{uuid.uuid4().hex}@guest.argus.local"
+    guest = User(
+        email=guest_email,
+        password_hash=f"!guest!{secrets.token_hex(32)}",
+        display_name="Guest Investigator",
+        role="guest",
+        is_active=True,
+        must_change_password=False,
+        is_initial_admin=False,
+        is_guest=True,
+        guest_expires_at=utcnow() + timedelta(days=max(1, settings.guest_retention_days)),
+    )
+    db.add(guest)
+    db.flush()
+    out = _issue_session_payload(request, response, db, guest, client_type=payload.client_type)
+    audit(db, guest, "auth.guest.create", "user", guest.id, {"client_type": payload.client_type})
+    return out
 
 
 @app.post("/api/v1/auth/register")
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
-    if db.query(User).count() > 0:
+def register(payload: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    enforce_rate_limit("auth", client_ip_for(request), settings.auth_rate_limit_per_minute)
+    non_guest_count = db.query(User).filter(User.is_guest.is_(False)).count()
+    is_first_admin = non_guest_count == 0
+    if not is_first_admin and not settings.allow_public_registration:
         raise HTTPException(status_code=403, detail="Initial registration is closed. Ask an administrator to provision users.")
-    email = payload.email.strip().lower()
-    if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
-        raise HTTPException(status_code=422, detail="Enter a valid email address")
-    if len(payload.password) < 12 or not any(c.isdigit() for c in payload.password) or not any(c.isalpha() for c in payload.password):
-        raise HTTPException(status_code=422, detail="Password must be at least 12 characters and include letters and numbers")
-    user = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name.strip(), role="admin", is_initial_admin=True)
+    email = _validate_new_account_fields(payload.email, payload.password, payload.display_name)
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(status_code=409, detail="An account with this email already exists")
+    user = User(
+        email=email,
+        password_hash=hash_password(payload.password),
+        display_name=payload.display_name.strip(),
+        role="admin" if is_first_admin else "analyst",
+        is_initial_admin=is_first_admin,
+        is_guest=False,
+    )
     db.add(user)
     try:
         db.commit()
@@ -326,28 +508,74 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         # A partial unique index arbitrates concurrent first registrations, even
         # when requests use distinct email addresses.
         db.rollback()
-        raise HTTPException(status_code=403, detail="Initial registration is closed. Ask an administrator to provision users.") from exc
+        if is_first_admin and not settings.allow_public_registration:
+            raise HTTPException(status_code=403, detail="Initial registration is closed. Ask an administrator to provision users.") from exc
+        raise HTTPException(status_code=409, detail="An account with this email already exists") from exc
     db.refresh(user)
-    audit(db, user, "auth.register", "user", user.id)
-    return {"access_token": create_access_token(user.id), "token_type": "bearer", "user": {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role}}
+    out = _issue_session_payload(request, response, db, user, client_type=payload.client_type)
+    audit(db, user, "auth.register", "user", user.id, {"role": user.role, "client_type": payload.client_type})
+    return out
 
 
 @app.post("/api/v1/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    enforce_rate_limit("auth", client_ip_for(request), settings.auth_rate_limit_per_minute)
     login_name = payload.email.strip().lower()
     lookup_email = "argus@localhost" if login_name == "argus" else login_name
-    user = db.query(User).filter(func.lower(User.email) == lookup_email).first()
+    user = db.query(User).filter(func.lower(User.email) == lookup_email, User.is_guest.is_(False)).first()
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid username/email or password")
-    audit(db, user, "auth.login", "user", user.id)
-    return {"access_token": create_access_token(user.id, user.auth_token_version), "token_type": "bearer", "user": {
-        "id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role,
-        "must_change_password": user.must_change_password,
-    }}
+    out = _issue_session_payload(request, response, db, user, client_type=payload.client_type)
+    audit(db, user, "auth.login", "user", user.id, {"client_type": payload.client_type})
+    return out
+
+
+@app.post("/api/v1/auth/refresh")
+def refresh_session(
+    request: Request,
+    response: Response,
+    payload: RefreshSessionRequest = Body(default=RefreshSessionRequest()),
+    db: Session = Depends(get_db),
+):
+    enforce_rate_limit("auth", client_ip_for(request), settings.auth_rate_limit_per_minute)
+    body_token = (payload.refresh_token or "").strip()
+    cookie_token = (request.cookies.get(REFRESH_COOKIE_NAME) or "").strip()
+    using_cookie = not body_token and bool(cookie_token)
+    raw_refresh = body_token or cookie_token
+    if not raw_refresh:
+        raise HTTPException(status_code=401, detail="No refresh session available")
+    if using_cookie:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME) or ""
+        csrf_header = request.headers.get(CSRF_HEADER_NAME) or ""
+        if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(status_code=403, detail="Missing or invalid CSRF protection header")
+    client_type = "web" if using_cookie else payload.client_type
+    new_session, user, access_token, new_refresh = rotate_auth_session(
+        db,
+        raw_refresh,
+        client_type=client_type,
+        user_agent=request.headers.get("user-agent", ""),
+    )
+    return _issue_session_payload(
+        request,
+        response,
+        db,
+        user,
+        client_type=client_type,
+        existing_session=new_session,
+        raw_refresh=new_refresh,
+        access_token=access_token,
+    )
 
 
 @app.post("/api/v1/auth/change-password")
-def change_password(payload: PasswordChangeRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_registered_user),
+):
     if not verify_password(payload.current_password, user.password_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     if payload.current_password == payload.new_password:
@@ -357,31 +585,202 @@ def change_password(payload: PasswordChangeRequest, db: Session = Depends(get_db
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = False
     user.auth_token_version += 1
+    revoke_user_sessions(db, user.id, reason="password_change")
     db.commit()
+    client_type = "android" if request.headers.get("x-argus-client") == "android" else ("windows" if request.headers.get("x-argus-client") == "windows" else "web")
+    out = _issue_session_payload(request, response, db, user, client_type=client_type)
     audit(db, user, "auth.password_change", "user", user.id)
-    return {"ok": True, "access_token": create_access_token(user.id, user.auth_token_version),
-            "user": {"id": user.id, "email": user.email, "display_name": user.display_name,
-                     "role": user.role, "must_change_password": False}}
+    return {"ok": True, **out}
 
 
 @app.get("/api/v1/auth/me")
-def me(user: User = Depends(get_current_user)):
-    return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role,
-            "must_change_password": user.must_change_password}
+def me(db: Session = Depends(get_db), current: tuple[User, dict] = Depends(get_current_user_with_claims)):
+    user, claims = current
+    session = None
+    if claims.get("sid"):
+        session = db.query(AuthSession).filter_by(session_id=str(claims["sid"]), user_id=user.id).first()
+    return _serialize_user(user, session)
 
 
 @app.post("/api/v1/auth/logout")
-def logout(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    # Token versions are account-wide: logout invalidates every bearer session
-    # for this user rather than pretending to revoke only the current browser.
-    user.auth_token_version += 1
-    db.commit()
-    audit(db, user, "auth.logout_all_sessions", "user", user.id)
-    return {"ok": True, "scope": "all_sessions"}
+def logout(
+    request: Request,
+    response: Response,
+    payload: LogoutRequest = Body(default=LogoutRequest()),
+    db: Session = Depends(get_db),
+):
+    auth_header = request.headers.get("authorization")
+    user: User | None = None
+    claims: dict = {}
+    if auth_header and auth_header.lower().startswith("bearer "):
+        user = resolve_bearer_user(db, authorization=auth_header, request_path=request.url.path)
+        claims = decode_access_token(auth_header.split(" ", 1)[1].strip())
+    else:
+        raw_refresh = (payload.refresh_token or "").strip() or (request.cookies.get(REFRESH_COOKIE_NAME) or "").strip()
+        if not raw_refresh:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not payload.refresh_token:
+            csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME) or ""
+            csrf_header = request.headers.get(CSRF_HEADER_NAME) or ""
+            if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+                raise HTTPException(status_code=403, detail="Missing or invalid CSRF protection header")
+        sess = db.query(AuthSession).filter_by(refresh_token_hash=hash_refresh_token(raw_refresh)).first()
+        if not sess:
+            _clear_auth_cookies(response, request)
+            return {"ok": True, "scope": "all_sessions"}
+        user = db.query(User).filter_by(id=sess.user_id).first()
+
+    if user is not None:
+        if payload.all_sessions:
+            # Token versions are account-wide: logout invalidates every bearer and refresh session.
+            user.auth_token_version += 1
+            revoke_user_sessions(db, user.id, reason="logout_all")
+            db.commit()
+            audit(db, user, "auth.logout_all_sessions", "user", user.id)
+        else:
+            sid = claims.get("sid")
+            if sid:
+                db.query(AuthSession).filter_by(session_id=str(sid), user_id=user.id).update(
+                    {"is_revoked": True, "revoked_reason": "logout"}, synchronize_session=False
+                )
+            db.commit()
+            audit(db, user, "auth.logout_session", "user", user.id)
+    _clear_auth_cookies(response, request)
+    return {"ok": True, "scope": "all_sessions" if payload.all_sessions else "session"}
+
+
+@app.get("/api/v1/auth/guest/summary")
+def guest_summary(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if not user.is_guest:
+        raise HTTPException(status_code=403, detail="Only guest sessions have a transferable guest workspace")
+    return guest_workspace_summary(db, user)
+
+
+@app.post("/api/v1/auth/guest/convert")
+def convert_guest_account(
+    payload: GuestConvertRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    enforce_rate_limit("auth", client_ip_for(request), settings.auth_rate_limit_per_minute)
+    if not user.is_guest or user.role != "guest":
+        raise HTTPException(status_code=403, detail="Only an active guest session can convert or claim a guest workspace")
+
+    if payload.mode == "register":
+        non_guest_count = db.query(User).filter(User.is_guest.is_(False)).count()
+        is_first_admin = non_guest_count == 0
+        if not is_first_admin and not settings.allow_public_registration:
+            raise HTTPException(
+                status_code=403,
+                detail="Public registration is disabled on this server. Sign in to an existing account to transfer your guest work.",
+            )
+        email = _validate_new_account_fields(payload.email, payload.password, payload.display_name)
+        if db.query(User).filter(func.lower(User.email) == email).first():
+            raise HTTPException(status_code=409, detail="An account with this email already exists")
+        dest_user = User(
+            email=email,
+            password_hash=hash_password(payload.password),
+            display_name=payload.display_name.strip(),
+            role="admin" if is_first_admin else "analyst",
+            is_initial_admin=is_first_admin,
+            is_guest=False,
+        )
+        try:
+            db.add(dest_user)
+            db.flush()
+            transfer = transfer_guest_workspace(db, user, dest_user)
+            new_session, access_token, raw_refresh = create_auth_session(
+                db,
+                dest_user,
+                client_type=payload.client_type,
+                user_agent=request.headers.get("user-agent", ""),
+            )
+            db.add(AuditLog(
+                user_id=dest_user.id,
+                action="auth.guest.converted_to_new_account",
+                resource_type="user",
+                resource_id=str(dest_user.id),
+                details=json.dumps(transfer, ensure_ascii=False),
+            ))
+            db.commit()
+        except GuestConversionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Account creation conflicted with an existing user") from exc
+        except Exception:
+            db.rollback()
+            raise
+    else:
+        login_name = payload.email.strip().lower()
+        lookup_email = "argus@localhost" if login_name == "argus" else login_name
+        dest_user = db.query(User).filter(func.lower(User.email) == lookup_email, User.is_guest.is_(False)).first()
+        if not dest_user or not dest_user.is_active or not verify_password(payload.password, dest_user.password_hash):
+            raise HTTPException(status_code=401, detail="Invalid username/email or password")
+        if not payload.confirm_transfer:
+            return {
+                "preview": True,
+                "summary": guest_workspace_summary(db, user),
+                "destination_user": _serialize_user(dest_user),
+            }
+        try:
+            transfer = transfer_guest_workspace(db, user, dest_user)
+            new_session, access_token, raw_refresh = create_auth_session(
+                db,
+                dest_user,
+                client_type=payload.client_type,
+                user_agent=request.headers.get("user-agent", ""),
+            )
+            db.add(AuditLog(
+                user_id=dest_user.id,
+                action="auth.guest.converted_to_existing_account",
+                resource_type="user",
+                resource_id=str(dest_user.id),
+                details=json.dumps(transfer, ensure_ascii=False),
+            ))
+            db.commit()
+        except GuestConversionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except Exception:
+            db.rollback()
+            raise
+
+    out = _issue_session_payload(
+        request,
+        response,
+        db,
+        dest_user,
+        client_type=payload.client_type,
+        existing_session=new_session,
+        raw_refresh=raw_refresh,
+        access_token=access_token,
+    )
+    out["transfer"] = transfer
+    return out
+
+
+@app.delete("/api/v1/auth/guest")
+def delete_own_guest_workspace(request: Request, response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if not user.is_guest:
+        raise HTTPException(status_code=403, detail="Only guest workspaces can be deleted with this endpoint")
+    result = delete_guest_workspace(db, user)
+    _clear_auth_cookies(response, request)
+    return result
+
+
+@app.post("/api/v1/admin/guests/cleanup")
+def admin_cleanup_guests(db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
+    result = cleanup_expired_guests(db)
+    audit(db, user, "admin.guests.cleanup", "user", str(user.id), result)
+    return result
 
 
 @app.get("/api/v1/google/oauth/status")
-def google_oauth_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def google_oauth_status(db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     connection = db.query(GoogleOAuthConnection).filter_by(owner_id=user.id).first()
     return {
         "configured": oauth_configured(),
@@ -402,7 +801,7 @@ def google_oauth_status(db: Session = Depends(get_db), user: User = Depends(get_
 def google_oauth_start(
     payload: GoogleOAuthStartRequest = Body(default=GoogleOAuthStartRequest()),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_registered_user),
 ):
     if not oauth_configured():
         raise HTTPException(status_code=503, detail="Google OAuth client, redirect URI, and token encryption key must be configured server-side")
@@ -518,7 +917,7 @@ def google_oauth_callback(
 
 
 @app.delete("/api/v1/google/oauth/connection")
-def google_oauth_disconnect(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def google_oauth_disconnect(db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     connection = db.query(GoogleOAuthConnection).filter_by(owner_id=user.id).first()
     if not connection:
         return {"disconnected": True}
@@ -537,7 +936,7 @@ def google_oauth_disconnect(db: Session = Depends(get_db), user: User = Depends(
 def google_oauth_collect(
     payload: GoogleOAuthCollectRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_registered_user),
 ):
     if not payload.confirm_owner_authorized:
         raise HTTPException(status_code=400, detail="Explicit confirmation is required to collect data from the connected account owner")
@@ -761,7 +1160,7 @@ def provider_scout_status(user: User = Depends(get_current_user)):
 
 
 @app.post("/api/v1/provider-scout/search")
-def provider_scout_search(request: ProviderScoutSearchRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def provider_scout_search(request: ProviderScoutSearchRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     if not request.confirm_external_search:
         raise HTTPException(status_code=400, detail="Confirm that the search phrase will be sent to the selected external search provider(s). Do not include investigation targets or personal data unless separately authorized.")
     result = scout_discover(db, user.id, request.query.strip(), request.sources)
@@ -795,7 +1194,7 @@ def search_fabric_providers(user: User = Depends(get_current_user)):
 
 
 @app.post("/api/v1/search-fabric/search", status_code=201)
-def search_fabric_search(request: SearchFabricRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def search_fabric_search(request: SearchFabricRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     if not request.confirm_external_search:
         raise HTTPException(status_code=400, detail="Confirm that this query will be sent to the selected search provider(s). Search phrases may disclose investigation data.")
     if request.investigation_id is not None:
@@ -1037,7 +1436,7 @@ def build_dork(payload: CustomDorkBuildRequest, user: User = Depends(get_current
 
 
 @app.post("/api/v1/dorks/search")
-def search_dork_passive(payload: DorkSearchRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def search_dork_passive(payload: DorkSearchRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     fabric_request = SearchFabricRequest(query=payload.query, providers=["searxng"], query_kind="general",
                                          limit=payload.limit, confirm_external_search=payload.confirm_external_search)
     return search_fabric_search(fabric_request, db, user)
@@ -1279,6 +1678,13 @@ async def import_all_investigations(
 
 @app.post("/api/v1/investigations", status_code=201)
 def create_investigation(payload: InvestigationCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if user.is_guest:
+        existing_count = db.query(Investigation).filter(Investigation.owner_id == user.id).count()
+        if existing_count >= settings.guest_max_investigations:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Guest workspaces are limited to {settings.guest_max_investigations} investigations. Create an account or delete/export an older workspace.",
+            )
     try:
         resolved_target_type, target = resolve_target_input(payload.target_type, payload.target)
     except ValueError as exc:
@@ -1296,6 +1702,10 @@ def create_investigation(payload: InvestigationCreate, db: Session = Depends(get
             raise HTTPException(status_code=400, detail="Confirm email authorization before adding email targets.")
         normalized_secondaries.append((sec_type, sec_norm))
 
+    effective_mode = "standard" if (user.is_guest and payload.mode == "monitoring") else payload.mode
+    effective_max_hops = min(payload.max_hops, 2) if user.is_guest else payload.max_hops
+    effective_max_tasks = min(payload.max_tasks, settings.guest_max_tasks_per_investigation) if user.is_guest else payload.max_tasks
+
     record = Investigation(
         public_id=str(uuid.uuid4()),
         owner_id=user.id,
@@ -1304,10 +1714,10 @@ def create_investigation(payload: InvestigationCreate, db: Session = Depends(get
         target_type=resolved_target_type,
         target=target,
         status="pending",
-        mode=payload.mode,
+        mode=effective_mode,
         ai_mode=payload.ai_mode,
-        max_hops=payload.max_hops,
-        max_tasks=payload.max_tasks,
+        max_hops=effective_max_hops,
+        max_tasks=effective_max_tasks,
         scope_json=json.dumps({"notes": payload.scope_notes, "authorization_confirmed": payload.authorization_confirmed}),
     )
     db.add(record)
@@ -1379,7 +1789,7 @@ async def upload_investigation_image(file: UploadFile = File(...), db: Session =
             img.verify()
     except Image.DecompressionBombError as exc:
         raise HTTPException(status_code=413, detail="Image dimensions exceed the supported safety limit") from exc
-    except (UnidentifiedImageError, OSError) as exc:
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="File is not a supported valid image (JPEG, PNG, WebP, GIF, TIFF).") from exc
     ext = ALLOWED_IMAGE_FORMATS.get(fmt)
     if not ext:
@@ -1596,12 +2006,19 @@ def run_investigation(
     if record.status == "running":
         raise HTTPException(status_code=409, detail="Investigation is already running")
     if payload:
+        if user.is_guest and payload.mode == "monitoring":
+            raise HTTPException(status_code=403, detail="Scheduled monitoring requires a registered account")
+        if user.is_guest and payload.module_ids:
+            for mid in payload.module_ids:
+                c = COLLECTORS.get(mid)
+                if c and (c.risk != "passive" or bool(c.required_credentials)):
+                    raise HTTPException(status_code=403, detail=f"Module '{mid}' requires a registered account")
         if payload.mode:
             record.mode = payload.mode
         if payload.max_hops is not None:
-            record.max_hops = payload.max_hops
+            record.max_hops = min(payload.max_hops, 2) if user.is_guest else payload.max_hops
         if payload.max_tasks is not None:
-            record.max_tasks = payload.max_tasks
+            record.max_tasks = min(payload.max_tasks, settings.guest_max_tasks_per_investigation) if user.is_guest else payload.max_tasks
         db.commit()
     try:
         run_ids = schedule_module_runs(db, record, payload.module_ids if payload else None)
@@ -1619,6 +2036,10 @@ def run_single_module(investigation_id: int, module_id: str, background_tasks: B
     record = owned_investigation(db, user, investigation_id)
     if record.status == "running":
         raise HTTPException(status_code=409, detail="Investigation is already running")
+    if user.is_guest:
+        c = COLLECTORS.get(module_id)
+        if c and (c.risk != "passive" or bool(c.required_credentials)):
+            raise HTTPException(status_code=403, detail=f"Module '{module_id}' requires a registered account")
     try:
         run_ids = schedule_module_runs(db, record, [module_id])
     except ValueError as exc:
@@ -1916,7 +2337,7 @@ def investigation_timeline(investigation_id: int, db: Session = Depends(get_db),
 
 
 @app.post("/api/v1/investigations/{investigation_id}/monitoring")
-def configure_monitoring(investigation_id: int, payload: MonitoringScheduleRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def configure_monitoring(investigation_id: int, payload: MonitoringScheduleRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     record = owned_investigation(db, user, investigation_id)
     row = upsert_monitoring_schedule(db, record, payload.interval_minutes, payload.budget_tasks, payload.enabled)
     audit(db, user, "monitoring.configure", "investigation", record.id, {"enabled": row.enabled, "interval_minutes": row.interval_minutes})
@@ -2047,9 +2468,7 @@ def list_plugins(db: Session = Depends(get_db), user: User = Depends(get_current
 
 
 @app.post("/api/v1/plugins", status_code=201)
-def register_plugin_route(payload: PluginRegisterRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    if user.role != "admin":
-        raise HTTPException(status_code=403, detail="Administrator role required to register plugins")
+def register_plugin_route(payload: PluginRegisterRequest, db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
     try:
         row = register_plugin(db, payload.manifest, payload.entrypoint, payload.enabled)
     except ValueError as exc:
@@ -2059,7 +2478,7 @@ def register_plugin_route(payload: PluginRegisterRequest, db: Session = Depends(
 
 
 @app.post("/api/v1/plugins/{plugin_id}/execute")
-def run_plugin_route(plugin_id: str, payload: TargetAddRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def run_plugin_route(plugin_id: str, payload: TargetAddRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
     plugin = db.query(PluginManifest).filter_by(plugin_id=plugin_id).first()
     if not plugin:
         raise HTTPException(status_code=404, detail="Plugin not found")
@@ -2260,6 +2679,8 @@ def execute_ai_mode_task(
     prompt_row = db.query(AITaskPrompt).filter_by(id=prompt_id, investigation_id=record.id).first()
     if not prompt_row:
         raise HTTPException(status_code=404, detail="AI task prompt not found")
+    if user.is_guest and payload.via == "endpoint":
+        raise HTTPException(status_code=403, detail="External LLM endpoint execution requires a registered account")
     try:
         res = execute_task_prompt(
             db,
@@ -2294,6 +2715,8 @@ def approve_ai_mode_task(
     prompt_row = db.query(AITaskPrompt).filter_by(id=prompt_id, investigation_id=record.id).first()
     if not prompt_row:
         raise HTTPException(status_code=404, detail="AI task prompt not found")
+    if user.is_guest and payload.via == "endpoint":
+        raise HTTPException(status_code=403, detail="External LLM endpoint execution requires a registered account")
     res = approve_task_actions(
         db,
         record,
@@ -2626,23 +3049,17 @@ def global_entities(
 
 
 @app.get("/api/v1/users")
-def list_users(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    if user.role != "admin":
-        raise HTTPException(status_code=403, detail="Administrator role required")
+def list_users(db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
     records = db.query(User).order_by(User.created_at.asc()).all()
-    return {"items": [{"id": item.id, "email": item.email, "display_name": item.display_name, "role": item.role, "is_active": item.is_active, "created_at": item.created_at.isoformat() if item.created_at else None} for item in records]}
+    return {"items": [{"id": item.id, "email": item.email, "display_name": item.display_name, "role": item.role, "is_guest": bool(item.is_guest), "is_active": item.is_active, "created_at": item.created_at.isoformat() if item.created_at else None} for item in records]}
 
 
 @app.post("/api/v1/users", status_code=201)
-def create_user(payload: RegisterRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    if user.role != "admin":
-        raise HTTPException(status_code=403, detail="Administrator role required")
-    email = payload.email.strip().lower()
+def create_user(payload: RegisterRequest, db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
+    email = _validate_new_account_fields(payload.email, payload.password, payload.display_name)
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=409, detail="A user with this email already exists")
-    if len(payload.password) < 12 or not any(c.isdigit() for c in payload.password) or not any(c.isalpha() for c in payload.password):
-        raise HTTPException(status_code=422, detail="Password must be at least 12 characters and include letters and numbers")
-    record = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name.strip(), role="analyst")
+    record = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name.strip(), role="analyst", is_guest=False)
     db.add(record)
     db.commit()
     db.refresh(record)
@@ -2651,9 +3068,7 @@ def create_user(payload: RegisterRequest, db: Session = Depends(get_db), user: U
 
 
 @app.get("/api/v1/audit-logs")
-def audit_logs(limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    if user.role != "admin":
-        raise HTTPException(status_code=403, detail="Administrator role required")
+def audit_logs(limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
     records = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).all()
     return {"items": [{"id": r.id, "user_id": r.user_id, "action": r.action, "resource_type": r.resource_type,
                        "resource_id": r.resource_id, "details": _safe_json(r.details), "created_at": r.created_at.isoformat() if r.created_at else None} for r in records]}
@@ -2676,6 +3091,8 @@ if (frontend_dist / "assets").exists():
         "icon-256.png": "image/png",
         "icon-512.png": "image/png",
         "manifest.webmanifest": "application/manifest+json",
+        "sw.js": "application/javascript",
+        "offline.html": "text/html",
     }
 
     @app.get("/", include_in_schema=False)
