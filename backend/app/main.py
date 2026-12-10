@@ -140,12 +140,16 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.0",
+    version="0.2.2",
     description="Adaptive, evidence-bound OSINT intelligence platform",
     docs_url="/docs" if settings.environment != "production" else None,
     redoc_url=None,
     lifespan=lifespan,
 )
+if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
+    from app.services.android_runtime import router as android_runtime_router
+    app.include_router(android_runtime_router)
+
 _LOCAL_NATIVE_CORS_ORIGINS = (
     "https://localhost",
     "http://localhost",
