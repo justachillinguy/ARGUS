@@ -18,6 +18,7 @@ export function ManualDnsLookup({ domain, investigationId }: { domain: string; i
   const caseDns = useDomainDnsCapability('case_dns')
   const queryClient = useQueryClient()
   const [result, setResult] = useState<DnsResult | null>(null)
+  const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
   const failureText: Record<string, string> = {
@@ -54,7 +55,10 @@ export function ManualDnsLookup({ domain, investigationId }: { domain: string; i
         body: save ? undefined : JSON.stringify({ domain }),
         signal: controller.signal,
       })
-      if (!controller.signal.aborted) setResult(response)
+      if (!controller.signal.aborted) {
+        setResult(response)
+        setSaved(save)
+      }
       if (save) {
         await queryClient.invalidateQueries({ queryKey: ['investigation', investigationId] })
         await queryClient.invalidateQueries({ queryKey: ['investigations'] })
@@ -70,19 +74,22 @@ export function ManualDnsLookup({ domain, investigationId }: { domain: string; i
     }
   }
 
-  return <Card className="settings-section-card">
+  return <Card className="settings-section-card dns-lookup-card">
     <div className="card-heading">
       <div>
         <h2>Public DNS lookup</h2>
-        <p>Query A, AAAA, MX and TXT records for <strong>{domain}</strong>. Cloudflare receives the domain only. Results are not saved to the workspace automatically.</p>
+        <p>Query Cloudflare for the A, AAAA, MX and TXT records of <strong>{domain}</strong>.</p>
       </div>
-      <Button variant="secondary" disabled={running || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> {running ? 'Looking up…' : 'Look up DNS'}</Button>
-      {investigationId && caseDns.status === 'available' && <Button variant="secondary" disabled={running} onClick={() => void run(true)}>Collect DNS evidence</Button>}
     </div>
+    <div className="runtime-actions" aria-label="DNS actions">
+      <Button variant="secondary" disabled={running || capability.status !== 'available'} onClick={() => void run()}><Globe2 size={15}/> Look up DNS</Button>
+      {investigationId && caseDns.status !== 'unsupported_platform' && <Button variant="secondary" disabled={running || caseDns.status !== 'available'} onClick={() => void run(true)}>Collect DNS evidence</Button>}
+    </div>
+    {running && <p role="status">Querying Cloudflare DNS…</p>}
     {capability.status !== 'available' && <p role="status">{capability.reason}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {result && <div role="status">
-      <p>Cloudflare DNS · {new Date(result.observed_at).toLocaleString()}</p>
+      <p>{saved ? 'Saved to case evidence' : 'Preview'} · {new Date(result.observed_at).toLocaleString()}</p>
       {result.records?.length ? <ul>
         {result.records.map((record, i) => <li key={i}><strong>{record.type}</strong> <code className="mono" style={{ overflowWrap: 'anywhere' }}>{record.value}</code></li>)}
       </ul> : <p>{Object.keys(result.errors || {}).length ? "No records from the completed queries." : "No A, AAAA, MX or TXT records returned."}</p>}
