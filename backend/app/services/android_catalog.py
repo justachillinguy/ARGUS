@@ -6,6 +6,8 @@ _PARITY = {
     "domain.rdap": ("limited", "Public .com, .net and .org registration metadata only; no contact records."),
     "network.rdap": ("limited", "Public IP registry status and allocation label; no contact records."),
     "github.deep": ("limited", "Public metadata for an explicit organization or repository; no people or secrets search."),
+    "apps.store": ("limited", "Public US App Store listing by exact numeric ID; no account or developer search."),
+    "google.assetlinks": ("limited", "Published HTTPS Android App Links and package names only."),
     "email.dns": ("live", "MX, SPF and DMARC only. The mailbox is never sent or checked."),
     "network.asn": ("limited", "RIPEstat holder and route visibility; no bulk prefix expansion."),
     "org.public_profile": ("limited", "Exact registry name, or explicit GitHub organization or repository."),
@@ -20,7 +22,7 @@ _SCOPE_RESTRICTED = {
     "email.platforms", "username.connections", "social.deep_extract", "name.identity",
     "google.gaia", "dorks.osint_search",
 }
-_EXTERNAL_PROVIDERS = {"apps.store", "apps.google_ecosystem", "threat.intel", "social.search",
+_EXTERNAL_PROVIDERS = {"apps.google_ecosystem", "threat.intel", "social.search",
                        "username.platforms", "github.deep", "google.drive", "web.mentions"}
 
 

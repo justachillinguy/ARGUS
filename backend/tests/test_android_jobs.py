@@ -89,6 +89,9 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
             return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM",
                     "events": [{"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"}]}
+        if endpoint == "https://digitalassetlinks.googleapis.com/v1/statements:list":
+            assert params["source.web.site"] == "https://example.com"
+            return {"maxAge": "600s"}
         archive_requests.append((endpoint, params, accept))
         assert endpoint == "https://archive.org/wayback/available"
         assert params == {"url": "https://example.com/"}
@@ -118,15 +121,15 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         return result if result["status"] == "completed" else None
 
     finished = eventually(completed)
-    assert finished["saved_steps"] == finished["total_steps"] == 4
+    assert finished["saved_steps"] == finished["total_steps"] == 5
     assert finished["includes_public_sources"] is True
     assert len(archive_requests) == 1
     assert set(dns_calls) == {("example.com", kind) for kind in ("A", "AAAA", "MX", "TXT")}
     with sessions() as db:
         assert db.get(Investigation, case).status == "completed"
-        assert db.query(ModuleRun).count() == 4
+        assert db.query(ModuleRun).count() == 5
         assert {e.module_id for e in db.query(Evidence).all()} == {
-            "local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap",
+            "local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap", "local.asset_links",
         }
         archive = db.query(Evidence).filter_by(module_id="local.homepage_archive").one()
         assert "2026-12-10T00:51:46" in archive.normalized_json
@@ -245,6 +248,8 @@ def test_url_archive_omits_path_query_and_rejects_mismatched_captures(local_engi
         if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
             return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM"}
         requests.append(params)
+        if endpoint == "https://digitalassetlinks.googleapis.com/v1/statements:list":
+            return {"maxAge": "600s"}
         return {"url": params["url"], "archived_snapshots": {"closest": {
             "status": "200", "timestamp": "20261210005146", "available": True,
             "url": "https://web.archive.org/web/20261210005146/https://unrelated.example/",
@@ -254,7 +259,8 @@ def test_url_archive_omits_path_query_and_rejects_mismatched_captures(local_engi
     worker.start()
     assert client.post(job_path(case), json={"include_public_sources": True}).status_code == 202
     eventually(lambda: client.get(job_path(case)).json()["status"] == "partially_completed")
-    assert requests == [{"url": "https://example.com/"}]
+    assert requests == [{"url": "https://example.com/"}, {"source.web.site": "https://example.com",
+                        "relation": "delegate_permission/common.handle_all_urls"}]
     with sessions() as db:
         assert db.query(Evidence).filter_by(module_id="local.homepage_archive").count() == 0
         assert db.query(ModuleRun).filter_by(module_id="local.job.archive").one().error_message == "invalid_provider_response"
@@ -320,3 +326,27 @@ def test_catalog_is_complete_without_enabling_the_server_modules(local_engine):
     assert mapping["ip.ports"]["status"] == "unavailable"
     assert mapping["phone.intel"]["status"] == "offline"
     assert client.post("/api/v1/investigations/1/run").status_code == 404
+
+
+def test_app_lookup_runs_and_rejects_bad_id_without_provider(local_engine, monkeypatch):
+    client, worker, sessions, create, _ = local_engine
+    good = create("organization", "appstore:284910350")
+    bad = create("organization", "appstore:bad")
+    calls = []
+
+    def fixture(endpoint, params, accept, **kwargs):
+        calls.append((endpoint, params))
+        return {"resultCount": 1, "results": [{"kind": "software", "trackId": 284910350,
+                                             "trackName": "Public test application", "sellerName": "Publisher",
+                                             "artworkUrl512": "https://cdn.invalid/ignored"}]}
+
+    monkeypatch.setattr(android_runtime, "_provider_json", fixture)
+    worker.start()
+    assert client.post(job_path(bad), json={"include_public_sources": True}).status_code == 422
+    assert client.post(job_path(good), json={"include_public_sources": True}).json()["total_steps"] == 2
+    eventually(lambda: client.get(job_path(good)).json()["status"] == "completed")
+    assert calls == [("https://itunes.apple.com/lookup", {"id": "284910350", "country": "us", "entity": "software"})]
+    with sessions() as db:
+        evidence = db.query(Evidence).filter_by(investigation_id=good, module_id="local.app_store").one()
+        assert "Public test application" in evidence.normalized_json
+        assert "ignored" not in evidence.normalized_json

@@ -43,6 +43,9 @@ with TemporaryDirectory() as workspace:
 
         android_runtime._query = fixture_dns
         def fixture_source(endpoint, params, accept, **kwargs):
+            if endpoint == "https://digitalassetlinks.googleapis.com/v1/statements:list":
+                assert params["source.web.site"] == "https://example.com"
+                return {"maxAge": "600s"}
             if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
                 return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM"}
             assert endpoint == "https://archive.org/wayback/available"
@@ -60,9 +63,9 @@ with TemporaryDirectory() as workspace:
         assert call("GET", path)["status"] == "created"
         assert call("POST", path, 202, json={"include_public_sources": True})["status"] == "queued"
         job = settle(path)
-        assert job["status"] == "completed" and job["saved_steps"] == 4, job
+        assert job["status"] == "completed" and job["saved_steps"] == 5, job
         saved = call("GET", f"investigations/{case_id}")
-        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap"}
+        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap", "local.asset_links"}
         assert any(edge["type"] == "resolves_to" for edge in saved["relationships"])
         # Test the shared desktop evidence panel's API without allowing
         # network enrichment or any external model to see the case text.

@@ -525,7 +525,7 @@ function CreateModal({
             <option value="image">{canRunInvestigation ? 'Image (EXIF + GPS + Hashes)' : 'Image (File Properties + SHA-256)'}</option>
           </select>
         </label>
-        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={targetType === 'image' && !canRunInvestigation ? 'Upload an image below' : targetType === 'organization' && localReady ? 'Exact registry name, github:org or github:owner/repo' : TARGET_PLACEHOLDERS[targetType]}/></label>
+        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={targetType === 'image' && !canRunInvestigation ? 'Upload an image below' : targetType === 'organization' && localReady ? 'Registry name, github:owner/repo or appstore:284910350' : TARGET_PLACEHOLDERS[targetType]}/></label>
       </div>
       {targetType === 'domain' && /[/:@#]/.test(target) && (
         <div className="scope-note">
@@ -586,7 +586,7 @@ function CreateModal({
         : 'Create & run live includes all listed public lookups.'}</p>}
       <div className="scope-note"><span>COLLECTION SCOPE</span><p>{canRunInvestigation ? SCOPE_DESCRIPTIONS[targetType]
         : targetType === 'domain' || targetType === 'url'
-          ? 'On-device case review and optional public DNS. The app does not open URLs or scan hosts.'
+          ? 'On-device review and optional public sources. The app does not open URLs or scan hosts.'
           : targetType === 'ip' || targetType === 'asn'
             ? 'On-device review and optional RIPEstat routing data. The app does not contact the target.'
             : targetType === 'email' || targetType === 'hash' || targetType === 'crypto'

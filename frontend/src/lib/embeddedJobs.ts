@@ -45,8 +45,8 @@ export const startEmbeddedJob = (id: number, publicSources: boolean) => api<Embe
 
 export function publicSourceDescription(type: string, target: string) {
   switch (type) {
-    case 'domain': return 'Cloudflare and the Internet Archive receive the hostname for DNS and archive availability. For .com, .net and .org, the registry also receives the registered domain.'
-    case 'url': return 'Cloudflare and the Internet Archive receive only the hostname; for .com, .net and .org the registry gets the registered domain. ARGUS never opens the URL or sends its path or query.'
+    case 'domain': return 'Cloudflare, the Internet Archive and Google receive the hostname for DNS, archive availability and published Android App Links. For .com, .net and .org, the registry also receives the registered domain.'
+    case 'url': return 'Cloudflare, the Internet Archive and Google receive only the hostname for DNS, archive availability and published Android App Links; for .com, .net and .org the registry gets the registered domain. ARGUS never opens the URL or sends its path or query.'
     case 'ip': return 'RIPEstat and the relevant public IP registry receive the address. ARGUS does not contact the target.'
     case 'asn': return 'RIPEstat receives the public ASN. ARGUS does not contact the target.'
     case 'email': return 'Cloudflare receives the domain only to check MX, SPF and DMARC. The mailbox is not sent.'
@@ -59,9 +59,14 @@ export function publicSourceDescription(type: string, target: string) {
           && (address === address.toLowerCase() || address === address.toUpperCase()))
       return valid ? 'Blockstream receives the Bitcoin mainnet address for public confirmed totals. No counterparty lookup.' : ''
     }
-    case 'organization': return target.trim().toLowerCase().startsWith('github:')
-      ? 'GitHub receives the explicit organization slug or owner/repository. Only public metadata is saved.'
-      : 'The Research Organization Registry receives the organization name. ARGUS saves only a unique exact match.'
+    case 'organization':
+      if (target.trim().toLowerCase().startsWith('appstore:')) {
+        return /^appstore:[1-9][0-9]{2,11}$/i.test(target.trim())
+          ? 'Apple receives only the numeric app ID. ARGUS saves public listing metadata from the US App Store.' : ''
+      }
+      return target.trim().toLowerCase().startsWith('github:')
+        ? 'GitHub receives the explicit organization slug or owner/repository. Only public metadata is saved.'
+        : 'The Research Organization Registry receives the organization name. ARGUS saves only a unique exact match.'
     default: return ''
   }
 }

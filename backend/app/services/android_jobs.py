@@ -20,19 +20,21 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal, get_db
 from app.core.security import enforce_rate_limit, get_current_user
 from app.models import EmbeddedCaseJob, Entity, Evidence, Investigation, ModuleRun, User
+from app.services import android_listing_adapters as listings
 from app.services import android_public_adapters as adapters
 from app.services import android_registry_adapters as registries
 from app.services import android_runtime as runtime
 from app.services.public_organization import OrganizationLookupError, lookup_public_organization
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
-_LIVE_STEPS = {"domain": ("dns", "archive", "domain_rdap"), "url": ("dns", "archive", "domain_rdap"), "ip": ("routing", "ip_rdap"), "asn": ("routing",),
+_LIVE_STEPS = {"domain": ("dns", "archive", "domain_rdap", "asset_links"), "url": ("dns", "archive", "domain_rdap", "asset_links"), "ip": ("routing", "ip_rdap"), "asn": ("routing",),
                "organization": ("organization",), "email": ("mail_dns",),
                "hash": ("known_hash",), "crypto": ("bitcoin_stats",)}
 _ACTION_NAMES = {"review": "Local case review", "dns": "Public DNS", "routing": "Public routing",
                  "organization": "Public organization record", "archive": "Wayback homepage capture",
                  "mail_dns": "Mail domain DNS", "known_hash": "Known-file hash lookup", "bitcoin_stats": "Public Bitcoin totals",
-                 "domain_rdap": "Domain registration", "ip_rdap": "IP registry record"}
+                 "domain_rdap": "Domain registration", "ip_rdap": "IP registry record",
+                 "asset_links": "Published Android App Links", "app_store": "Apple App Store listing"}
 _ACTIVE = ("queued", "running", "recovering")
 _MAX_ACTIVE = 8
 _ARCHIVE_API = "https://archive.org/wayback/available"
@@ -49,6 +51,8 @@ def _now():
 
 
 def _steps_for(item: Investigation) -> tuple[str, ...]:
+    if item.target_type == "organization" and item.target.strip().lower().startswith("appstore:"):
+        return ("app_store",) if listings.apple_target(item.target) else ()
     return tuple(
         step for step in _LIVE_STEPS.get(item.target_type, ())
         if step != "domain_rdap" or registries.domain_root(item.target_type, item.target)
@@ -191,7 +195,11 @@ def _public_adapter(db: Session, step: str, item: Investigation) -> dict:
     enforce_rate_limit(f"android_{step}", str(owner), max_requests=4)
     db.rollback()
     started = _now()
-    if step == "domain_rdap":
+    if step == "asset_links":
+        source, source_url, facts, partial = listings.asset_links(runtime._dns_case_domain(item, target_type))
+    elif step == "app_store":
+        source, source_url, facts, partial = listings.apple_listing(target)
+    elif step == "domain_rdap":
         source, source_url, facts, partial = registries.domain_record(target_type, target)
     elif step == "ip_rdap":
         source, source_url, facts, partial = registries.ip_record(target)
@@ -227,7 +235,7 @@ def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User
     approved = runtime.CaseRunRequest(authorized=True)
     if step == "dns":
         return runtime._run_dns_case(case_id, item.target_type, approved, Response(), user, db, commit=False)
-    if step in {"mail_dns", "known_hash", "bitcoin_stats", "domain_rdap", "ip_rdap"}:
+    if step in {"mail_dns", "known_hash", "bitcoin_stats", "domain_rdap", "ip_rdap", "asset_links", "app_store"}:
         return _public_adapter(db, step, item)
     if step == "archive":
         return _archive(db, item)
