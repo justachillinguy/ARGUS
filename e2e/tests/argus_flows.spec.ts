@@ -15,7 +15,7 @@ test.describe('ARGUS End-to-End Guest, Account, Investigation & Mobile Journeys'
 
     // 1. Continue as Guest
     await page.getByRole('button', { name: /Continue as Guest/i }).click()
-    await expect(page.getByRole('heading', { name: /Intelligence overview/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Every clue has a connection/i })).toBeVisible()
     await expect(page.getByText(/Guest workspace/i).first()).toBeVisible()
 
     // 2. Create a safe local Image investigation (runs 100% locally without external network dependency)
@@ -47,7 +47,7 @@ test.describe('ARGUS End-to-End Guest, Account, Investigation & Mobile Journeys'
     expect(download.suggestedFilename()).toMatch(/argus-investigation-\d+\.json/)
 
     // 5. Open Knowledge Graph
-    await page.getByRole('link', { name: /Intelligence graph/i }).click()
+    await page.getByRole('link', { name: /^Graph$/i }).click()
     await expect(page.getByRole('heading', { name: /Interactive Intelligence Graph/i })).toBeVisible()
     await page.getByRole('button', { name: /List view/i }).click()
     await expect(page.getByRole('heading', { name: /Compact relationship & entity view/i })).toBeVisible()
@@ -74,7 +74,7 @@ test.describe('ARGUS End-to-End Guest, Account, Investigation & Mobile Journeys'
     await page.getByPlaceholder('Your password').fill(password)
     await page.getByRole('button', { name: /^Sign In$/i }).click()
 
-    await expect(page.getByRole('heading', { name: /Intelligence overview/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Every clue has a connection/i })).toBeVisible()
     await page.getByRole('link', { name: 'Investigations', exact: true }).click()
     await expect(page.getByText('E2E Guest Image Case')).toBeVisible()
   })
@@ -83,7 +83,7 @@ test.describe('ARGUS End-to-End Guest, Account, Investigation & Mobile Journeys'
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await page.getByRole('button', { name: /Continue as Guest/i }).click()
-    await expect(page.getByRole('heading', { name: /Intelligence overview/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Every clue has a connection/i })).toBeVisible()
 
     // Mobile bottom navigation is visible and functional
     const bottomNav = page.getByRole('navigation', { name: /Mobile quick navigation/i })

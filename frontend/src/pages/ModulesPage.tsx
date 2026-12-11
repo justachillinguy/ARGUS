@@ -4,7 +4,7 @@ import { ArrowRight, CircleAlert, KeyRound, Puzzle, RadioTower } from 'lucide-re
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/auth'
 type Coverage = {id: string; name: string; targets: string[]; status: 'live' | 'limited' | 'offline' | 'unavailable'; details: string}
-const coverageLabels = { live: 'Live', limited: 'Limited scope', offline: 'Offline', unavailable: 'Unavailable' }
+const coverageLabels = { live: 'Public lookup', limited: 'Limited scope', offline: 'On-device', unavailable: 'Unavailable' }
 
 import { usesEmbeddedAndroidBackend } from '../lib/platform'
 import { api } from '../lib/api'
@@ -68,7 +68,7 @@ export function ModulesPage() {
         <button key={f} className={typeFilter === f ? 'active' : ''} onClick={() => setTypeFilter(f)}>{f}</button>
       ))}
     </div>
-    <div className="section-title"><div><h2>Built-in collection modules</h2><p>Each adapter exposes reliability scoring, rate limits, freshness, and supported target operations.</p></div><span>{modules.length} MODULES</span></div>
+    <div className="section-title"><div><h2>Built-in collection modules</h2><p>Review supported inputs, setup requirements, and recorded runs.</p></div><span>{modules.length} MODULES</span></div>
     <div className="module-grid">
       {isLoading ? <Card>Loading modules...</Card> : modules.map((module: any) => {
         const lastRun = module.recent_run_summary || {}
@@ -78,19 +78,19 @@ export function ModulesPage() {
             ? module.optional_credentials_configured ? 'Public mode · optional credentials configured' : 'Public mode · optional credentials not set'
             : 'No credentials required'
         return <Card className="module-card" key={module.id}>
-          <div className="module-card-top"><div className="module-icon"><RadioTower size={18}/></div><Badge className="status-muted">Health not checked</Badge></div>
+          <div className="module-card-top"><div className="module-icon"><RadioTower size={18}/></div><Badge className="status-muted">{module.execution_disabled_reason ? 'Unavailable' : 'Health not checked'}</Badge></div>
           <h3>{module.name}</h3>
           <p>{module.description}</p>
           <div className="module-meta"><span>MODULE ID</span><code>{module.id}</code></div>
           <div className="module-telemetry">
             <small>{configLabel}</small>
-            <small>Declared reliability {Math.round((module.reliability || 0.85) * 100)}%</small>
+            {module.execution_disabled_reason && <small>{module.execution_disabled_reason}</small>}
             <small>Rate cap {module.rate_limit_rpm || 30} rpm</small>
             <small>Last run: {lastRun.last_status || 'Not run'}</small>
           </div>
           <div className="module-footer">
             <span>Supports {module.supported_types.join(', ')}</span>
-            <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=${encodeURIComponent(module.supported_types[0] || 'domain')}&title=${encodeURIComponent(module.name)}`)}>Launch <ArrowRight size={11}/></button>
+            {!module.execution_disabled_reason && <button className="pivot-btn" onClick={() => navigate(`/investigations?new=1&targetType=${encodeURIComponent(module.supported_types[0] || 'domain')}&title=${encodeURIComponent(module.name)}`)}>Open a case <ArrowRight size={11}/></button>}
           </div>
         </Card>
       })}
@@ -108,12 +108,12 @@ export function ModulesPage() {
       return <Card className="provider-card" key={provider.id}><div className="provider-icon"><KeyRound size={17}/></div><div className="provider-main"><b>{provider.name}</b><p>{provider.scope}</p><small>Configuration: {status.replace(/_/g, ' ')} · Runtime health: {provider.runtime_health || 'not checked'}</small></div><Badge className={tone}>{badge}</Badge></Card>
     })}</div>
 
-    <div className="section-title provider-title"><div><h2>Isolated Plugin SDK ({plugins.length})</h2><p>Plugins declare strict permissions and run inside isolated subprocess workers — never imported into the API process.</p></div></div>
+    <div className="section-title provider-title"><div><h2>Isolated Plugin SDK ({plugins.length})</h2><p>Administrators can run locally installed, trusted plugin code in a subprocess. The subprocess shares the host’s operating-system permissions.</p></div></div>
     <Card className="evidence-card">
       {plugins.length > 0 && <div className="run-list">{plugins.map((p: any) => (
         <div key={p.id} className="run-item">
           <div className="run-main"><Puzzle size={14}/> <b>{p.name}</b> <code>{p.id} v{p.version}</code><small>Permissions: {(p.permissions || []).join(', ') || 'none'}</small></div>
-          <Badge className={p.enabled ? 'status-completed' : 'status-muted'}>{p.enabled ? 'Isolated worker ready' : 'Disabled'}</Badge>
+          <Badge className={p.enabled ? 'status-completed' : 'status-muted'}>{p.enabled ? 'Enabled by administrator' : 'Disabled'}</Badge>
         </div>
       ))}</div>}
       <form className="modal-form" onSubmit={submitPlugin}>

@@ -1,4 +1,5 @@
 .env
+/.venv/
 backend/.env
 /data/
 /logs/

@@ -270,10 +270,11 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
 
   it('shows the Termux guide on first launch and opens login only after the local ARGUS endpoints respond', async () => {
     let ready = false
+    let apiVersion = 2
     const base = 'http://127.0.0.1:8000'
     const request = vi.fn(async ({ url }: { url: string }) => ({
       status: 200, url, headers: { 'content-type': 'application/json' },
-      data: url.endsWith('/api/health') ? (ready ? { service: 'argus-api', status: 'ok' } : { status: 'ok' })
+      data: url.endsWith('/api/health') ? (ready ? { service: 'argus-api', status: 'ok', api_version: apiVersion } : { status: 'ok' })
         : { guest_enabled: true, registration_open: true },
     }))
     vi.stubGlobal('Capacitor', {
@@ -282,15 +283,24 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
       Plugins: { CapacitorHttp: { request } },
     })
     render(wrap(<App />))
-    expect(screen.getByRole('heading', { name: /set up argus in termux/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Welcome to ARGUS' })).toBeVisible()
     expect(request).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /check connection and open argus/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/did not respond/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Get started' }))
+    fireEvent.click(screen.getByRole('button', { name: 'I already installed it' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Installation finished' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection now' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not an argus backend/i)
     expect(getApiBase()).toBe('')
     ready = true
-    fireEvent.click(screen.getByRole('button', { name: /check connection and open argus/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection now' }))
+    expect(await screen.findByText('Update required')).toBeVisible()
+    expect(getApiBase()).toBe('')
+    apiVersion = 1
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open ARGUS' }))
     await waitFor(() => expect(getApiBase()).toBe(base))
-    await waitFor(() => expect(screen.queryByRole('heading', { name: /set up argus in termux/i })).not.toBeInTheDocument())
+    expect(screen.queryByRole('heading', { name: 'Welcome to ARGUS' })).not.toBeInTheDocument()
     expect(request.mock.calls.every(([call]) => call.url.startsWith(base))).toBe(true)
   })
 
@@ -307,6 +317,7 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
       } },
     })
     render(wrap(<App />))
+    fireEvent.click(screen.getByRole('button', { name: 'Get started' }))
     fireEvent.click(await screen.findByRole('button', { name: /install termux from google play/i }))
     expect(action).toHaveBeenCalledTimes(1)
     installed = true
@@ -384,7 +395,7 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(calls[1].headers?.Authorization).toBeUndefined()
   })
 
-  it('renders Windows desktop minimize, maximize, and fullscreen controls in Layout and invokes Tauri commands', async () => {
+  it('renders Windows desktop minimize, maximize, fullscreen, and close controls in Layout and invokes Tauri commands', async () => {
     const invokeMock = vi.fn().mockResolvedValue(true)
     vi.stubGlobal('__TAURI_INTERNALS__', { invoke: invokeMock })
     useAuth.setState({ user: { id: 1, email: 'desktop@example.org', display_name: 'Desktop', role: 'analyst' } })
@@ -397,6 +408,9 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     fireEvent.click(screen.getByRole('button', { name: /Maximize window/i }))
     fireEvent.click(screen.getByRole('button', { name: /Enter fullscreen/i }))
 
+    fireEvent.click(screen.getByRole('button', { name: 'Close ARGUS' }))
+
+    expect(invokeMock).toHaveBeenCalledWith('window_close', undefined)
     expect(invokeMock).toHaveBeenCalledWith('window_minimize', undefined)
     expect(invokeMock).toHaveBeenCalledWith('window_toggle_maximize', undefined)
     expect(invokeMock).toHaveBeenCalledWith('window_toggle_fullscreen', undefined)

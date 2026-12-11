@@ -73,7 +73,7 @@ from app.services.map_intelligence import (
     geocode_unresolved_investigation_locations,
 )
 from app.services.palantir_fusion import build_palantir_fusion_dossier
-from app.services.portability import MAX_BUNDLE_BYTES, export_investigations_bundle, import_investigations_bundle
+from app.services.portability import MAX_BUNDLE_BYTES, duplicate_investigation, export_investigations_bundle, import_investigations_bundle
 from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
 )
@@ -1685,6 +1685,23 @@ def export_one_investigation(
     if not bundle["investigations"]:
         raise HTTPException(status_code=404, detail="Investigation not found")
     return _export_bundle_response(bundle, f"argus-investigation-{investigation_id}.json")
+
+
+@app.post("/api/v1/investigations/{investigation_id}/duplicate", status_code=201)
+def duplicate_investigation_route(investigation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    record = owned_investigation(db, user, investigation_id)
+    if record.status in {"running", "queued", "recovering"}:
+        raise HTTPException(status_code=409, detail="Stop the current collection before copying this case.")
+    if user.is_guest:
+        count = db.query(Investigation).filter(Investigation.owner_id == user.id).count()
+        if count >= settings.guest_max_investigations:
+            raise HTTPException(status_code=403, detail="This guest workspace has reached its investigation limit.")
+    try:
+        copy = duplicate_investigation(db, user.id, record.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit(db, user, "investigation.duplicate", "investigation", copy["id"], {"source_case_id": record.id})
+    return copy
 
 
 @app.post("/api/v1/investigations/import", status_code=201)

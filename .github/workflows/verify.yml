@@ -44,6 +44,11 @@ jobs:
         run: bash scripts/release_check.sh
       - name: Smoke-test the embedded worker over guarded loopback HTTP
         run: PYTHONPATH=backend python backend/tests/smoke_embedded_job_host.py
+      - name: Verify browser journeys against the packaged frontend
+        run: |
+          npm ci --prefix e2e
+          (cd e2e && npx --no-install playwright install --with-deps chromium)
+          bash scripts/run_e2e.sh
 
   android-connected:
     runs-on: ubuntu-latest

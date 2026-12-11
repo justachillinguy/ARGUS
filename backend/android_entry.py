@@ -29,7 +29,7 @@ _routes = {
     "POST": (
         BASE + r"/auth/(?:guest|guest/convert|register|login|refresh|logout|change-password)",
         BASE + r"/runtime/(?:dns-lookup|(?:domain|url)-cases/\d+/run|cases/\d+/(?:review|routing|job(?:/cancel)?))",
-        BASE + r"/investigations(?:/import|/upload-image|/\d+/(?:targets|hypotheses|annotations|summary))?",
+        BASE + r"/investigations(?:/import|/upload-image|/\d+/(?:targets|hypotheses|annotations|summary|duplicate))?",
         BASE + r"/(?:collections|saved-searches|search/nl)",
         BASE + r"/intelligence/(?:ingest|analyze|decode|extract|correlate|\d+/reprocess)",
         BASE + r"/resolutions/\d+/decide",

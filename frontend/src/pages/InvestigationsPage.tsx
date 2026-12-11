@@ -5,7 +5,7 @@ import { useConnectivity } from '../lib/connectivity'
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Camera, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Image as ImageIcon, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, AIInteractionMode, downloadInvestigationBundle, Investigation, InvestigationMode, TargetType, UploadedImage, uploadInvestigationImage } from '../lib/api'
 import { copyTextCrossPlatform, isCapacitorNative, pickImageCrossPlatform } from '../lib/platform'
 import { AuthenticatedImage } from '../components/AuthenticatedImage'
@@ -28,8 +28,9 @@ export function InvestigationsPage() {
   const canRunInvestigation = canRunExistingInvestigation()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const prefillType = (params.get('targetType') as TargetType) || 'domain'
-  const prefillTarget = params.get('target') || ''
+  const draft = useLocation().state as { prefillType?: TargetType; prefillTarget?: string; reviewType?: boolean } | null
+  const prefillType = draft?.prefillType || (params.get('targetType') as TargetType) || 'domain'
+  const prefillTarget = draft?.prefillTarget || params.get('target') || ''
   const prefillTitle = params.get('title') || ''
   const [creating, setCreating] = useState(params.get('new') === '1')
   const [omniInput, setOmniInput] = useState('')
@@ -62,7 +63,7 @@ export function InvestigationsPage() {
 
   const closeModal = () => {
     setCreating(false)
-    if (params.has('new')) setParams({})
+    if (params.has('new')) setParams({}, { replace: true, state: null })
   }
 
   const create = useMutation({
@@ -110,14 +111,23 @@ export function InvestigationsPage() {
   })
 
   const toggleHide = useMutation({
-    mutationFn: ({ id, hide }: { id: number; hide: boolean }) =>
+    mutationFn: ({ id, hide, exclude }: { id: number; hide: boolean; exclude: boolean }) =>
       api(`/api/v1/investigations/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ is_hidden: hide, exclude_from_correlation: hide }),
+        body: JSON.stringify({ is_hidden: hide, exclude_from_correlation: exclude }),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['investigations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+  })
+
+  const copyInv = useMutation({
+    mutationFn: (id: number) => api<{id: number}>(`/api/v1/investigations/${id}/duplicate`, { method: 'POST' }),
+    onSuccess: ({ id }) => {
+      queryClient.invalidateQueries({ queryKey: ['investigations'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      navigate(`/investigations/${id}`)
     },
   })
 
@@ -165,19 +175,7 @@ export function InvestigationsPage() {
   }
 
   const launchTarget = (targetType: TargetType, normalized: string) => {
-    if (targetType === 'email') {
-      navigate(`/investigations?new=1&targetType=email&target=${encodeURIComponent(normalized)}&title=${encodeURIComponent(`Email OSINT: ${normalized}`)}`)
-      return
-    }
-    create.mutate({
-      title: `${targetType.toUpperCase()} OSINT: ${normalized}`,
-      description: 'Launched via universal indicator parser.',
-      target_type: targetType,
-      target: normalized,
-      mode: 'standard',
-      authorization_confirmed: true,
-      _autoRun: true,
-    })
+    navigate('/investigations?new=1', { state: { prefillType: targetType, prefillTarget: normalized } })
   }
 
   const quickLaunch = async (event: FormEvent) => {
@@ -226,6 +224,8 @@ export function InvestigationsPage() {
     </div>
 
     {portabilityMsg && <div className="description-banner">{portabilityMsg}</div>}
+    {copyInv.error && <div role="alert" className="error-message">{copyInv.error.message}</div>}
+    {toggleHide.error && <div role="alert" className="error-message">{toggleHide.error.message}</div>}
     {portabilityError && <div className="error-message">{portabilityError}</div>}
 
     <Card className="omni-card">
@@ -233,7 +233,7 @@ export function InvestigationsPage() {
         <Sparkles size={16}/>
         <Input value={omniInput} onChange={(e) => { setOmniInput(e.target.value); setOmniDetected(null) }} placeholder="Paste any indicator: domain, IP, URL, AS13335, SHA-256 hash/cert, Organization, Name, @username, email, +phone, crypto, or image URL..."/>
         <Button type="submit" disabled={create.isPending || omniInput.trim().length < 2}>
-          <Radar size={15}/> {create.isPending ? 'Creating...' : canRunInvestigation ? 'Auto-investigate' : 'Create workspace'}
+          <Radar size={15}/> Review target
         </Button>
       </form>
       {omniDetected && (
@@ -300,9 +300,9 @@ export function InvestigationsPage() {
           type="button"
           className={`pivot-btn ${showHidden ? 'active' : ''}`}
           onClick={() => setShowHidden((v) => !v)}
-          title="Toggle visibility of hidden investigations (hidden investigations are excluded from cross-correlation)"
+          title="Include archived investigations"
         >
-          {showHidden ? <Eye size={13}/> : <EyeOff size={13}/>} {showHidden ? 'Showing hidden' : `Hidden (${data?.hidden_count ?? 0})`}
+          {showHidden ? <Eye size={13}/> : <EyeOff size={13}/>} {showHidden ? 'Showing archived' : `Archive (${data?.hidden_count ?? 0})`}
         </button>
         <span className="list-count">{items.length} investigations</span>
       </div>
@@ -318,12 +318,14 @@ export function InvestigationsPage() {
                   <small>{item.description || 'No description provided'}</small>
                 </div>
                 <div className="investigation-metrics"><span><b>{item.entities_count}</b><small>ENTITIES</small></span><span><b>{item.evidence_count}</b><small>EVIDENCE</small></span></div>
-                {(item.is_hidden || item.exclude_from_correlation) && <Badge className="status-muted">Hidden · Not correlated</Badge>}
+                {(item.is_hidden || item.exclude_from_correlation) && <Badge className="status-muted">{item.is_hidden ? 'Archived' : 'Excluded from cross-case matches'}</Badge>}
                 <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{usesEmbeddedAndroidBackend() && item.status === 'pending' ? 'Created' : item.status.replace(/_/g, ' ')}</Badge>
                 <div className="investigation-updated">{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</div>
                 <ArrowRight className="item-arrow" size={16}/>
               </Link>
               <div className="row-action-btns">
+                <button type="button" className="pivot-btn" disabled={copyInv.isPending || ['running', 'queued', 'recovering'].includes(item.status)}
+                  onClick={() => copyInv.mutate(item.id)}><Copy size={12}/> Duplicate</button>
                 <button
                   type="button"
                   className="pivot-btn"
@@ -352,10 +354,10 @@ export function InvestigationsPage() {
                   type="button"
                   className="pivot-btn"
                   disabled={toggleHide.isPending}
-                  title={item.is_hidden ? 'Unhide and allow cross-correlation' : 'Hide from list and exclude from cross-correlation'}
-                  onClick={() => toggleHide.mutate({ id: item.id, hide: !item.is_hidden })}
+                  title={item.is_hidden ? 'Restore investigation' : 'Archive investigation'}
+                  onClick={() => toggleHide.mutate({ id: item.id, hide: !item.is_hidden, exclude: Boolean(item.exclude_from_correlation) })}
                 >
-                  {item.is_hidden ? <Eye size={12}/> : <EyeOff size={12}/>} {item.is_hidden ? 'Unhide' : 'Hide'}
+                  {item.is_hidden ? <Eye size={12}/> : <EyeOff size={12}/>} {item.is_hidden ? 'Restore' : 'Archive'}
                 </button>
                 <button
                   type="button"
@@ -373,7 +375,7 @@ export function InvestigationsPage() {
       ) : <EmptyState icon={<Radar size={22}/>} title="Nothing here yet" description="Try another filter or launch your first investigation." action={<Button size="sm" onClick={() => setCreating(true)}><Plus size={14}/> New investigation</Button>}/>}
     </Card>
 
-    {creating && <CreateModal initialType={prefillType} initialTarget={prefillTarget} initialTitle={prefillTitle} onClose={closeModal} onSubmit={(body) => create.mutate(body)} loading={create.isPending} error={create.error?.message}/>}
+    {creating && <CreateModal reviewType={draft?.reviewType} initialType={prefillType} initialTarget={prefillTarget} initialTitle={prefillTitle} onClose={closeModal} onSubmit={(body) => create.mutate(body)} loading={create.isPending} error={create.error?.message}/>}
   </div>
 }
 
@@ -411,16 +413,26 @@ const SCOPE_DESCRIPTIONS: Record<TargetType, string> = {
   gaia: 'Validates a supplied numeric identifier and reports field-by-field availability. A GAIA number alone cannot retrieve private profile, Chat, Play Games, or calendar data; Google numeric ID namespaces are not interchangeable.',
 }
 
+const CASE_TEMPLATES: { name: string; type: TargetType; scope: string }[] = [
+  { name: 'Public infrastructure research', type: 'asn', scope: 'Review public registration and routing. Record observation dates and distinguish shared infrastructure from ownership.' },
+  { name: 'Domain analysis', type: 'domain', scope: 'Review public DNS, registration and certificate records. Record which source supports each observation.' },
+  { name: 'Organization research', type: 'organization', scope: 'Use exact registry references and published websites. Keep similarly named organizations separate.' },
+  { name: 'Application verification', type: 'organization', scope: 'Record the official store page, publisher, and exact listing or package identifier. Corroborate publisher claims with official links.' },
+  { name: 'Media analysis', type: 'image', scope: 'Inspect the authorized file, record its hash and available metadata, and keep observations separate from interpretations.' },
+  { name: 'Authorized security assessment', type: 'domain', scope: 'Record the owner, written authorization, approved targets and dates. Review published advisories and passive observations within that scope.' },
+]
+
 function CreateModal({
   initialType = 'domain',
   initialTarget = '',
   initialTitle = '',
+  reviewType = false,
   onClose,
   onSubmit,
   loading,
   error,
 }: {
-  initialType?: TargetType; initialTarget?: string; initialTitle?: string;
+  initialType?: TargetType; initialTarget?: string; initialTitle?: string; reviewType?: boolean;
   onClose: () => void; onSubmit: (body: any) => void; loading: boolean; error?: string
 }) {
   const canRunInvestigation = canRunExistingInvestigation()
@@ -433,6 +445,7 @@ function CreateModal({
   const [maxHops, setMaxHops] = useState(2)
   const [secondaryRaw, setSecondaryRaw] = useState('')
   const [authorized, setAuthorized] = useState(false)
+  const [secondaryError, setSecondaryError] = useState('')
   const [autoRun, setAutoRun] = useState(canRunInvestigation)
   const worker = useEmbeddedWorker()
   const network = useConnectivity((s) => s.networkStatus)
@@ -484,14 +497,22 @@ function CreateModal({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setSecondaryError('')
     const action = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value
     const secondary_targets: { target_type: TargetType; target: string }[] = []
-    for (const line of secondaryRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 10)) {
+    const lines = secondaryRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+    if (lines.length > 10) {
+      setSecondaryError('Enter up to 10 additional targets.')
+      return
+    }
+    for (const line of lines) {
       try {
-        const det = await api<{ target_type: TargetType; normalized: string }>(`/api/v1/targets/detect?q=${encodeURIComponent(line)}`)
+        const det = await api<DetectedTarget>(`/api/v1/targets/detect?q=${encodeURIComponent(line)}`)
+        if (det.ambiguous) throw new Error('Ambiguous secondary target')
         secondary_targets.push({ target_type: det.target_type, target: det.normalized })
       } catch {
-        // Ignore invalid optional secondary line; backend validates primary
+        setSecondaryError(`Could not determine the type for “${line}”. Add it after saving the case, where you can select its type.`)
+        return
       }
     }
     onSubmit({
@@ -502,9 +523,23 @@ function CreateModal({
     })
   }
 
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={(e) => e.stopPropagation()}>
-    <div className="modal-heading"><div><div className="eyebrow">NEW WORKSPACE</div><h2>Create investigation</h2><p>Select target, investigation mode, and hop budget.</p></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-investigation-title" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-heading"><div><h2 id="create-investigation-title">Create investigation</h2><p>Add a target and define what you plan to research.</p></div><button type="button" className="icon-btn" aria-label="Close creation form" onClick={onClose}><X size={18}/></button></div>
     <form className="modal-form" onSubmit={submit}>
+      <label>Template <span className="optional">OPTIONAL</span>
+        <select className="input" defaultValue="" onChange={event => {
+          const template = CASE_TEMPLATES.find(item => item.name === event.target.value)
+          if (!template) return
+          if (!title) setTitle(template.name)
+          if (!description) setDescription(template.scope)
+          if (!target) setTargetType(template.type)
+          setAutoRun(false)
+        }}>
+          <option value="">Blank investigation</option>
+          {CASE_TEMPLATES.map(item => <option key={item.name}>{item.name}</option>)}
+        </select>
+      </label>
+      {reviewType && <p className="description-banner">Several types match this clue. Review the selected type before creating the case.</p>}
       <label>Investigation title<Input required minLength={2} maxLength={180} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Example: Target footprint & correlations"/></label>
       <div className="form-two">
         <label>Target type
@@ -515,9 +550,9 @@ function CreateModal({
             <option value="asn">{canRunInvestigation ? 'ASN (BGP Prefixes)' : 'ASN'}</option>
             <option value="cert">TLS Cert Fingerprint</option>
             <option value="hash">File Hash (MD5/SHA1/SHA256)</option>
-            <option value="email">{canRunInvestigation ? 'Email (Breaches + Platforms)' : 'Email'}</option>
+            <option value="email">Email</option>
             <option value="gaia">Google numeric ID (GAIA-shaped, unverified)</option>
-            <option value="username">{canRunInvestigation ? 'Username (Social + Leaks)' : 'Username'}</option>
+            <option value="username">Username</option>
             <option value="name">Full Name / Person</option>
             <option value="organization">Organization</option>
             <option value="phone">Phone Number</option>
@@ -535,7 +570,7 @@ function CreateModal({
           </p>
         </div>
       )}
-      {canRunInvestigation && <div className="form-two">
+      {canRunInvestigation && <details className="case-advanced"><summary>Advanced settings</summary><div className="form-two">
         <label>Investigation mode
           <select className="input" value={mode} onChange={(e) => setMode(e.target.value as InvestigationMode)}>
             <option value="quick">Quick Scan (Hop 0, fast)</option>
@@ -553,8 +588,8 @@ function CreateModal({
             <option value="manual">Manual (Human Analyst Only)</option>
           </select>
         </label>
-      </div>}
-      {canRunInvestigation && aiMode === 'ai_only' && (
+      </div>
+      {aiMode === 'ai_only' && (
         <div className="ai-setup-card">
           <div className="ai-setup-card-head">
             <b>Full AI Mode — Agent Setup Prompt &amp; Anti-Drift Guide</b>
@@ -573,13 +608,13 @@ function CreateModal({
           {showSetupPrompt && <pre className="ai-setup-pre">{setupPromptText}</pre>}
         </div>
       )}
-      {canRunInvestigation && <label>Max pivot hops (0–4)
+      <label>Max pivot hops (0–4)
         <Input type="number" min={0} max={4} value={maxHops} onChange={(e) => setMaxHops(Number(e.target.value))}/>
-      </label>}
+      </label></details>}
       {targetType === 'image' && <div className="image-upload-box"><label className="upload-trigger"><Upload size={15}/><span>{uploading ? 'Uploading & verifying image...' : 'Upload local image (JPEG, PNG, WebP, GIF, TIFF)'}</span><input type="file" accept="image/*" onChange={handleFile} hidden/></label>{isCapacitorNative() && <div className="row-actions" style={{marginTop: 8}}><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('camera')}><Camera size={13}/> Camera</Button><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('photos')}><ImageIcon size={13}/> Photo library</Button></div>}{uploaded && <div className="upload-preview"><AuthenticatedImage source={uploaded.target} alt={uploaded.original_name}/><div><b>{uploaded.original_name}</b><small>{uploaded.format} · {uploaded.width}×{uploaded.height} · {(uploaded.size_bytes / 1024).toFixed(1)} KB</small></div></div>}{uploadError && <div className="error-message">{uploadError}</div>}</div>}
       <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
       <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
-      {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>{canRunInvestigation ? 'I own this email address or have explicit authorization to assess its public exposure and registered platforms.' : 'I own this email address or have permission to include it in this case.'}</span></label>}
+      {(targetType === 'email' || secondaryRaw.includes('@')) && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own these email addresses or have permission to include them in this case.</span></label>}
       {canRunInvestigation && <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>}
       {localReady && sourceNotice && <p className="muted">{sourceNotice} {network === 'offline'
         ? 'Live lookups need internet. You can create this case without them.'
@@ -596,7 +631,7 @@ function CreateModal({
               : targetType === 'image'
             ? 'The local engine reads the properties and SHA-256 of an image you upload. It does not identify a location or source.'
             : 'Review the supplied target and saved evidence on-device. No external lookup runs for this target type.'}</p></div>
-      {error && <div className="error-message">{error}</div>}
+      {(secondaryError || error) && <div className="error-message" role="alert">{secondaryError || error}</div>}
       <div className="modal-actions">
         <Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>
         {localReady && sourceNotice && network !== 'offline' && <Button type="submit" value="public"

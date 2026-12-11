@@ -127,6 +127,16 @@ def test_export_all_and_import_bundle_with_id_remapping():
         assert single_export.json()["total_investigations"] == 1
         assert client.get("/api/v1/investigations/99999/export", headers=headers).status_code == 404
 
+        assert client.post(f"/api/v1/investigations/{original_id}/duplicate", headers=other_headers).status_code == 404
+        copied = client.post(f"/api/v1/investigations/{original_id}/duplicate", headers=headers)
+        assert copied.status_code == 201
+        clone = copied.json()
+        assert clone["id"] != original_id and clone["title"] == "Backup Domain (copy)"
+        assert clone["evidence_imported"] == 1
+        copied_detail = client.get(f"/api/v1/investigations/{clone['id']}", headers=headers).json()
+        assert copied_detail["investigation"]["exclude_from_correlation"]
+        assert not copied_detail["tasks"]
+
         tampered = json.loads(json.dumps(bundle))
         tampered["investigations"][0]["title"] = "modified after export"
         rejected = client.post("/api/v1/investigations/import", headers=headers, json=tampered)

@@ -771,7 +771,7 @@ export function WorkspacePage() {
         {hypotheses.length ? hypotheses.map((h) => (
           <div key={h.id} className="intel-panel-card">
             <div className="card-heading">
-              <div><b>{h.title}</b><small>{h.hypothesis_type} · {Math.round(h.confidence * 100)}% confidence</small></div>
+              <div><b>{h.title}</b><small>{h.hypothesis_type} · Support score {Math.round(h.confidence * 100)}/100</small></div>
               <div className="workspace-actions">
                 <Badge className={h.status === 'confirmed' ? 'status-completed' : h.status === 'refuted' ? 'status-failed' : 'status-pending'}>{h.status}</Badge>
                 {h.probability_label && (
@@ -1212,7 +1212,7 @@ export function WorkspacePage() {
 
     {activeTab === 'entities' && <>
       <Card className="wide-card">
-        <div className="card-heading"><div><h2>Discovered entities</h2><p>Normalized findings across OSINT collectors — <b>tap or double-click any finding</b> to inspect how to find &amp; verify it, probability tier, and removal options</p></div><Link className="text-link" to={`/investigations/${id}/graph`}>Open graph <GitFork size={14}/></Link></div>
+        <div className="card-heading"><div><h2>Discovered entities</h2><p>Normalized findings across OSINT collectors — <b>tap or double-click any finding</b> to inspect how to find &amp; verify it, source, verification and limitations</p></div><Link className="text-link" to={`/investigations/${id}/graph`}>Open graph <GitFork size={14}/></Link></div>
         <div className="list-toolbar" style={{marginBottom: 10}}>
           <div className="search-input">
             <Search size={14}/>
@@ -1243,7 +1243,7 @@ export function WorkspacePage() {
           </div>
         })}</div> : <EmptyState icon={<Target size={20}/>} title="No entities discovered" description="Start collection to discover public entities."/>}
       </Card>
-      {visibleRelationships.length > 0 && <Card className="evidence-card"><div className="card-heading"><div><h2>Entity connections</h2><p>Evidence-backed relationships with calibrated probability levels</p></div><Badge>{visibleRelationships.length} links</Badge></div><div className="rel-list">{visibleRelationships.map((rel) => <div className="rel-row" key={rel.id}><div className="rel-chain"><code className="rel-node">{rel.source}</code><span className="rel-type">{rel.type.replace(/_/g, ' ')}</span><code className="rel-node">{rel.target}</code>{rel.probability_label && <Badge className={`prob-badge prob-${rel.probability_level || 'moderate'}`}>{rel.probability_label}</Badge>}</div><small className="rel-exp">{rel.explanation}</small></div>)}</div></Card>}
+      {visibleRelationships.length > 0 && <Card className="evidence-card"><div className="card-heading"><div><h2>Entity connections</h2><p>Source observations and analyst interpretations</p></div><Badge>{visibleRelationships.length} links</Badge></div><div className="rel-list">{visibleRelationships.map((rel) => <div className="rel-row" key={rel.id}><div className="rel-chain"><code className="rel-node">{rel.source}</code><span className="rel-type">{rel.type.replace(/_/g, ' ')}</span><code className="rel-node">{rel.target}</code>{rel.probability_label && <Badge className={`prob-badge prob-${rel.probability_level || 'moderate'}`}>{rel.probability_label}</Badge>}</div><small className="rel-exp">{rel.explanation}</small></div>)}</div></Card>}
     </>}
 
     {activeTab === 'evidence' && <>
@@ -1260,7 +1260,7 @@ export function WorkspacePage() {
                     <td><b>{ev.module_id}</b><small>{ev.source_name} · v{ev.version || 1}</small></td>
                     <td className="numeric">{Math.round((ev.source_reliability ?? ev.confidence) * 100)}%</td>
                     <td><Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge></td>
-                    <td className="numeric">{Math.round(ev.confidence * 100)}%</td>
+                    <td className="numeric">{Math.round(ev.confidence * 100)}/100</td>
                     <td className="muted">{ev.collected_at ? new Date(ev.collected_at).toLocaleString() : '—'}</td>
                   </tr>
                   {open && <tr className="evidence-detail-row"><td colSpan={6}><div className="evidence-json-wrap"><div className="evidence-hash-line">SHA-256: <code>{ev.evidence_hash}</code> · Verification: <code>{ev.verification_status}</code></div><pre>{JSON.stringify(ev.data, null, 2)}</pre></div></td></tr>}
@@ -1274,7 +1274,7 @@ export function WorkspacePage() {
                   <button type="button" className="mobile-evidence-head" onClick={() => setExpandedEvidence(open ? null : ev.id)}>
                     <div>
                       <b>{ev.module_id}</b>
-                      <small>{ev.source_name} · {Math.round(ev.confidence * 100)}% conf · {ev.verification_status}</small>
+                      <small>{ev.source_name} · Score {Math.round(ev.confidence * 100)}/100 · {ev.verification_status}</small>
                     </div>
                     <div className="row-actions">
                       <Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge>

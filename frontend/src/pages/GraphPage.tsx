@@ -158,6 +158,22 @@ function downloadSvgDrawing(nodes: Node[], edges: Edge[], title: string) {
   URL.revokeObjectURL(url)
 }
 
+type GraphLayout = 'constellation' | 'hierarchical' | 'radial' | 'grid'
+type Positions = Record<string, { x: number; y: number }>
+
+function readGraphPositions(key: string): Positions {
+  if (!key) return {}
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) || '{}')
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+    return Object.fromEntries(Object.entries(saved).filter(([id, point]) =>
+      id !== '__proto__' && point && Number.isFinite(point.x) && Number.isFinite(point.y),
+    ))
+  } catch {
+    return {}
+  }
+}
+
 function GraphCanvasInner() {
   const narrow = useNarrowLayout()
   const routeParams = useParams()
@@ -165,7 +181,7 @@ function GraphCanvasInner() {
   const rf = useReactFlow()
   const [selectedId, setSelectedId] = useState(routeParams.id || '')
   const [graphMode, setGraphMode] = useState<'standard' | 'clusters' | 'infrastructure' | 'identity' | 'evidence'>('standard')
-  const [layoutMode, setLayoutMode] = useState<'constellation' | 'hierarchical' | 'radial' | 'grid'>('constellation')
+  const [layoutMode, setLayoutMode] = useState<GraphLayout>('constellation')
   const [minConfidence, setMinConfidence] = useState(0)
   const [nodeQuery, setNodeQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
@@ -190,8 +206,8 @@ function GraphCanvasInner() {
   const [directedPath, setDirectedPath] = useState(false)
   const [revealedMemberIds, setRevealedMemberIds] = useState<string[]>([])
 
-  // Persistent map of user-dragged node positions so interacting with nodes doesn't snap back
-  const draggedPositionsRef = useRef<Record<string, { x: number; y: number }>>({})
+  const draggedPositionsRef = useRef<Positions>({})
+  const history = useRef<{ undo: Positions[]; redo: Positions[] }>({ undo: [], redo: [] })
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
@@ -211,6 +227,20 @@ function GraphCanvasInner() {
     enabled: !!investigationId,
   })
   const { data: detail } = useQuery({ queryKey: ['investigation', investigationId], queryFn: () => api<any>(`/api/v1/investigations/${investigationId}`), enabled: !!investigationId })
+
+  const caseKey = detail?.investigation?.public_id
+  const layoutKey = caseKey ? `argus-graph-layout:${caseKey}:${layoutMode}` : ''
+
+  useEffect(() => {
+    draggedPositionsRef.current = readGraphPositions(layoutKey)
+    history.current = { undo: [], redo: [] }
+    setLayoutVersion(version => version + 1)
+  }, [layoutKey])
+
+  useEffect(() => {
+    setSelectedEdge(null)
+    setSelectedNodeId(null)
+  }, [investigationId])
 
   const numericNodeId = selectedNodeId && /^\d+$/.test(selectedNodeId) ? Number(selectedNodeId) : null
   const { data: drilldown } = useQuery({
@@ -343,7 +373,7 @@ function GraphCanvasInner() {
       }
     })
     setNodes(nextNodes)
-  }, [filteredRawNodes, layoutMode, highlightedNodeIds, neighborIds, selectedNodeId, dragLocked, layoutVersion, setNodes])
+  }, [filteredRawNodes, layoutMode, highlightedNodeIds, neighborIds, selectedNodeId, dragLocked, layoutKey, layoutVersion, setNodes])
 
   useEffect(() => {
     const nextEdges: Edge[] = displayEdges
@@ -377,18 +407,37 @@ function GraphCanvasInner() {
     setEdges(nextEdges)
   }, [displayEdges, visibleNodeIds, highlightedEdgeIds, neighborIds, setEdges])
 
+  const writePositions = useCallback((positions: Positions) => {
+    draggedPositionsRef.current = positions
+    if (layoutKey) {
+      try { localStorage.setItem(layoutKey, JSON.stringify(positions)) } catch { /* Storage is optional. */ }
+    }
+    setLayoutVersion(version => version + 1)
+  }, [layoutKey])
+
+  const recordPositionChange = useCallback((positions: Positions) => {
+    history.current.undo = [...history.current.undo.slice(-31), draggedPositionsRef.current]
+    history.current.redo = []
+    writePositions(positions)
+  }, [writePositions])
+
   const handleNodeDragStop = useCallback((_event: unknown, node: Node) => {
-    draggedPositionsRef.current[node.id] = { x: node.position.x, y: node.position.y }
-  }, [])
+    recordPositionChange({ ...draggedPositionsRef.current, [node.id]: { x: node.position.x, y: node.position.y } })
+  }, [recordPositionChange])
+
+  const restorePositionChange = (direction: 'undo' | 'redo') => {
+    const snapshot = history.current[direction].pop()
+    if (!snapshot) return
+    history.current[direction === 'undo' ? 'redo' : 'undo'].push(draggedPositionsRef.current)
+    writePositions(snapshot)
+  }
 
   const resetLayout = () => {
-    draggedPositionsRef.current = {}
-    setLayoutVersion((v) => v + 1)
+    recordPositionChange({})
     setTimeout(() => rf.fitView({ padding: 0.2, duration: 350 }), 60)
   }
 
-  const switchLayout = (mode: 'constellation' | 'hierarchical' | 'radial' | 'grid') => {
-    draggedPositionsRef.current = {}
+  const switchLayout = (mode: GraphLayout) => {
     setLayoutMode(mode)
     setTimeout(() => rf.fitView({ padding: 0.2, duration: 350 }), 60)
   }
@@ -563,6 +612,8 @@ function GraphCanvasInner() {
               <button type="button" className="graph-tool-btn" onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out" aria-label="Zoom out"><ZoomOut size={13}/></button>
               <button type="button" className="graph-tool-btn" onClick={() => rf.fitView({ padding: 0.2, duration: 300 })} title="Fit view"><Maximize2 size={13}/> Fit</button>
               <button type="button" className="graph-tool-btn" onClick={resetLayout} title="Reset dragged node positions"><RotateCcw size={13}/> Reset</button>
+              <button type="button" className="graph-tool-btn" disabled={!history.current.undo.length} onClick={() => restorePositionChange('undo')}>Undo move</button>
+              <button type="button" className="graph-tool-btn" disabled={!history.current.redo.length} onClick={() => restorePositionChange('redo')}>Redo move</button>
               <button type="button" className={`graph-tool-btn ${dragLocked ? 'active' : ''}`} onClick={() => setDragLocked((v) => !v)} title={dragLocked ? 'Unlock node dragging' : 'Lock node positions'}>
                 {dragLocked ? <Lock size={13}/> : <Unlock size={13}/>} {dragLocked ? 'Locked' : 'Drag'}
               </button>
@@ -625,7 +676,7 @@ function GraphCanvasInner() {
                   )}
                   {selectedEdge.data?.isBundle
                     ? <Badge>{selectedEdge.data.count} relationship records</Badge>
-                    : <Badge>{selectedEdge.data?.cross_match ? "Unscored candidate" : Math.round(Number(selectedEdge.data?.confidence || 0) * 100) + "%"}</Badge>}
+                    : <Badge>{selectedEdge.data?.cross_match ? "Unscored candidate" : Math.round(Number(selectedEdge.data?.confidence || 0) * 100) + "/100 score"}</Badge>}
                 </div>
               </div>
               <p className="inspector-desc">{selectedEdge.data?.isBundle
@@ -642,8 +693,12 @@ function GraphCanvasInner() {
                 </> : <>
                   <small>Verification: <b>{selectedEdge.data?.verificationStatus || 'unknown'}</b></small>
                   <small>Direction: <b>{selectedEdge.data?.direction || 'source → target'}</b> · Type: <b>{selectedEdge.data?.isInferred ? 'Inferred' : 'directed record'}</b></small>
-                  {(selectedEdge.data?.probabilityFactors || []).length > 0 && <small>Probability basis: {(selectedEdge.data.probabilityFactors as string[]).join(' · ')}</small>}
-                  {(selectedEdge.data?.evidenceIds || []).length > 0 && <small>Supporting evidence: <code>{(selectedEdge.data.evidenceIds as number[]).map((eid) => `E${eid}`).join(', ')}</code></small>}
+                  {(selectedEdge.data?.probabilityFactors || []).length > 0 && <small>Interpretation basis: {(selectedEdge.data.probabilityFactors as string[]).join(' · ')}</small>}
+                  {(selectedEdge.data?.evidenceIds || []).length > 0 && <div className="row-actions" aria-label="Supporting evidence">
+                    {(selectedEdge.data.evidenceIds as number[]).map(eid =>
+                      <Link key={eid} className="text-link" to={`/investigations/${investigationId}?tab=evidence&evidenceId=${eid}`}>Evidence {eid}</Link>
+                    )}
+                  </div>}
                   {(selectedEdge.data?.sources || []).length > 0 && <small>Sources: {(selectedEdge.data.sources as string[]).join(', ')}</small>}
                   {(selectedEdge.data?.collectionSource || selectedEdge.data?.firstSeen || selectedEdge.data?.lastSeen) && <small>Collection: {selectedEdge.data.collectionSource || 'unknown'} · first {selectedEdge.data.firstSeen || 'unknown'} · last {selectedEdge.data.lastSeen || 'unknown'}</small>}
                 </>}
