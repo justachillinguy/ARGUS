@@ -1,6 +1,8 @@
 package org.argus.osint;
 
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -105,6 +107,46 @@ public final class ArgusNetworkPlugin extends Plugin {
     public void getStatus(PluginCall call) {
         observeDefaultNetwork();
         call.resolve(statusPayload(readStatus()));
+    }
+
+    private static final String TERMUX_PACKAGE = "com.termux";
+
+    private Intent termuxLaunchIntent() {
+        return getContext().getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
+    }
+
+    @PluginMethod
+    public void getTermuxStatus(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("installed", termuxLaunchIntent() != null);
+        call.resolve(result);
+    }
+
+    /** Opens the public launcher or store listing only. Never executes terminal commands. */
+    @PluginMethod
+    public void openTermuxOrStore(PluginCall call) {
+        Intent launch = termuxLaunchIntent();
+        if (launch != null && openIntent(launch)) {
+            call.resolve();
+            return;
+        }
+        Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + TERMUX_PACKAGE));
+        market.setPackage("com.android.vending");
+        if (openIntent(market) || openIntent(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=" + TERMUX_PACKAGE)))) {
+            call.resolve();
+        } else {
+            call.reject("No app can open the Termux listing");
+        }
+    }
+
+    private boolean openIntent(Intent intent) {
+        try {
+            getActivity().startActivity(intent);
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     @Override

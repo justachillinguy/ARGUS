@@ -44,7 +44,7 @@ android {
         applicationId (standalone ? "org.argus.osint.standalone" : "org.argus.osint.guided")
         minSdkVersion (standalone ? 24 : rootProject.ext.minSdkVersion)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
+        versionCode 13
         versionName "0.2.10"
         resValue "string", "argus_edition_label", standalone ? "ARGUS Local" : "ARGUS Connected"
         if (standalone) ndk { abiFilters(*localAbis) }

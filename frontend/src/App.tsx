@@ -23,7 +23,8 @@ import { Layout } from './components/Layout'
 import { ArgusBootScreen, ArgusLogoLockup } from './components/ArgusBrand'
 import { ServerConnectionPanel } from './components/ServerConnectionPanel'
 import { Button } from './components/ui/Button'
-import { TermuxSetup } from './components/TermuxSetup'
+import { TermuxReconnectNotice, TermuxSetup } from './components/TermuxSetup'
+import { usesTermuxConnection } from './lib/termux'
 
 const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })))
 const PasswordChangePage = lazy(() => import('./pages/PasswordChangePage').then((module) => ({ default: module.PasswordChangePage })))
@@ -65,12 +66,14 @@ export default function App() {
   const [checking, setChecking] = useState(true)
   const queryClient = useQueryClient()
   const workspaceStatus = useWorkspaceStatusLabel()
+  const backendStatus = useConnectivity((s) => s.backendStatus)
+  const termuxConnection = usesTermuxConnection()
   const [bootError, setBootError] = useState('')
   const setUser = useAuth((state) => state.setUser)
   const navigate = useNavigate()
   const location = useLocation()
 
-  useEffect(() => initConnectivityAndPwa(), [])
+  useEffect(() => initConnectivityAndPwa(), [termuxConnection])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -179,7 +182,7 @@ export default function App() {
   }, [bootstrapSession, needsTermuxSetup])
 
   useEffect(() => {
-    if (checking) return
+    if (checking || needsTermuxSetup) return
     const controller = new AbortController()
     let timer: number | undefined
     let inFlight = false
@@ -196,7 +199,7 @@ export default function App() {
       if (controller.signal.aborted || inFlight) return
       const status = useConnectivity.getState()
       if (status.backendStatus === 'recovering') return // Manual restart owns readiness until reload.
-      if (!localNative && status.networkStatus === 'offline') return
+      if (!localNative && !termuxConnection && status.networkStatus === 'offline') return
       inFlight = true
       try {
         let version: string | undefined
@@ -232,25 +235,46 @@ export default function App() {
         }
       } finally {
         inFlight = false
-        if (attempt > 0 && attempt <= 4) queue(Math.min(30_000, 1000 * 2 ** attempt))
+        if (termuxConnection) queue(attempt ? Math.min(30000, 3000 * 2 ** Math.min(attempt, 4)) : 12000)
+        else if (attempt > 0 && attempt <= 4) queue(Math.min(30_000, 1000 * 2 ** attempt))
       }
     }
-    const onResume = () => { attempt = 0; queue(300) }
+    const onResume = () => {
+      attempt = 0
+      if (timer !== undefined && termuxConnection) {
+        window.clearTimeout(timer)
+        timer = undefined
+      }
+      queue(300)
+    }
+    const onVisibilityChange = () => {
+      if (!document.hidden) onResume()
+      else if (timer !== undefined) {
+        window.clearTimeout(timer)
+        timer = undefined
+      }
+    }
     const unsubscribe = useConnectivity.subscribe((next, prev) => {
       if ((next.networkStatus === 'online' && prev.networkStatus !== 'online')
           || (next.backendStatus === 'unavailable' && prev.backendStatus === 'ready')) onResume()
     })
     window.addEventListener('focus', onResume)
     window.addEventListener('argus-native-resume', onResume)
-    if (useConnectivity.getState().backendStatus === 'unavailable' && localNative) queue(1000)
+    if (termuxConnection) {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      window.addEventListener('argus-termux-retry', onResume)
+      queue(useConnectivity.getState().backendStatus === 'ready' ? 12000 : 1000)
+    } else if (useConnectivity.getState().backendStatus === 'unavailable' && localNative) queue(1000)
     return () => {
       controller.abort()
       if (timer !== undefined) window.clearTimeout(timer)
       unsubscribe()
       window.removeEventListener('focus', onResume)
       window.removeEventListener('argus-native-resume', onResume)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('argus-termux-retry', onResume)
     }
-  }, [checking, bootError, bootstrapSession, queryClient, setUser])
+  }, [checking, bootError, bootstrapSession, queryClient, setUser, needsTermuxSetup, termuxConnection])
 
   if (needsTermuxSetup) return <TermuxSetup onConnected={() => setNeedsTermuxSetup(false)} />
   if (checking) return <ArgusBootScreen label={workspaceStatus.toUpperCase()} />
@@ -274,6 +298,7 @@ export default function App() {
 
   return (
     <Suspense fallback={<ArgusBootScreen label="LOADING WORKSPACE" />}>
+      {termuxConnection && (backendStatus === 'unavailable' || backendStatus === 'error') && <TermuxReconnectNotice />}
       <Routes>
         <Route path="/login" element={<AuthPage />} />
         <Route path="/change-password" element={<Protected><PasswordChangePage /></Protected>} />

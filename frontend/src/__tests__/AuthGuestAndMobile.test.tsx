@@ -10,6 +10,7 @@ import { GraphPage } from '../pages/GraphPage'
 import { SettingsPage } from '../pages/UtilityPages'
 import { ensureAndroidLocalBackend, getApiBase, platformFetch, setServerConfig, testServerConnection, validateServerUrl } from '../lib/platform'
 import { useAuth } from '../store/auth'
+import { useConnectivity } from '../lib/connectivity'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
@@ -291,6 +292,55 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     await waitFor(() => expect(getApiBase()).toBe(base))
     await waitFor(() => expect(screen.queryByRole('heading', { name: /set up argus in termux/i })).not.toBeInTheDocument())
     expect(request.mock.calls.every(([call]) => call.url.startsWith(base))).toBe(true)
+  })
+
+  it('offers the Android store for missing Termux and opens Termux after installation', async () => {
+    let installed = false
+    const action = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { ArgusNetwork: {
+        getStatus: () => Promise.resolve({ status: 'online' }),
+        getTermuxStatus: () => Promise.resolve({ installed }),
+        openTermuxOrStore: action,
+      } },
+    })
+    render(wrap(<App />))
+    fireEvent.click(await screen.findByRole('button', { name: /install termux from google play/i }))
+    expect(action).toHaveBeenCalledTimes(1)
+    installed = true
+    window.dispatchEvent(new Event('argus-native-resume'))
+    expect(await screen.findByRole('button', { name: 'Open Termux' })).toBeInTheDocument()
+    expect(action).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns when the saved Termux server drops and clears the warning after restarting it', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const base = 'http://127.0.0.1:8000'
+    let ready = true
+    const request = vi.fn(async ({ url }: { url: string }) => ({
+      status: ready ? 200 : 503,
+      url,
+      headers: { 'content-type': 'application/json' },
+      data: url.endsWith('/api/health') ? { service: 'argus-api', status: 'ok' } : { guest_enabled: true },
+    }))
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { CapacitorHttp: { request } },
+    })
+    setServerConfig({ mode: 'server', serverUrl: base, allowInsecureLan: false })
+    render(wrap(<App />))
+    await waitFor(() => expect(useConnectivity.getState().backendStatus).toBe('ready'))
+    ready = false
+    window.dispatchEvent(new Event('argus-native-resume'))
+    expect(await screen.findByText(/connection to termux lost/i)).toBeInTheDocument()
+    expect(screen.getByText('argus start')).toBeInTheDocument()
+    ready = true
+    fireEvent.click(screen.getByRole('button', { name: /check again/i }))
+    await waitFor(() => expect(screen.queryByText(/connection to termux lost/i)).not.toBeInTheDocument())
+    expect(getApiBase()).toBe(base)
   })
 
   it('rejects an invalid or unavailable Android backend bridge', async () => {

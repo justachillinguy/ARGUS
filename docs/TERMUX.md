@@ -4,6 +4,8 @@
 
 The guided Connected APK opens this setup before the sign-in screen. After you start the server in the standard Termux shell, choose **Check connection and open ARGUS**. It tests and saves the local URL automatically; no LAN HTTP or root access is needed. The guide uses the pinned backend revision bundled as text in the app, not an automatic script download. If Android stops Termux, run `argus start` again; case data belongs to the backend rather than the APK. The guided APK has a separate app ID so it can be installed without uninstalling the original build.
 
+If Termux is missing, **Install Termux from Google Play** opens the official listing in the Play Store (or opens the listing in a browser). Use **Official install options** for F-Droid or GitHub if the Play edition is unavailable. If the running backend disappears, the app shows a warning with **Open Termux** and **Check again**. Run `argus start` in Termux and return to ARGUS; no command is run by the APK.
+
 ## Before running
 
 1. Open Termux (use a current Termux build from a trusted F-Droid/GitHub release) and install required system packages — **using Termux's native `python-cryptography` package** so pip never has to compile Rust/C cryptography extensions from source:
