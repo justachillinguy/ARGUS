@@ -79,3 +79,44 @@ test('long case targets, summaries and map text fit a narrow phone', async ({ pa
   await fits('.investigation-link-main')
   await fits('.row-action-btns')
 })
+
+test('running case details and actions do not overlap at desktop or phone widths', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1688, height: 900 })
+  await page.goto('/')
+  await page.getByRole('button', { name: /continue as guest/i }).click()
+  await page.getByRole('link', { name: 'New investigation' }).click()
+  const form = page.getByRole('dialog', { name: 'Create investigation' })
+  const target = `${'analyst'.repeat(7)}@example.org`
+  await form.getByLabel('Investigation title').fill('Running workspace')
+  await form.getByLabel('Target value').fill(target)
+  await form.getByRole('checkbox', { name: /collection immediately/i }).uncheck()
+  await page.route(/\/api\/v1\/investigations\/\d+$/, async route => {
+    const response = await route.fetch()
+    const detail = await response.json()
+    detail.investigation.status = 'running'
+    await route.fulfill({ response, json: detail })
+  })
+  await form.getByRole('button', { name: 'Create workspace' }).click()
+
+  const header = page.locator('.workspace-heading')
+  const metadata = header.locator('p').filter({ hasText: target })
+  const actions = header.locator('.workspace-actions')
+  for (const width of [1688, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(header.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
+    await expect(header.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
+    if (width === 1688 || width === 390) {
+      await header.screenshot({ path: testInfo.outputPath(`workspace-header-${width}.png`) })
+    }
+
+    await expect.poll(async () => {
+      const detailsBox = await metadata.boundingBox()
+      const actionsBox = await actions.boundingBox()
+      return detailsBox && actionsBox
+        ? actionsBox.y - detailsBox.y - detailsBox.height
+        : -Infinity
+    }, `actions stay below the case details at ${width}px`).toBeGreaterThanOrEqual(0)
+    await expect.poll(() => metadata.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+    await expect.poll(() => actions.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+  }
+})

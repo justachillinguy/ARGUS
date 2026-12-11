@@ -2,7 +2,11 @@
 
 All notable changes to ARGUS. Dates are ISO-8601.
 
-## v0.2.12 (unreleased)
+## v0.2.13
+
+- Moved investigation controls below the case details so long targets cannot overlap running, pause or cancel controls. The layout wraps at desktop and phone widths.
+
+## v0.2.12-rc.1 (2026-12-11)
 
 - Connected Android packages pin the Termux backend to the same source commit, so the APK and installed engine share the current fixes.
 - Fixed mobile wrapping for long investigation targets, action rows, workspace tabs, executive summaries and geographic briefings.

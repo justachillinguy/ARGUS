@@ -429,7 +429,7 @@ export function WorkspacePage() {
 
   return <div className="page-stack">
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
-    <div className="workspace-heading">
+    <header className="workspace-heading">
       <div>
         <div className="eyebrow row-actions">
           <span>INVESTIGATION ID #{item.id} · #{item.public_id.slice(0, 8).toUpperCase()}</span>
@@ -446,7 +446,11 @@ export function WorkspacePage() {
           </button>
         </div>
         <h1>{item.title}</h1>
-        <p><Target size={14}/><span className="mono">{item.target}</span><span className="divider-dot">·</span>{item.target_type.toUpperCase()}<span className="divider-dot">·</span>{item.mode || 'standard'}<span className="divider-dot">·</span>ID #{item.id}</p>
+        <p className="workspace-target">
+          <Target size={14} aria-hidden="true"/>
+          <span className="mono workspace-target-value">{item.target}</span>
+          <span className="workspace-target-details">{item.target_type.toUpperCase()} · {item.mode || 'standard'}</span>
+        </p>
       </div>
       <div className="workspace-actions">
         {canRunInvestigation && <select className="input mode-select" value={runMode} onChange={(e) => setRunMode(e.target.value as InvestigationMode)} disabled={running}>
@@ -505,7 +509,7 @@ export function WorkspacePage() {
           <Trash2 size={13}/> Delete
         </Button>
       </div>
-    </div>
+    </header>
     {localAndroid && (
       <div id="local-run-panel" hidden={!revealLocalRun}>
         <EmbeddedInvestigation key={item.id} caseId={item.id} target={item.target}

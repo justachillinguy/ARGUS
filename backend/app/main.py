@@ -149,7 +149,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.12",
+    version="0.2.13",
     description="Adaptive, evidence-bound OSINT intelligence platform",
     docs_url="/docs" if settings.environment != "production" else None,
     redoc_url=None,

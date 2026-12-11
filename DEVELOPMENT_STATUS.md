@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-11
 
+## v0.2.13
+
+- Investigation details and run controls now occupy separate rows. Long targets wrap within the case header on desktop and phone layouts.
+- The maintainer reported testing both Windows and Android packages from v0.2.12-rc.1. That feedback applies to the prerelease packages.
+
 ## v0.2.11-rc.1 candidate source
 
 This branch builds on the latest published pre-release source, `fef234d8ed8fc3aa04338058779982895ef990c6` (v0.2.10-rc.1). The [next-generation audit](docs/NEXT_GENERATION_AUDIT.md) records the difference from main and open Android work.

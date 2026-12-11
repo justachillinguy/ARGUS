@@ -14,6 +14,22 @@
   overflow-wrap: anywhere;
 }
 .graph-controls-top, .workspace-actions, .row-actions, .segment-row { flex-wrap: wrap; }
+.workspace-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.workspace-heading .workspace-target {
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.workspace-target > svg { flex: none; align-self: center; }
+.workspace-target-value, .workspace-target-details {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-heading .workspace-actions { justify-content: flex-start; }
+.workspace-heading .mode-select { inline-size: min(100%, 12rem); }
 .graph-select, .graph-select select, .layout-pills { max-inline-size: 100%; }
 .graph-select { min-inline-size: min(100%, 12rem); }
 .layout-pills { flex-wrap: wrap; }
