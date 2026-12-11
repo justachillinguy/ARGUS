@@ -2,6 +2,29 @@
 
 All notable changes to ARGUS. Dates are ISO-8601.
 
+## v0.2.11-rc.1 (candidate source)
+
+### Workspace
+
+- Rebuilt Home around target review, recent cases, discoveries, engine status and recorded issues. Seven primary navigation destinations keep advanced tools accessible.
+- Added six case templates, copy and archive actions, and explicit review before quick-launch collection. Copies keep supported evidence and notes, leave the original intact, and start outside cross-case matching.
+- Saved graph positions by case and layout, added undo and redo for moves, and linked edges to supporting evidence. Search restores saved filters. Settings can disable startup motion.
+
+### Platforms
+
+- Both Android launcher labels and the Windows window title say **ARGUS**. The Windows toolbar includes a native X close action.
+- Connected Android walks through official Termux installation, a pinned and checksummed installer, startup, loopback compatibility and reconnection. Settings can reopen the guide.
+- Added the versioned runtime capability response and hardened Windows startup so credentials only leave the WebView for the authenticated loopback engine.
+
+### Evidence and reliability
+
+- The public service breach collector uses exact-domain XposedOrNot history and distinguishes provider failure, partial results and confirmed catalog misses. Automated account breach checks are unavailable pending account-owner verification.
+- Individual incident relationships link to their own catalog observations. Heuristic support labels no longer present probabilities.
+- Investigation activity replays saved events in order after dropped notifications. Existing databases receive an idempotent event index. Plugin execution requires an administrator and an entrypoint inside the plugin directory.
+- Added a Linux browser test runner to CI and documented Windows, Android, capabilities, configuration and troubleshooting. Replaced the README landing page and produced original 3D branding.
+
+See [development status](DEVELOPMENT_STATUS.md) and [the platform audit](docs/NEXT_GENERATION_AUDIT.md) for verification details.
+
 ## [Unreleased] — 2026-12-09
 
 ### Fixed — Termux reliability & native cryptography

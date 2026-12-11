@@ -2,6 +2,10 @@
 
 **Status: preparation only; ARGUS is not approved for `v1.0.0` or public production release.** The first-release audit remains the source of record: [`FIRST_RELEASE_AUDIT.md`](FIRST_RELEASE_AUDIT.md). This document does not authorize a tag, GitHub Release, deployment, or legal statement. No release/tag automation is configured to publish anything.
 
+## Release lineage and packaging
+
+See [the next-generation audit](NEXT_GENERATION_AUDIT.md) for the latest branch and artifact history. Historical versions and withdrawn downloads stay in the release log. Produce fresh artifacts from the same commit, recording signing and native runtime checks independently. The bundled engine is tested separately from the APK and installer. Candidate staging can include only the verified editions that were built. Do not copy a previous binary into a new candidate.
+
 ## Current support scope
 
 ARGUS is a local-first FastAPI/React application with SQLAlchemy persistence, passive public-source collectors, evidence/analysis/reporting workflows, and an optional PostgreSQL deployment. The task runner is in-process and collector work may block; do not horizontally scale API processes or advertise a durable independent worker. Optional external search, AI and provider integrations carry their own terms, availability, privacy and rate limits. Use only targets and data for which you have authorization.
