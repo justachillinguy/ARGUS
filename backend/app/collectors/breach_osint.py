@@ -1,6 +1,7 @@
 """Universal Breach & Infostealer Correlator across domains, usernames, organizations, IPs, URLs, phones & GAIA IDs."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from urllib.parse import quote, urlsplit
@@ -9,6 +10,7 @@ from app.collectors.base import Collector, CollectionResult, entity, evidence
 from app.collectors.safe_http import SafeFetchError, safe_http_get
 from app.services.breach_intel import build_breach_remediation
 from app.services.ip_classification import classify_public_ip
+from app.services.xon_catalog import ENDPOINT as XON_CATALOG, canonical_domain, normalize_catalog
 
 BROWSER_HDRS = {"Accept": "application/json", "User-Agent": "ARGUS-OSINT/2.0"}
 
@@ -50,7 +52,7 @@ class UniversalBreachCollector(Collector):
     module_id = "breach.universal"
     name = "Universal Breach & Infostealer Exposure (All Targets)"
     description = (
-        "Checks public breach catalogs (HIBP v3 public directory, XposedOrNot breaches index) and "
+        "Checks exact-domain public XposedOrNot service breach history and "
         "Hudson Rock Cavalier infostealer telemetry across domains, usernames, organizations, IPs, URLs, and phone targets."
     )
     supported_types = ("domain", "username", "organization", "name", "phone", "ip", "url", "gaia")
@@ -59,85 +61,33 @@ class UniversalBreachCollector(Collector):
     source_url = "https://cavalier.hudsonrock.com/"
     data_freshness = "near-real-time"
 
-    def _query_hibp_domain_or_service(self, term: str, *, is_domain: bool) -> list[dict]:
-        out: list[dict] = []
-        url = (
-            f"https://haveibeenpwned.com/api/v3/breaches?domain={quote(term)}"
-            if is_domain else
-            "https://haveibeenpwned.com/api/v3/breaches"
-        )
+    def _query_xon_domain(self, domain: str) -> tuple[list[dict], str]:
         try:
-            st, _, body = safe_http_get(url, BROWSER_HDRS, max_bytes=2_500_000)
+            host = canonical_domain(domain)
+            url = f"{XON_CATALOG}?domain={quote(host, safe='')}"
+            st, _, body = safe_http_get(url, BROWSER_HDRS, max_bytes=3_000_000)
             if st != 200:
-                return out
-            rows = json.loads(body.decode("utf-8", errors="replace"))
-            if not isinstance(rows, list):
-                return out
-            t_low = term.lower().lstrip("@")
-            for row in rows:
-                title = str(row.get("Title") or row.get("Name") or "")
-                dom = str(row.get("Domain") or "").lower()
-                if is_domain or (len(t_low) >= 4 and (t_low in title.lower() or (dom and t_low in dom))):
-                    desc = re.sub(r"<[^>]+>", "", str(row.get("Description") or ""))
-                    out.append({
-                        "name": title,
-                        "date": str(row.get("BreachDate") or ""),
-                        "domain": row.get("Domain") or "",
-                        "pwn_count": row.get("PwnCount"),
-                        "verified": bool(row.get("IsVerified", True)),
-                        "is_sensitive": bool(row.get("IsSensitive", False)),
-                        "data_classes": row.get("DataClasses") or [],
-                        "details": desc[:1600],
-                        "logo_url": row.get("LogoPath") or "",
-                        "references": [f"https://haveibeenpwned.com/PwnedWebsites#{row.get('Name', '')}"],
-                        "provider": "Have I Been Pwned Public Catalog",
-                    })
-                    if len(out) >= 25:
-                        break
-        except (SafeFetchError, json.JSONDecodeError):
-            pass
-        return out
-
-    def _query_xon_service(self, term: str) -> list[dict]:
-        out: list[dict] = []
-        t_low = term.lower().lstrip("@")
-        if len(t_low) < 4:
-            return out
-        try:
-            st, _, body = safe_http_get("https://api.xposedornot.com/v1/breaches", BROWSER_HDRS, max_bytes=3_000_000)
-            if st != 200:
-                return out
-            rows = json.loads(body.decode("utf-8", errors="replace")).get("exposedBreaches") or []
-            for item in rows:
-                bname = str(item.get("breachID") or item.get("breach") or "")
-                dom = str(item.get("domain") or "").lower()
-                if t_low in bname.lower() or (dom and t_low in dom):
-                    dcs = [x.strip() for x in str(item.get("exposedData") or "").split(";") if x.strip()]
-                    out.append({
-                        "name": bname,
-                        "date": str(item.get("breachedDate") or "")[:10],
-                        "domain": item.get("domain") or "",
-                        "industry": item.get("industry") or "",
-                        "xposed_records": item.get("exposedRecords"),
-                        "data_classes": dcs,
-                        "details": str(item.get("exposureDescription") or "")[:1400],
-                        "logo_url": item.get("logo") or "",
-                        "references": [item.get("referenceURL")] if item.get("referenceURL") else [],
-                        "provider": "XposedOrNot Directory",
-                    })
-                    if len(out) >= 20:
-                        break
-        except (SafeFetchError, json.JSONDecodeError):
-            pass
-        return out
+                return [], "rate_limited" if st == 429 else "provider_error"
+            records, partial = normalize_catalog(json.loads(body), host)
+            return records, "partial" if partial else ("matches_reported" if records else "no_match_reported")
+        except (SafeFetchError, ValueError, UnicodeError):
+            return [], "provider_error"
 
     def collect(self, target: str) -> CollectionResult:
         result = CollectionResult()
         clean = target.strip()
         is_url = clean.lower().startswith(("http://", "https://"))
-        host = (urlsplit(clean).hostname or "").lower().removeprefix("www.") if is_url else clean
-        is_ip = bool(re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", clean)) or ":" in clean
-        is_domain = (not is_ip and "." in host and " " not in host and not host.isdigit())
+        host = (urlsplit(clean).hostname or "").lower() if is_url else clean
+        try:
+            ipaddress.ip_address(host)
+            is_ip = True
+        except ValueError:
+            is_ip = False
+        try:
+            host = canonical_domain(host) if not is_ip else host
+            is_domain = not is_ip
+        except (ValueError, UnicodeError):
+            is_domain = False
         is_phone = clean.startswith("+") or (re.sub(r"\D+", "", clean).isdigit() and 7 <= len(re.sub(r"\D+", "", clean)) <= 15)
 
         breaches_found: list[dict] = []
@@ -177,17 +127,19 @@ class UniversalBreachCollector(Collector):
             except (SafeFetchError, json.JSONDecodeError):
                 pass
 
-            for b in self._query_hibp_domain_or_service(host, is_domain=True):
-                add_breach(b, rel_type="exposed_in_breach", conf=0.92, exp=f"HIBP public catalog lists historical breach '{b['name']}' for domain {host}.")
-            for b in self._query_xon_service(host.split(".", 1)[0]):
-                add_breach(b, rel_type="exposed_in_breach", conf=0.84, exp=f"XposedOrNot catalog lists breach '{b['name']}' matching {host}.")
+            records, outcome = self._query_xon_domain(host)
+            sources_checked.append(f"XposedOrNot ({outcome})")
+            if outcome in {"partial", "rate_limited", "provider_error"}:
+                result.warnings.append("XposedOrNot service catalog results were incomplete or unavailable.")
+            for b in records:
+                add_breach(b, rel_type="platform_breach_history", conf=0.84, exp=f"XposedOrNot lists a historical service breach for exact domain {host}; this is not evidence about an individual account.")
 
         # 2. IP Address Hudson Rock Cavalier IP check (skipping generic shared Google IPs)
         elif is_ip:
-            ip_cls = classify_public_ip(clean)
+            ip_cls = classify_public_ip(host)
             if not ip_cls["is_google_ip"]:
                 try:
-                    st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-ip?ip={quote(clean)}", BROWSER_HDRS)
+                    st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-ip?ip={quote(host, safe='')}", BROWSER_HDRS)
                     sources_checked.append(f"HudsonRock IP ({st})")
                     if st == 200:
                         hr = json.loads(body.decode("utf-8", errors="replace"))
@@ -253,15 +205,12 @@ class UniversalBreachCollector(Collector):
             except (SafeFetchError, json.JSONDecodeError):
                 pass
 
-            for b in self._query_hibp_domain_or_service(handle, is_domain=False):
-                add_breach(b, rel_type="platform_breach_history", conf=0.80, exp=f"HIBP directory lists platform breach '{b['name']}' matching '{handle}'.")
-            for b in self._query_xon_service(handle):
-                add_breach(b, rel_type="platform_breach_history", conf=0.78, exp=f"XposedOrNot directory lists platform breach '{b['name']}' matching '{handle}'.")
+            # Service catalog names are not evidence about a username or person.
 
         result.evidence.append(evidence(
             self.module_id,
             "Universal Breach & Infostealer Correlator",
-            "https://haveibeenpwned.com/api/v3/breaches",
+            XON_CATALOG,
             {
                 "target": clean,
                 "sources_checked": sources_checked,

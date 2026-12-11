@@ -49,6 +49,10 @@ On Windows use the same tool versions and set `ARGUS_ANDROID_WHEELS` and `ARGUS_
 4. Test Connected Server separately against an isolated HTTPS backend. Switch back to Local Workspace and verify assets, session and case stayed local. Test APK upgrade using the same signing key.
 
 
+## Public service breach history
+
+Domain and URL runs include XposedOrNot's public catalog, sending only the hostname. The returned domain must match exactly; mismatched records and conflicts are marked partial. This is a historical service-level observation, not an email, mailbox or individual account exposure check. Provider errors are not negative matches. See https://xposedornot.com/api_doc.
+
 ## Standalone compatibility matrix
 
 | Target type | Offline work | Optional live source |

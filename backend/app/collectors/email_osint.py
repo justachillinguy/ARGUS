@@ -16,6 +16,17 @@ def _password_data_implicated(value) -> bool:
     return normalized in {"plaintext", "easytocrack"}
 
 
+def _provider_bool(value):
+    if type(value) is bool:
+        return value
+    if isinstance(value, str):
+        if value.casefold() == "yes":
+            return True
+        if value.casefold() == "no":
+            return False
+    return None
+
+
 class EmailBreachCollector(Collector):
     module_id = "email.breaches"
     name = "Email breach & infostealer exposure"
@@ -43,9 +54,15 @@ class EmailBreachCollector(Collector):
                 provider_outcomes["XposedOrNot"] = "rate_limited" if st == 429 else "provider_error"
             else:
                 payload = json.loads(body.decode("utf-8", errors="strict"))
-                if not isinstance(payload, dict) or payload.get("error") or not isinstance(payload.get("ExposedBreaches"), dict):
+                if not isinstance(payload, dict) or payload.get("error") or payload.get("Error"):
                     raise ValueError("Invalid analytics response")
-                exposed = payload["ExposedBreaches"].get("breaches_details")
+                details = payload.get("ExposedBreaches")
+                if "ExposedBreaches" in payload and details is None and payload.get("BreachesSummary") == {"site": ""}:
+                    exposed = []
+                elif isinstance(details, dict):
+                    exposed = details.get("breaches_details")
+                else:
+                    raise ValueError("Invalid analytics response")
                 if not isinstance(exposed, list) or any(not isinstance(item, dict) or not isinstance(item.get("breach"), str) or not item["breach"].strip() for item in exposed):
                     raise ValueError("Invalid breach detail records")
                 provider_outcomes["XposedOrNot"] = "matches_reported" if exposed else "no_match_reported"
@@ -64,8 +81,8 @@ class EmailBreachCollector(Collector):
                             "industry": item.get("industry") or "",
                             "xposed_records": item.get("xposed_records"),
                             "password_data_implicated": _password_data_implicated(item.get("password_risk")),
-                            "verified": item.get("verified"),
-                            "searchable": item.get("searchable"),
+                            "verified": _provider_bool(item.get("verified")),
+                            "searchable": _provider_bool(item.get("searchable")),
                             "data_classes": data_classes,
                             "logo_url": item.get("logo") or "",
                             "references": refs[:6],

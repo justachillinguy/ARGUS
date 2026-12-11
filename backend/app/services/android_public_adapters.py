@@ -6,6 +6,7 @@ import re
 from fastapi import HTTPException
 
 from app.services import android_runtime as runtime
+from app.services.xon_catalog import ENDPOINT as XON_CATALOG, normalize_catalog
 
 _HASH_ROOT = "https://hashlookup.circl.lu/lookup/"
 _HASH_DOCS = "https://www.circl.lu/services/hashlookup/"
@@ -50,6 +51,19 @@ def _mail(domain: str):
 
 def collect(step: str, target: str) -> tuple[str, str, dict, bool]:
     """Return source label, source URL, bounded evidence, and partial flag."""
+    if step == "service_breach_history":
+        host = runtime.public_domain(target)
+        payload = runtime._provider_json(XON_CATALOG, {"domain": host}, "application/json", max_body=512 * 1024)
+        try:
+            records, partial = normalize_catalog(payload, host)
+        except (ValueError, UnicodeError):
+            raise runtime.ProviderUnavailable("invalid_provider_response") from None
+        return "XposedOrNot", XON_CATALOG, {
+            "Domain": host, "Breaches": records, "Reported records": len(records),
+            "Scope": "Public service breach history only; no individual account or mailbox was checked.",
+            "Coverage": "partial" if partial else "provider_response",
+        }, partial
+
     if step == "mail_dns":
         local, sep, domain = target.rpartition("@")
         if not (local and sep and domain) or "@" in local:

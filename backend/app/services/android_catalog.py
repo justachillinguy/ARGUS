@@ -8,6 +8,7 @@ _PARITY = {
     "github.deep": ("limited", "Public metadata for an explicit organization or repository; no people or secrets search."),
     "apps.store": ("limited", "Public US App Store listing by exact numeric ID; no account or developer search."),
     "google.assetlinks": ("limited", "Published HTTPS Android App Links and package names only."),
+    "breach.universal": ("limited", "Exact public service-domain breach history from XposedOrNot; no individual account checks."),
     "email.dns": ("live", "MX, SPF and DMARC only. The mailbox is never sent or checked."),
     "network.asn": ("limited", "RIPEstat holder and route visibility; no bulk prefix expansion."),
     "org.public_profile": ("limited", "Exact registry name, or explicit GitHub organization or repository."),
@@ -18,7 +19,7 @@ _PARITY = {
     "phone.intel": ("offline", "Numbering-plan metadata on device; no subscriber or location lookup."),
 }
 _SCOPE_RESTRICTED = {
-    "ip.ports", "ip.internetdb", "threat.vuln_intel", "breach.universal", "email.breaches",
+    "ip.ports", "ip.internetdb", "threat.vuln_intel", "email.breaches",
     "email.platforms", "username.connections", "social.deep_extract", "name.identity",
     "google.gaia", "dorks.osint_search",
 }

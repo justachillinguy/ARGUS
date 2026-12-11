@@ -27,14 +27,15 @@ from app.services import android_runtime as runtime
 from app.services.public_organization import OrganizationLookupError, lookup_public_organization
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
-_LIVE_STEPS = {"domain": ("dns", "archive", "domain_rdap", "asset_links"), "url": ("dns", "archive", "domain_rdap", "asset_links"), "ip": ("routing", "ip_rdap"), "asn": ("routing",),
+_LIVE_STEPS = {"domain": ("dns", "archive", "domain_rdap", "asset_links", "service_breach_history"), "url": ("dns", "archive", "domain_rdap", "asset_links", "service_breach_history"), "ip": ("routing", "ip_rdap"), "asn": ("routing",),
                "organization": ("organization",), "email": ("mail_dns",),
                "hash": ("known_hash",), "crypto": ("bitcoin_stats",)}
 _ACTION_NAMES = {"review": "Local case review", "dns": "Public DNS", "routing": "Public routing",
                  "organization": "Public organization record", "archive": "Wayback homepage capture",
                  "mail_dns": "Mail domain DNS", "known_hash": "Known-file hash lookup", "bitcoin_stats": "Public Bitcoin totals",
                  "domain_rdap": "Domain registration", "ip_rdap": "IP registry record",
-                 "asset_links": "Published Android App Links", "app_store": "Apple App Store listing"}
+                 "asset_links": "Published Android App Links", "app_store": "Apple App Store listing",
+                 "service_breach_history": "XposedOrNot public service breach history"}
 _ACTIVE = ("queued", "running", "recovering")
 _MAX_ACTIVE = 8
 _ARCHIVE_API = "https://archive.org/wayback/available"
@@ -197,6 +198,8 @@ def _public_adapter(db: Session, step: str, item: Investigation) -> dict:
     started = _now()
     if step == "asset_links":
         source, source_url, facts, partial = listings.asset_links(runtime._dns_case_domain(item, target_type))
+    elif step == "service_breach_history":
+        source, source_url, facts, partial = adapters.collect(step, runtime._dns_case_domain(item, target_type))
     elif step == "app_store":
         source, source_url, facts, partial = listings.apple_listing(target)
     elif step == "domain_rdap":
@@ -223,7 +226,7 @@ def _public_adapter(db: Session, step: str, item: Investigation) -> dict:
                         collected_at=observed, retrieved_at=observed, normalized_json=encoded, evidence_hash=digest))
     status = "partially_completed" if partial else "completed"
     db.add(ModuleRun(investigation_id=case_id, module_id=module, started_at=started, finished_at=observed,
-                     status=status, found_count=len(facts)))
+                     status=status, found_count=facts["Reported records"] if step == "service_breach_history" else len(facts)))
     return {"status": status}
 
 
@@ -235,7 +238,7 @@ def _stage(db: Session, case_id: int, step: str, item: Investigation, user: User
     approved = runtime.CaseRunRequest(authorized=True)
     if step == "dns":
         return runtime._run_dns_case(case_id, item.target_type, approved, Response(), user, db, commit=False)
-    if step in {"mail_dns", "known_hash", "bitcoin_stats", "domain_rdap", "ip_rdap", "asset_links", "app_store"}:
+    if step in {"mail_dns", "known_hash", "bitcoin_stats", "domain_rdap", "ip_rdap", "asset_links", "app_store", "service_breach_history"}:
         return _public_adapter(db, step, item)
     if step == "archive":
         return _archive(db, item)

@@ -92,6 +92,9 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         if endpoint == "https://digitalassetlinks.googleapis.com/v1/statements:list":
             assert params["source.web.site"] == "https://example.com"
             return {"maxAge": "600s"}
+        if endpoint == "https://api.xposedornot.com/v1/breaches":
+            assert params == {"domain": "example.com"}
+            return {"exposedBreaches": [{"breachID": "Fixture", "domain": "example.com", "exposedData": ["Email addresses"]}]}
         archive_requests.append((endpoint, params, accept))
         assert endpoint == "https://archive.org/wayback/available"
         assert params == {"url": "https://example.com/"}
@@ -121,15 +124,15 @@ def test_multistep_job_starts_automatically_persists_results_and_keeps_scope(loc
         return result if result["status"] == "completed" else None
 
     finished = eventually(completed)
-    assert finished["saved_steps"] == finished["total_steps"] == 5
+    assert finished["saved_steps"] == finished["total_steps"] == 6
     assert finished["includes_public_sources"] is True
     assert len(archive_requests) == 1
     assert set(dns_calls) == {("example.com", kind) for kind in ("A", "AAAA", "MX", "TXT")}
     with sessions() as db:
         assert db.get(Investigation, case).status == "completed"
-        assert db.query(ModuleRun).count() == 5
+        assert db.query(ModuleRun).count() == 6
         assert {e.module_id for e in db.query(Evidence).all()} == {
-            "local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap", "local.asset_links",
+            "local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap", "local.asset_links", "local.service_breach_history",
         }
         archive = db.query(Evidence).filter_by(module_id="local.homepage_archive").one()
         assert "2026-12-10T00:51:46" in archive.normalized_json
@@ -247,6 +250,9 @@ def test_url_archive_omits_path_query_and_rejects_mismatched_captures(local_engi
     def mismatch(endpoint, params, accept, **kwargs):
         if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
             return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM"}
+        if endpoint == "https://api.xposedornot.com/v1/breaches":
+            assert params == {"domain": "example.com"}
+            return {"exposedBreaches": []}
         requests.append(params)
         if endpoint == "https://digitalassetlinks.googleapis.com/v1/statements:list":
             return {"maxAge": "600s"}
