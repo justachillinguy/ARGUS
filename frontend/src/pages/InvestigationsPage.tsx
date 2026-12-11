@@ -314,7 +314,7 @@ export function InvestigationsPage() {
                 <div className="investigation-symbol"><Radar size={18}/></div>
                 <div className="investigation-main">
                   <b><code className="mono">#{item.id}</code> {item.title}</b>
-                  <span>{item.target_type.toUpperCase()} <i>·</i> <code>{item.target}</code> <i>·</i> {item.mode || 'standard'}</span>
+                  <span>{item.target_type.toUpperCase()} <i>·</i> <code className="investigation-target">{item.target}</code> <i>·</i> {item.mode || 'standard'}</span>
                   <small>{item.description || 'No description provided'}</small>
                 </div>
                 <div className="investigation-metrics"><span><b>{item.entities_count}</b><small>ENTITIES</small></span><span><b>{item.evidence_count}</b><small>EVIDENCE</small></span></div>

@@ -87,3 +87,77 @@
   .graph-canvas .graph-toolbar > span { flex-basis: 100%; }
   .status-banner-guest { align-items: stretch; flex-direction: column; }
 }
+
+.ai-brief-card .card-heading > *,
+.ai-brief-title > *,
+.ai-subgrid > *,
+.map-summary-columns > * {
+  min-inline-size: 0;
+}
+.ai-brief-card {
+  overflow-wrap: anywhere;
+}
+.ai-summary-body,
+.inline-ai-reply pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.map-score-note {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .ai-brief-card .card-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .ai-brief-actions {
+    flex-wrap: wrap;
+  }
+  .ai-summary-body {
+    max-height: none;
+    font-size: .8125rem;
+  }
+  .workspace-tabs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    overflow: visible;
+  }
+  .workspace-tabs button {
+    white-space: normal;
+  }
+  .investigation-link-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .investigation-symbol {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .investigation-main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .investigation-link-main .item-arrow {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .investigation-link-main > :is(.investigation-metrics, .badge, .investigation-updated) {
+    grid-column: 2 / -1;
+    justify-self: start;
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+  .investigation-target {
+    overflow-wrap: anywhere;
+  }
+  .investigation-item .row-action-btns {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+    justify-content: flex-start;
+  }
+}

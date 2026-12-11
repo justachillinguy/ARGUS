@@ -176,7 +176,7 @@ export function MapIntelligenceWorkspace({
             <p>{summary.hypothesis_notice}</p>
           </div>
           <div className="row-actions">
-            <Badge>{data.score_methodology_note}</Badge>
+            <p className="map-score-note">{data.score_methodology_note}</p>
             <Button
               size="sm"
               variant="secondary"

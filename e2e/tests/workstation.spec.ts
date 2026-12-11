@@ -45,3 +45,37 @@ test('primary screens fit desktop and phone sizes with keyboard access to naviga
   await expect(more).toBeFocused()
   expect(errors).toEqual([])
 })
+
+test('long case targets, summaries and map text fit a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/')
+  await page.getByRole('button', { name: /continue as guest/i }).click()
+  await page.getByRole('link', { name: 'New investigation' }).click()
+  const form = page.getByRole('dialog', { name: 'Create investigation' })
+  await form.getByLabel('Investigation title').fill('Narrow phone layout')
+  await form.getByLabel('Target value').fill(`${'a'.repeat(62)}.example.org`)
+  await form.getByRole('checkbox', { name: /collection immediately/i }).uncheck()
+
+  await page.route(/\/api\/v1\/investigations\/\d+$/, async route => {
+    const response = await route.fetch()
+    const detail = await response.json()
+    detail.ai_summary = { summary_text: `https://example.org/${'long-path'.repeat(40)}`, correlations: {} }
+    await route.fulfill({ response, json: detail })
+  })
+  await form.getByRole('button', { name: 'Create workspace' }).click()
+  await expect(page.getByRole('heading', { name: /executive summary/i })).toBeVisible()
+
+  const fits = async (selector: string) => {
+    await expect.poll(() => page.locator(selector).evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+  }
+
+  await fits('.ai-summary-body')
+  await fits('.workspace-tabs')
+  await page.getByRole('button', { name: /Map Intelligence/i }).click()
+  await expect(page.getByRole('heading', { name: /geographic intelligence summary/i })).toBeVisible()
+  await fits('.ai-brief-card')
+  await page.getByRole('navigation', { name: 'Mobile quick navigation' }).getByRole('link', { name: 'Cases' }).click()
+  await expect(page.getByText('Narrow phone layout')).toBeVisible()
+  await fits('.investigation-link-main')
+  await fits('.row-action-btns')
+})

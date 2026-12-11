@@ -11,6 +11,7 @@ on:
       - 'VERSION'
   push:
     branches: [main]
+    tags: ['v*-rc.*']
   workflow_dispatch:
 
 permissions:

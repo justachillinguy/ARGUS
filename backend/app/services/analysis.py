@@ -37,6 +37,11 @@ def _safe_list(raw: str | None) -> list:
         return []
 
 
+def _legacy_unverified_profile_data(entity: dict) -> bool:
+    data = entity.get("data") or {}
+    return data.get("platform") in ("Thingiverse", "500px") and not data.get("match_method")
+
+
 def build_evidence_summary(db: Session, investigation: Investigation) -> dict:
     entities = db.query(Entity).filter_by(investigation_id=investigation.id).order_by(Entity.entity_type, Entity.value).all()
     relationships = db.query(Relationship).filter_by(investigation_id=investigation.id).all()
@@ -398,7 +403,7 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
     for ptype, reason in pivot_candidates:
         target_type_map = "domain" if ptype == "subdomain" else ptype
         for ent in entities:
-            if ent["type"] != ptype:
+            if ent["type"] != ptype or (ptype == "image" and _legacy_unverified_profile_data(ent)):
                 continue
             norm = ent["normalized"]
             if (target_type_map, norm) in existing_targets or (target_type_map, norm) in seen_pivots:
@@ -575,6 +580,8 @@ def build_app_matrix(
             if d.get("matched_by"):
                 _add_unique(row["matched_by"], str(d["matched_by"]))
         elif ent["type"] == "social_profile":
+            if _legacy_unverified_profile_data(ent):
+                continue
             plat = str(d.get("platform") or ent["label"] or ent["value"])
             row = ensure_row(plat)
             _record_observation(row, ent, "account_profile")
@@ -858,7 +865,7 @@ def _synthesize_local_summary(context: dict) -> str:
 
     if by_type.get("person") or by_type.get("username") or by_type.get("social_profile") or by_type.get("organization"):
         persons = by_type.get("person", [])
-        profiles = by_type.get("social_profile", [])
+        profiles = [profile for profile in by_type.get("social_profile", []) if not _legacy_unverified_profile_data(profile)]
         usernames = by_type.get("username", [])
         orgs = by_type.get("organization", [])
         parts = []

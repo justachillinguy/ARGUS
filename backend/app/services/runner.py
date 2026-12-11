@@ -48,7 +48,9 @@ def _respect_rate_limit(collector) -> None:
 
 
 def _cache_key(module_id: str, target_value: str) -> str:
-    return hashlib.sha256(f"{module_id}:{target_value.strip().lower()}".encode()).hexdigest()
+    # Older username results can contain site shells incorrectly recorded as profiles.
+    namespace = "username.platforms:profile-proof-v2" if module_id == "username.platforms" else module_id
+    return hashlib.sha256(f"{namespace}:{target_value.strip().lower()}".encode()).hexdigest()
 
 
 def _load_cached_result(db: Session, module_id: str, target_value: str) -> CollectionResult | None:

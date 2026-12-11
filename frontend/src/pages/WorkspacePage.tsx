@@ -357,6 +357,11 @@ export function WorkspacePage() {
   const visibleRelationships = !qLower
     ? relationships
     : relationships.filter((r) => `${r.source} ${r.type} ${r.target} ${r.explanation}`.toLowerCase().includes(qLower))
+  const hasLegacyProfiles = data.entities.some(entity =>
+    entity.type === 'social_profile'
+    && ['Thingiverse', '500px'].includes(String(entity.data?.platform))
+    && !entity.data?.match_method,
+  )
   const summary = data.ai_summary
   const corr = summary?.correlations || {}
   const crossMatches = corr.cross_investigation_matches || []
@@ -594,6 +599,10 @@ export function WorkspacePage() {
       <Metric label="Evidence" value={data.evidence.length}/>
     </div>
     {run.error && <div className="error-message">{run.error.message}</div>}
+
+    {hasLegacyProfiles && <p className="description-banner">
+      This case contains older Thingiverse or 500px matches. Treat them and any linked images as unverified. A new lookup requires evidence of the exact handle. Refresh the summary to drop old account and image recommendations.
+    </p>}
 
     <div className="workspace-tabs">
       <button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>{canRunInvestigation ? 'Overview & AI' : 'Overview'}</button>
