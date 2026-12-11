@@ -16,7 +16,7 @@ Both APKs show **ARGUS** in the launcher. GitHub release assets use edition name
 
 **Settings → Open Termux setup guide** lets you review the steps again. If you already use an ARGUS server, enter its HTTPS URL instead. Public providers may require internet connectivity even when case data is local.
 
-The current known setup reference is the published v0.2.10-rc.1 source. See [Termux installation and troubleshooting](TERMUX.md) for requirements, backup paths, and recovery commands. Android can suspend Termux or stop it due to battery settings and process limits. Verify case progress after reopening the app.
+Connected APKs built with the release script pin the Termux installer to the same source commit as the app and verify its SHA-256 digest. The engine is installed separately from the APK. See [Termux installation and troubleshooting](TERMUX.md) for requirements, backup paths, and recovery commands. Android can suspend Termux or stop it due to battery settings and process limits. Verify case progress after reopening the app.
 
 ## Standalone Preview
 

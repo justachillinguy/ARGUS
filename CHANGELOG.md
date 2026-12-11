@@ -2,8 +2,9 @@
 
 All notable changes to ARGUS. Dates are ISO-8601.
 
-## Unreleased
+## v0.2.12 (unreleased)
 
+- Connected Android packages pin the Termux backend to the same source commit, so the APK and installed engine share the current fixes.
 - Fixed mobile wrapping for long investigation targets, action rows, workspace tabs, executive summaries and geographic briefings.
 - Thingiverse and 500px require a profile-specific exact handle. Site shells, blocked requests and redirects to other pages are inconclusive. Old cached lookup results are skipped and affected saved cases show a verification notice.
 - Release candidate tags now trigger the Windows x64 installer build and smoke test. Include the installer from the matching candidate commit once the Windows job passes.

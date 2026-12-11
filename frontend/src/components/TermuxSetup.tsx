@@ -5,14 +5,17 @@ import { ServerConnectionPanel } from './ServerConnectionPanel'
 import { copyTextCrossPlatform, getServerConfig, setServerConfig, testServerConnection } from '../lib/platform'
 
 import { TERMUX_ORIGIN, openTermuxOrStore, termuxInstalled } from '../lib/termux'
-const releaseTag = 'v0.2.10-rc.1'
-const installerCommit = 'fef234d8ed8fc3aa04338058779982895ef990c6'
-const installerSum = 'c92a6953d39ea332dc3411b335542c55bfbc98e57b8c90e233349dcafa484f0d'
+const buildCommit = import.meta.env.VITE_BUILD_COMMIT || ''
+const buildInstallerSum = import.meta.env.VITE_TERMUX_INSTALLER_SHA256 || ''
+const pinnedBuild = /^[0-9a-f]{40}$/.test(buildCommit) && /^[0-9a-f]{64}$/.test(buildInstallerSum)
+const installerCommit = pinnedBuild ? buildCommit : 'fef234d8ed8fc3aa04338058779982895ef990c6'
+const installerSum = pinnedBuild ? buildInstallerSum : 'c92a6953d39ea332dc3411b335542c55bfbc98e57b8c90e233349dcafa484f0d'
+const installerSource = pinnedBuild ? installerCommit.slice(0, 12) : 'v0.2.10-rc.1'
 const checkout = '~/argus-connected'
 const verifyInstaller = [
   `cd ${checkout}`,
-  `git fetch origin tag ${releaseTag}`,
-  `git checkout --detach refs/tags/${releaseTag}`,
+  `git fetch https://github.com/justachillinguy/ARGUS.git ${installerCommit}`,
+  `git checkout --detach ${installerCommit}`,
   `test "$(git rev-parse HEAD)" = "${installerCommit}"`,
   `printf '%s  install.sh\\n' '${installerSum}' | sha256sum -c -`,
 ]
@@ -44,7 +47,7 @@ export function TermuxBackendUpdate() {
     {reviewing && <TermuxSetup review onConnected={() => setReviewing(false)} />}
     <details>
       <summary>Reinstall the published Termux backend</summary>
-      <p>This installs the source from {releaseTag}. ARGUS keeps your local database. Use the same checkout directory you used at setup.</p>
+      <p>This installs the source from {installerSource}. ARGUS keeps your local database. Use the same checkout directory you used at setup.</p>
       <Command command={updateBackend} />
     </details>
   </>
