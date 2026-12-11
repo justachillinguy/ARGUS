@@ -402,7 +402,7 @@ ARGUS is released under the **MIT License** — see [LICENSE](LICENSE) for full 
 
 ## 15. Support ARGUS
 
-Bitcoin donations are optional and support ARGUS development. Send BTC on Bitcoin mainnet to the address below.
+Bitcoin donations are optional and support ARGUS development, it's on the address below. Thank you ❤️
 
 ```text
 bc1q4jmwl8s4ee388rn6jrku2lmjaawym98eqyrh7x
