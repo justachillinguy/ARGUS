@@ -43,6 +43,10 @@ def apple_listing(target: str) -> tuple[str, str, dict, bool]:
                 facts[label] = value
         facts["Listing"] = f"https://apps.apple.com/us/app/id{app_id}"
         break
+    # Non-empty but mismatched results are not evidence of absence.
+    if rows and not facts["Software listing found"]:
+        facts["Note"] = "Provider returned records but none matched the exact software ID."
+        return "Apple App Store", source, facts, True
     return "Apple App Store", source, facts, False
 
 
@@ -78,6 +82,8 @@ def asset_links(host: str) -> tuple[str, str, dict, bool]:
         return "Google Digital Asset Links", _GOOGLE + "?" + urlencode(params), {
             "Website origin": site, "Android App Links packages": [], "Note": "No matching Android package in returned statements."
         }, True
-    return "Google Digital Asset Links", _GOOGLE + "?" + urlencode(params), {
-        "Website origin": site, "Android App Links packages": sorted(packages)[:32]
-    }, len(rows) > 128 or len(packages) > 32
+    partial = len(rows) > 128 or len(packages) > 32
+    facts = {"Website origin": site, "Android App Links packages": sorted(packages)[:32]}
+    if partial:
+        facts["Note"] = "Only a bounded subset of the returned statements/packages was examined or saved."
+    return "Google Digital Asset Links", _GOOGLE + "?" + urlencode(params), facts, partial
