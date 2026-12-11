@@ -1,6 +1,6 @@
 [package]
 name = "argus-desktop"
-version = "0.2.10"
+version = "0.2.11"
 description = "ARGUS — Evidence-First OSINT Investigation Platform"
 authors = ["ARGUS Contributors"]
 license = "MIT"

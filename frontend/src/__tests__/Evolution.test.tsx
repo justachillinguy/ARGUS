@@ -86,10 +86,10 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(sentBody.confirm_external_search).toBe(true)
   })
 
-  it('renders SearchPage with NL Query mode switch and example prompts', () => {
+  it('renders SearchPage with question mode switch and example prompts', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
     render(wrap(<SearchPage />))
-    const nlBtn = screen.getByRole('button', { name: /NL Query/i })
+    const nlBtn = screen.getByRole('button', { name: /Ask a question/i })
     fireEvent.click(nlBtn)
     expect(screen.getByText(/Show entities that appear in more than one investigation/i)).toBeInTheDocument()
   })
