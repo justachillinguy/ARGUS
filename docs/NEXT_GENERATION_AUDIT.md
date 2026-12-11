@@ -17,6 +17,7 @@ The development baseline is [fef234d8ed8fc3aa04338058779982895ef990c6](https://g
 
 | Check | Result and boundary |
 | --- | --- |
+| Backend | 248 pytest cases passed on Python 3.12 with local sockets enabled. |
 | Frontend | 44 Vitest tests passed. TypeScript validation and the production Vite build passed. Local Node 24 was used. The declared CI version is Node 22. |
 | Browser | Both existing Playwright journeys passed on desktop Chromium, including a 390 px emulated viewport. The full journey used an uploaded synthetic image and an isolated local database. |
 | Standalone entry point | Fixture-backed loopback smoke passed on Linux, covering guest auth, evidence collection, graph and intel intake, restart, isolation, export and import. |

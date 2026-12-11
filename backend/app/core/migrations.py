@@ -91,12 +91,16 @@ def migrate_schema(target_engine: Engine) -> list[str]:
                 if col_name not in existing_cols:
                     ddl = col_ddl
                     if target_engine.dialect.name == "postgresql":
-                        ddl = ddl.replace("DATETIME", "TIMESTAMP WITH TIME ZONE").replace("DEFAULT 0", "DEFAULT FALSE")
+                        ddl = ddl.replace("DATETIME", "TIMESTAMP WITH TIME ZONE")
+                        if ddl.startswith("BOOLEAN "):
+                            ddl = ddl.replace("DEFAULT 0", "DEFAULT FALSE")
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {ddl}"))
                     applied_changes.append(f"{table_name}.{col_name}")
         if "users" in existing_tables:
             initial_admin_predicate = "is_initial_admin IS TRUE" if target_engine.dialect.name == "postgresql" else "is_initial_admin = 1"
             conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS uq_users_initial_admin ON users (is_initial_admin) WHERE {initial_admin_predicate}"))
+        if "investigation_events" in existing_tables:
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_events_scope_id ON investigation_events (investigation_id, id)"))
         if "investigation_tasks" in existing_tables:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_tasks_lease_owner ON investigation_tasks (lease_owner)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_investigation_tasks_lease_expires_at ON investigation_tasks (lease_expires_at)"))

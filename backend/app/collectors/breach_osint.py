@@ -1,223 +1,82 @@
-"""Universal Breach & Infostealer Correlator across domains, usernames, organizations, IPs, URLs, phones & GAIA IDs."""
+"""Exact-domain public service breach history from the XposedOrNot catalog."""
 from __future__ import annotations
 
-import ipaddress
 import json
-import re
 from urllib.parse import quote, urlsplit
 
 from app.collectors.base import Collector, CollectionResult, entity, evidence
 from app.collectors.safe_http import SafeFetchError, safe_http_get
 from app.services.breach_intel import build_breach_remediation
-from app.services.ip_classification import classify_public_ip
 from app.services.xon_catalog import ENDPOINT as XON_CATALOG, canonical_domain, normalize_catalog
-
-BROWSER_HDRS = {"Accept": "application/json", "User-Agent": "ARGUS-OSINT/2.0"}
-
-
-def _emit_breach_entity(
-    result: CollectionResult,
-    source_target: str,
-    bdata: dict,
-    *,
-    rel_type: str = "exposed_in_breach",
-    confidence: float = 0.88,
-    explanation: str = "",
-) -> None:
-    name = str(bdata.get("name") or "Unknown Breach").strip()
-    if not name:
-        return
-    enriched = {**bdata, "remediation": build_breach_remediation(bdata)}
-    result.entities.append(entity("breach", name, name, enriched, confidence))
-    result.relationships.append({
-        "source": source_target,
-        "target": name,
-        "type": rel_type,
-        "explanation": explanation or f"Public breach / infostealer feed associates '{source_target}' with '{name}'.",
-        "confidence": confidence,
-    })
-    dom = str(bdata.get("domain") or "").strip().lower()
-    if dom and "." in dom and dom != source_target.lower():
-        result.entities.append(entity("domain", dom, dom, {"source": bdata.get("provider", "breach")}, 0.80))
-        result.relationships.append({
-            "source": name,
-            "target": dom,
-            "type": "breach_for_domain",
-            "explanation": f"Breach record '{name}' pertains to service domain '{dom}'.",
-            "confidence": 0.80,
-        })
 
 
 class UniversalBreachCollector(Collector):
+    # Keep the existing ID for stored cases, reports, and portable bundles.
     module_id = "breach.universal"
-    name = "Universal Breach & Infostealer Exposure (All Targets)"
-    description = (
-        "Checks exact-domain public XposedOrNot service breach history and "
-        "Hudson Rock Cavalier infostealer telemetry across domains, usernames, organizations, IPs, URLs, and phone targets."
-    )
-    supported_types = ("domain", "username", "organization", "name", "phone", "ip", "url", "gaia")
+    name = "Public service breach history"
+    description = "Checks the public XposedOrNot catalog for historical incidents on the exact service domain."
+    supported_types = ("domain", "url")
     reliability = 0.87
     rate_limit_rpm = 20
-    source_url = "https://cavalier.hudsonrock.com/"
-    data_freshness = "near-real-time"
-
-    def _query_xon_domain(self, domain: str) -> tuple[list[dict], str]:
-        try:
-            host = canonical_domain(domain)
-            url = f"{XON_CATALOG}?domain={quote(host, safe='')}"
-            st, _, body = safe_http_get(url, BROWSER_HDRS, max_bytes=3_000_000)
-            if st != 200:
-                return [], "rate_limited" if st == 429 else "provider_error"
-            records, partial = normalize_catalog(json.loads(body), host)
-            return records, "partial" if partial else ("matches_reported" if records else "no_match_reported")
-        except (SafeFetchError, ValueError, UnicodeError):
-            return [], "provider_error"
+    source_url = XON_CATALOG
+    data_freshness = "historical"
+    cache_ttl_seconds = 0
 
     def collect(self, target: str) -> CollectionResult:
         result = CollectionResult()
         clean = target.strip()
         is_url = clean.lower().startswith(("http://", "https://"))
-        host = (urlsplit(clean).hostname or "").lower() if is_url else clean
         try:
-            ipaddress.ip_address(host)
-            is_ip = True
-        except ValueError:
-            is_ip = False
-        try:
-            host = canonical_domain(host) if not is_ip else host
-            is_domain = not is_ip
+            host = canonical_domain(urlsplit(clean).hostname if is_url else clean)
         except (ValueError, UnicodeError):
-            is_domain = False
-        is_phone = clean.startswith("+") or (re.sub(r"\D+", "", clean).isdigit() and 7 <= len(re.sub(r"\D+", "", clean)) <= 15)
+            result.warnings.append("Public service breach history requires a domain or website URL.")
+            result.metadata["provider_outcome"] = "unsupported"
+            return result
 
-        breaches_found: list[dict] = []
-        seen_names: set[str] = set()
-        sources_checked: list[str] = []
+        url = f"{XON_CATALOG}?domain={quote(host, safe='')}"
+        records = []
+        try:
+            status, _, body = safe_http_get(url, {"Accept": "application/json"}, max_bytes=3_000_000)
+            if status == 200:
+                records, partial = normalize_catalog(json.loads(body), host)
+                outcome = "partial" if partial else ("matches_reported" if records else "no_match_reported")
+            else:
+                outcome = "rate_limited" if status == 429 else "provider_error"
+        except (SafeFetchError, ValueError, UnicodeError):
+            outcome = "provider_error"
 
-        def add_breach(item: dict, *, rel_type: str, conf: float, exp: str) -> None:
-            key = f"{item['name'].lower()}::{item.get('provider', '').lower()}"
-            if key in seen_names:
-                return
-            seen_names.add(key)
-            breaches_found.append(item)
-            _emit_breach_entity(result, clean, item, rel_type=rel_type, confidence=conf, explanation=exp)
-
-        # 1. Domain / URL breach + Hudson Rock Cavalier Domain stealer check
-        if is_domain:
-            hr_url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-domain?domain={quote(host)}"
-            try:
-                st, _, body = safe_http_get(hr_url, BROWSER_HDRS)
-                sources_checked.append(f"HudsonRock Domain ({st})")
-                if st == 200:
-                    hr = json.loads(body.decode("utf-8", errors="replace"))
-                    emps = int(hr.get("employees") or 0)
-                    users = int(hr.get("users") or 0)
-                    stealers = hr.get("stealers") or []
-                    if emps or users or stealers:
-                        add_breach({
-                            "name": f"Infostealer Exposure ({host})",
-                            "domain": host,
-                            "date": str(hr.get("last_employee_compromised") or hr.get("last_user_compromised") or ""),
-                            "data_classes": ["infostealer_telemetry", "Passwords"],
-                            "details": f"Hudson Rock Cavalier telemetry reports {emps} employee and {users} user compromised credentials associated with domain {host}.",
-                            "top_logins": list((hr.get("data") or {}).get("all_urls") or [])[:10],
-                            "references": ["https://cavalier.hudsonrock.com/"],
-                            "provider": "Hudson Rock Cavalier",
-                        }, rel_type="stealer_exposure_on", conf=0.88, exp=f"Hudson Rock domain telemetry detected {emps} employee and {users} user stealer exposures for {host}.")
-            except (SafeFetchError, json.JSONDecodeError):
-                pass
-
-            records, outcome = self._query_xon_domain(host)
-            sources_checked.append(f"XposedOrNot ({outcome})")
-            if outcome in {"partial", "rate_limited", "provider_error"}:
-                result.warnings.append("XposedOrNot service catalog results were incomplete or unavailable.")
-            for b in records:
-                add_breach(b, rel_type="platform_breach_history", conf=0.84, exp=f"XposedOrNot lists a historical service breach for exact domain {host}; this is not evidence about an individual account.")
-
-        # 2. IP Address Hudson Rock Cavalier IP check (skipping generic shared Google IPs)
-        elif is_ip:
-            ip_cls = classify_public_ip(host)
-            if not ip_cls["is_google_ip"]:
-                try:
-                    st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-ip?ip={quote(host, safe='')}", BROWSER_HDRS)
-                    sources_checked.append(f"HudsonRock IP ({st})")
-                    if st == 200:
-                        hr = json.loads(body.decode("utf-8", errors="replace"))
-                        for idx, stl in enumerate((hr.get("stealers") or [])[:10]):
-                            add_breach({
-                                "name": f"Infostealer IP Log ({clean} #{idx + 1})",
-                                "date": str(stl.get("date_compromised") or ""),
-                                "stealer_family": stl.get("malware_path") or "",
-                                "computer_name": stl.get("computer_name") or "",
-                                "os": stl.get("operating_system") or "",
-                                "data_classes": ["infostealer_telemetry", "IP addresses"],
-                                "details": f"Public Cavalier IP telemetry linked stealer infection '{stl.get('computer_name') or 'host'}' to IP {clean}.",
-                                "provider": "Hudson Rock Cavalier",
-                            }, rel_type="stealer_exposure_on", conf=0.86, exp=f"Hudson Rock IP check observed stealer telemetry for {clean}.")
-                except (SafeFetchError, json.JSONDecodeError):
-                    pass
-
-        # 3. Phone breach & carrier/SIM-swap context
-        elif is_phone:
-            digits = re.sub(r"\D+", "", clean)
-            sources_checked.append("Phone Breach Directory Check")
-            try:
-                st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-username?username={quote(digits)}", BROWSER_HDRS)
-                sources_checked.append(f"HudsonRock Identifier ({st})")
-                if st == 200:
-                    for idx, stl in enumerate((json.loads(body.decode("utf-8", errors="replace")).get("stealers") or [])[:10]):
-                        add_breach({
-                            "name": f"Infostealer Identifier Match ({clean} #{idx + 1})",
-                            "date": str(stl.get("date_compromised") or ""),
-                            "stealer_family": stl.get("malware_path") or "",
-                            "data_classes": ["infostealer_telemetry", "Phone numbers"],
-                            "details": "Hudson Rock Cavalier matched identifier in public stealer index.",
-                            "provider": "Hudson Rock Cavalier",
-                        }, rel_type="stealer_exposure_on", conf=0.84, exp="Public Cavalier identifier telemetry matched digits of target phone.")
-            except (SafeFetchError, json.JSONDecodeError):
-                pass
-            if not breaches_found:
-                result.warnings.append(
-                    "No public breach exposure directly returned for this phone digits lookup; note that most breach indexes key by email rather than raw phone number."
-                )
-
-        # 4. Username / Organization / Name / GAIA breach + Cavalier username telemetry
-        else:
-            handle = clean.lstrip("@").strip()
-            try:
-                st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-username?username={quote(handle)}", BROWSER_HDRS)
-                sources_checked.append(f"HudsonRock Username ({st})")
-                if st == 200:
-                    hr = json.loads(body.decode("utf-8", errors="replace"))
-                    for idx, stl in enumerate((hr.get("stealers") or [])[:15]):
-                        bname = f"Infostealer Username Log ({stl.get('computer_name') or stl.get('malware_path') or f'#{idx + 1}'})"
-                        add_breach({
-                            "name": bname,
-                            "date": str(stl.get("date_compromised") or ""),
-                            "stealer_family": stl.get("malware_path") or "",
-                            "computer_name": stl.get("computer_name") or "",
-                            "os": stl.get("operating_system") or "",
-                            "top_logins": stl.get("top_logins") or [],
-                            "data_classes": ["infostealer_telemetry", "Usernames", "Passwords"],
-                            "details": f"Hudson Rock Cavalier matched handle '{handle}' in compromised stealer log.",
-                            "provider": "Hudson Rock Cavalier",
-                        }, rel_type="stealer_exposure_on", conf=0.86, exp=f"Hudson Rock Cavalier username lookup matched '{handle}'.")
-            except (SafeFetchError, json.JSONDecodeError):
-                pass
-
-            # Service catalog names are not evidence about a username or person.
+        if outcome in {"partial", "rate_limited", "provider_error"}:
+            result.warnings.append("XposedOrNot service catalog results were incomplete or unavailable.")
+        result.metadata["provider_outcome"] = outcome
+        for record in records:
+            name = record["breach_id"]
+            result.entities.append(entity("breach", name, name, {
+                **record, "remediation": build_breach_remediation(record),
+            }, 0.84))
+            result.evidence.append(evidence(
+                self.module_id, "XposedOrNot public service breach catalog", url,
+                {**record, "matching_method": "exact_service_domain"},
+                0.84, "third_party_reported", observation_tier="source_report",
+                publication_at=record.get("added_date") or None,
+            ))
+            result.relationships.append({
+                "source": clean,
+                "source_type": "url" if is_url else "domain",
+                "target": name,
+                "target_type": "breach",
+                "type": "platform_breach_history",
+                "explanation": f"XposedOrNot reports a historical service incident for the exact domain {host}.",
+                "confidence": 0.84,
+                "verification_status": "third_party_reported",
+                "evidence_indexes": [len(result.evidence) - 1],
+            })
 
         result.evidence.append(evidence(
-            self.module_id,
-            "Universal Breach & Infostealer Correlator",
-            XON_CATALOG,
-            {
-                "target": clean,
-                "sources_checked": sources_checked,
-                "breaches_count": len(breaches_found),
-                "breaches": breaches_found,
-            },
-            0.88,
-            "third_party_reported",
+            self.module_id, "XposedOrNot public service breach catalog", url,
+            {"target": host, "provider_outcome": outcome, "scope": "public_service_breach_history",
+             "breaches_count": len(records)},
+            0.84,
+            "third_party_reported" if records or outcome == "no_match_reported" else "unverified",
+            observation_tier="source_status",
         ))
         return result

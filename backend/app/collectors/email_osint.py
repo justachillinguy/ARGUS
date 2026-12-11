@@ -33,6 +33,7 @@ class EmailBreachCollector(Collector):
     description = "Checks XposedOrNot and Hudson Rock Cavalier for exposure metadata and remediation steps; credential contents are intentionally excluded."
     supported_types = ("email",)
     reliability = 0.89
+    execution_disabled_reason = "Account exposure checks require an account-owner verification flow."
 
     def collect(self, target: str) -> CollectionResult:
         result = CollectionResult()

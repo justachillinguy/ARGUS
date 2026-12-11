@@ -90,7 +90,7 @@ def execute_isolated_plugin(plugin: PluginManifest, target_type: str, target_val
 
     PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
     ep_path = (PLUGINS_DIR / plugin.entrypoint).resolve()
-    if not str(ep_path).startswith(str(PLUGINS_DIR.resolve())) or not ep_path.is_file():
+    if not ep_path.is_relative_to(PLUGINS_DIR.resolve()) or not ep_path.is_file():
         raise RuntimeError("Plugin entrypoint must resolve inside backend/plugins/.")
 
     manifest = json.loads(plugin.manifest_json or "{}")

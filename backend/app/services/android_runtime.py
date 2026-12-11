@@ -10,7 +10,6 @@ import json
 import re
 from time import monotonic
 from threading import BoundedSemaphore, Lock
-from typing import get_args
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -18,9 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.services.runtime_capabilities import runtime_capabilities
 from app.core.security import enforce_rate_limit, get_current_user
 from app.models import AnalystAnnotation, Entity, Evidence, Investigation, ModuleRun, Relationship, User
-from app.schemas import TARGET_TYPES
 from app.services.local_case_analysis import describe, split_web_url
 
 router = APIRouter(prefix="/api/v1/runtime", tags=["standalone"])
@@ -139,25 +138,7 @@ def _query(domain: str, kind: str) -> list[dict[str, str]]:
 @router.get("/capabilities")
 def capabilities(response: Response, user: User = Depends(get_current_user)):
     response.headers["Cache-Control"] = "no-store"
-    return {"runtime": {"platform": "android", "workspace_mode": "local", "backend_status": "ready"},
-            "capabilities": {
-                "domain_dns": {"status": "available", "platforms": ["android"], "requires_internet": True,
-                               "requires_credentials": False, "dependencies": ["requests", "CA certificates"],
-                               "provider": "Cloudflare DNS"},
-                "domain_case_run": {"status": "available", "targets": ["domain"],
-                                    "requires_internet": True, "requires_credentials": False},
-                "url_case_dns": {"status": "available", "targets": ["url"],
-                                 "requires_internet": True, "requires_credentials": False},
-                "case_review": {"status": "available", "targets": list(get_args(TARGET_TYPES)),
-                                "requires_internet": False, "requires_credentials": False},
-                "public_routing": {"status": "available", "targets": ["ip", "asn"],
-                                   "requires_internet": True, "requires_credentials": False,
-                                   "provider": "RIPEstat"},
-                "investigation_execution": {
-                    "status": "unsupported_platform",
-                    "reason": "Automated investigation execution is not available in the Android embedded backend.",
-                },
-            }}
+    return runtime_capabilities(embedded=True, ai_configured=False)
 
 
 @router.post("/dns-lookup")

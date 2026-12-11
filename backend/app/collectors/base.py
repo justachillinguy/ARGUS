@@ -27,6 +27,7 @@ class Collector:
     data_freshness: str = "real-time"
     permission_requirements: tuple[str, ...] = ("public_osint",)
     cache_ttl_seconds: int = 900
+    execution_disabled_reason = ""
 
     def is_configured(self) -> bool:
         """Return whether declared backend credentials exist (not whether an upstream is healthy)."""
@@ -47,7 +48,8 @@ class Collector:
             "name": self.name,
             "description": self.description,
             "supported_types": list(self.supported_types),
-            "supported_operations": ["collect"],
+            "supported_operations": [] if self.execution_disabled_reason else ["collect"],
+            "execution_disabled_reason": self.execution_disabled_reason,
             "risk": self.risk,
             "reliability": self.reliability,
             "rate_limit_rpm": self.rate_limit_rpm,
@@ -61,7 +63,8 @@ class Collector:
             "configuration_status": configuration_status,
             "runtime_health": "not_checked",
             "health_checked_at": None,
-            "status": "requires_credentials" if not configured else "implemented_not_health_checked",
+            "status": ("unavailable" if self.execution_disabled_reason else
+                       "requires_credentials" if not configured else "implemented_not_health_checked"),
         }
 
     def collect(self, target: str) -> CollectionResult:

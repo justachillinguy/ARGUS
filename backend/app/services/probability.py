@@ -1,15 +1,15 @@
-"""Unified probability & confidence calibration across entities, relationships, breaches, and hypotheses."""
+"""Unified display of heuristic support scores across entities, relationships, breaches, and hypotheses."""
 from __future__ import annotations
 
 from typing import Any
 
 
 PROBABILITY_TIERS = (
-    (0.90, "confirmed", "Very high heuristic score"),
-    (0.75, "high", "High Probability"),
-    (0.50, "moderate", "Moderate / Probable"),
-    (0.30, "low", "Low / Speculative"),
-    (0.00, "unlikely", "Very low heuristic score"),
+    (0.90, "confirmed", "Very high support"),
+    (0.75, "high", "High support"),
+    (0.50, "moderate", "Moderate support"),
+    (0.30, "low", "Limited support"),
+    (0.00, "unlikely", "Weak support"),
 )
 
 
@@ -17,8 +17,8 @@ def classify_probability(score: float) -> tuple[str, str]:
     clamped = max(0.0, min(1.0, float(score or 0.0)))
     for threshold, level, label in PROBABILITY_TIERS:
         if clamped >= threshold:
-            return level, f"{label} ({round(clamped * 100)}%)"
-    return "unlikely", f"Unlikely ({round(clamped * 100)}%)"
+            return level, label
+    return "unlikely", "Weak support"
 
 
 def probability_assessment(

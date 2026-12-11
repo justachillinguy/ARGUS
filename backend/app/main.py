@@ -94,6 +94,7 @@ from app.services.graph_engine import build_filtered_graph, entity_drilldown, fi
 from app.services.plugins import execute_isolated_plugin, register_plugin
 from app.services.reporting import build_report_data, render_csv_report, render_html_report
 from app.services.resolution import run_entity_resolution, serialize_resolution
+from app.services.runtime_capabilities import runtime_capabilities
 from app.services.runner import (
     execute_investigation, pause_investigation_tasks, recover_interrupted_tasks,
     resume_investigation_tasks, schedule_module_runs,
@@ -341,7 +342,7 @@ def serialize_investigation(record: Investigation, entities_count: int = 0, evid
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "argus-api", "name": settings.app_name, "version": app.version}
+    return {"status": "ok", "service": "argus-api", "name": settings.app_name, "version": app.version, "api_version": 1}
 
 
 @app.post("/api/v1/internal/shutdown", include_in_schema=False)
@@ -1037,7 +1038,7 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
     }
     if not investigation_ids:
         return {
-            "active_investigations": 0, "completed_investigations": 0, "entities": 0, "evidence": 0,
+            "active_investigations": 0, "running_investigations": 0, "completed_investigations": 0, "entities": 0, "evidence": 0,
             "relationships_count": 0,
             "high_confidence_relationships": 0, "unresolved_contradictions": 0, "change_events": 0,
             "active_hypotheses": 0, "pending_resolutions": 0, "recent_activity": [],
@@ -1154,6 +1155,7 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
     activity = [{"id": r.id, "title": r.title, "target": r.target, "target_type": r.target_type, "status": r.status, "mode": r.mode, "updated_at": r.updated_at.isoformat() if r.updated_at else None} for r in recent]
     return {
         "active_investigations": active,
+        "running_investigations": sum(item.status == "running" for item in inv_rows),
         "completed_investigations": completed,
         "entities": entities_count,
         "evidence": evidence_count,
@@ -1273,6 +1275,13 @@ def search_fabric_run_detail(run_id: int, db: Session = Depends(get_db), user: U
             "verification_status": "search_index_reference", "paid_spend_estimate_usd": row.estimated_cost_usd}
 
 
+if os.environ.get("ARGUS_EMBEDDED_ANDROID") != "1":
+    @app.get("/api/v1/runtime/capabilities")
+    def list_runtime_capabilities(response: Response, user: User = Depends(get_current_user)):
+        response.headers["Cache-Control"] = "no-store"
+        return runtime_capabilities(embedded=False, ai_configured=endpoint_configured())
+
+
 @app.get("/api/v1/modules")
 def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     plugins = db.query(PluginManifest).order_by(PluginManifest.created_at.desc()).all()
@@ -1305,7 +1314,7 @@ def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current
         modules.append(module)
 
     provider_integrations = [
-        {"id": "hibp", "name": "Have I Been Pwned", "configured": bool(settings.hibp_api_key), "status": "configured" if settings.hibp_api_key else "optional", "scope": "Optional API key for HIBP v3; public XposedOrNot & Hudson Rock checks run automatically."},
+        {"id": "xon_catalog", "name": "XposedOrNot public breach catalog", "configured": True, "status": "public_feed", "scope": "Reports historical incidents for the exact service domain. Account-specific exposure checks require account-owner verification and are disabled."},
         {"id": "internetdb", "name": "Shodan InternetDB, GeoIP, OTX & RIPEstat", "configured": True, "status": "configured", "scope": "Built-in IP geolocation, ASN/BGP, open ports, CPEs, CVEs, AlienVault OTX pulses, Tor & Feodo feeds."},
         {"id": "nvd_kev", "name": "CISA KEV & NVD Vulnerability Feeds", "configured": True, "status": "configured" if settings.nvd_api_key else "public_feed", "scope": "Built-in CISA Known Exploited Vulnerabilities feed; optional NVD_API_KEY raises NVD lookup quota."},
         {"id": "abusech", "name": "abuse.ch ThreatFox, MalwareBazaar & Feodo", "configured": bool(settings.abusech_auth_key), "status": "configured" if settings.abusech_auth_key else "optional", "scope": "Optional ABUSECH_AUTH_KEY for ThreatFox and MalwareBazaar IOC lookups; Feodo Tracker runs without a key."},
@@ -2167,13 +2176,13 @@ async def stream_investigation_events(
                         yield format_sse(past)
                     continue
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    event_id = int(event.get("id") or 0)
-                    if event_id and event_id <= cursor:
-                        continue
-                    cursor = max(cursor, event_id)
-                    yield format_sse(event)
+                    event = await asyncio.wait_for(queue.get(), timeout=5.0)
+                    # Notifications can arrive out of order or be dropped. Only an
+                    # ordered database read can advance the persisted cursor.
+                    if event.get("id") is None:
+                        yield format_sse(event)
                 except asyncio.TimeoutError:
+                    # Cross-process publishers have no local subscriber to wake.
                     yield ": keepalive\n\n"
         finally:
             event_bus.unsubscribe(investigation_id, queue)
@@ -2506,7 +2515,7 @@ def register_plugin_route(payload: PluginRegisterRequest, db: Session = Depends(
 
 
 @app.post("/api/v1/plugins/{plugin_id}/execute")
-def run_plugin_route(plugin_id: str, payload: TargetAddRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
+def run_plugin_route(plugin_id: str, payload: TargetAddRequest, db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
     plugin = db.query(PluginManifest).filter_by(plugin_id=plugin_id).first()
     if not plugin:
         raise HTTPException(status_code=404, detail="Plugin not found")
