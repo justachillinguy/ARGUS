@@ -41,3 +41,12 @@ def test_documented_xon_negative_and_boolean_normalization(monkeypatch):
     assert email_osint._provider_bool("Yes") is True
     assert email_osint._provider_bool("No") is False
     assert email_osint._provider_bool("Unknown") is None
+
+
+def test_catalog_remediation_is_conditional():
+    from app.services.breach_intel import build_breach_remediation
+    records, _ = normalize_catalog({"exposedBreaches": [row("Fixture")]}, "example.com")
+    advice = build_breach_remediation(records[0])
+    assert "does not establish" in advice["reality_note"]
+    assert not advice["removal_channels"]
+    assert all(action.startswith("If you had an affected account") for action in advice["immediate_actions"])

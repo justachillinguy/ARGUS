@@ -50,6 +50,16 @@ def build_breach_remediation(breach_data: dict[str, Any]) -> dict[str, Any]:
     if not immediate_actions:
         add_action(f"Verify whether you still hold an account on {domain or name}; rotate its password and enable MFA if active.")
 
+    if breach_data.get("scope") == "public_service_breach_history":
+        # Data classes describe the historical incident, not this analyst or account.
+        immediate_actions = ["If you had an affected account, confirm exposure through the provider or service before taking account-specific action. " + action for action in immediate_actions]
+        return {
+            "severity": max_severity,
+            "immediate_actions": immediate_actions,
+            "removal_channels": [],
+            "reality_note": "Severity describes the reported incident data classes. This public catalog match does not establish that any particular account was affected.",
+        }
+
     removal_channels: list[dict[str, str]] = []
     if domain:
         removal_channels.append({

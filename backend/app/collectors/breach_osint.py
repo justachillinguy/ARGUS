@@ -136,10 +136,10 @@ class UniversalBreachCollector(Collector):
 
         # 2. IP Address Hudson Rock Cavalier IP check (skipping generic shared Google IPs)
         elif is_ip:
-            ip_cls = classify_public_ip(clean)
+            ip_cls = classify_public_ip(host)
             if not ip_cls["is_google_ip"]:
                 try:
-                    st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-ip?ip={quote(clean)}", BROWSER_HDRS)
+                    st, _, body = safe_http_get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-ip?ip={quote(host, safe='')}", BROWSER_HDRS)
                     sources_checked.append(f"HudsonRock IP ({st})")
                     if st == 200:
                         hr = json.loads(body.decode("utf-8", errors="replace"))
