@@ -18,19 +18,12 @@ def test_universal_breach_domain_username_and_app_matrix_corroboration(monkeypat
                 "last_employee_compromised": "2026-09-01",
                 "stealers": [],
             }).encode()
-        if "haveibeenpwned.com/api/v3/breaches?domain=" in url:
-            return 200, {}, json.dumps([
-                {
-                    "Name": "AcmeBreach",
-                    "Title": "Acme Portal",
-                    "Domain": "acme.org",
-                    "BreachDate": "2024-05-01",
-                    "PwnCount": 120000,
-                    "DataClasses": ["Email addresses", "Passwords"],
-                    "Description": "Public breach directory entry.",
-                    "IsVerified": True,
-                }
-            ]).encode()
+        if "api.xposedornot.com/v1/breaches?domain=" in url:
+            return 200, {}, json.dumps({"exposedBreaches": [
+                {"breachID": "Acme Portal", "domain": "acme.org", "breachedDate": "2024-05-01",
+                 "exposedRecords": 120000, "exposedData": ["Email addresses", "Passwords"], "verified": True},
+                {"breachID": "Unrelated", "domain": "notacme.org", "exposedData": ["Passwords"]},
+            ]}).encode()
         if "search-by-username" in url and "alice_dev" in url:
             return 200, {}, json.dumps({
                 "stealers": [
@@ -57,6 +50,8 @@ def test_universal_breach_domain_username_and_app_matrix_corroboration(monkeypat
     b_names = {e["value"] for e in d_res.entities if e["entity_type"] == "breach"}
     assert "Infostealer Exposure (acme.org)" in b_names
     assert "Acme Portal" in b_names
+    assert "Unrelated" not in b_names
+    assert any(r["type"] == "platform_breach_history" for r in d_res.relationships)
     # Ensure remediation is built on every breach entity
     acme_ent = next(e for e in d_res.entities if e["entity_type"] == "breach" and e["value"] == "Acme Portal")
     assert acme_ent["data"]["remediation"]["severity"] == "critical"

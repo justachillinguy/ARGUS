@@ -2,7 +2,10 @@ import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CircleAlert, KeyRound, Puzzle, RadioTower } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useDomainDnsCapability } from '../lib/runtimeCapabilities'
+import { useAuth } from '../store/auth'
+type Coverage = {id: string; name: string; targets: string[]; status: 'live' | 'limited' | 'offline' | 'unavailable'; details: string}
+const coverageLabels = { live: 'Live', limited: 'Limited scope', offline: 'Offline', unavailable: 'Unavailable' }
+
 import { usesEmbeddedAndroidBackend } from '../lib/platform'
 import { api } from '../lib/api'
 import { Card } from '../components/ui/Card'
@@ -13,7 +16,11 @@ const TYPE_FILTERS = ['all', 'domain', 'ip', 'url', 'email', 'username', 'name',
 
 export function ModulesPage() {
   const embedded = usesEmbeddedAndroidBackend()
-  const dns = useDomainDnsCapability()
+  const account = useAuth((state) => state.user?.id)
+  const coverage = useQuery({ queryKey: ['embedded-collector-coverage', account],
+    queryFn: ({ signal }) => api<{ collectors: Coverage[] }>('/api/v1/runtime/collector-coverage', { signal }),
+    enabled: embedded && account !== undefined, networkMode: 'always', retry: false,
+  })
   const { data, isLoading } = useQuery({ queryKey: ['modules'], queryFn: () => api<any>('/api/v1/modules'), enabled: !embedded })
   const [typeFilter, setTypeFilter] = useState('all')
   const [manifestText, setManifestText] = useState('')
@@ -34,14 +41,25 @@ export function ModulesPage() {
     registerPlugin.mutate()
   }
 
-  if (embedded) return <div className="page-stack">
-    <div className="page-heading"><div><div className="eyebrow">ON-DEVICE CAPABILITIES</div><h1>Data sources</h1><p>Individual online features have their own availability. This does not affect access to local cases.</p></div></div>
-    <Card>
-      <div className="card-heading"><div><h2>Public DNS lookup</h2><p>{dns.reason || 'Look up public A, AAAA, MX and TXT records from a domain workspace.'}</p></div><Badge>{dns.status.replace(/_/g, ' ')}</Badge></div>
-      <Link to="/investigations?new=1&targetType=domain" className="btn btn-secondary">Create a domain workspace <ArrowRight size={14}/></Link>
-    </Card>
-    <Card><p>Automated collectors, optional provider integrations and external plugins are not supported by this Android embedded backend.</p></Card>
-  </div>
+  if (embedded) {
+    const rows = coverage.data?.collectors || []
+    const filtered = rows.filter((entry) => typeFilter === 'all' || entry.targets.includes(typeFilter))
+    return <div className="page-stack">
+      <div className="page-heading"><div><div className="eyebrow">ON-DEVICE CAPABILITIES</div><h1>Data sources</h1>
+        <p>Server collectors are listed separately from what runs on this Android device. Live steps use internet; offline steps do not.</p></div>
+        {!!rows.length && <Badge className="status-muted">{rows.length} catalog entries</Badge>}</div>
+      <div className="entity-filter-pills">{[...TYPE_FILTERS, 'gaia'].map((f) =>
+        <button key={f} className={typeFilter === f ? 'active' : ''} onClick={() => setTypeFilter(f)}>{f}</button>
+      )}</div>
+      {coverage.isPending && <Card>Reading embedded collector coverage…</Card>}
+      {coverage.isError && <Card>Collector coverage could not be loaded from the local engine.</Card>}
+      <div className="module-grid">{filtered.map((entry) => <Card className="module-card" key={entry.id}>
+        <div className="module-card-top"><RadioTower size={18}/><Badge>{coverageLabels[entry.status]}</Badge></div>
+        <h3>{entry.name}</h3><p>{entry.details}</p><small>Inputs: {entry.targets.join(', ')}</small>
+        {entry.status !== 'unavailable' && <Link className="mini-link" to={`/investigations?new=1&targetType=${encodeURIComponent(entry.targets[0])}`}>Open a case <ArrowRight size={13}/></Link>}
+      </Card>)}</div>
+    </div>
+  }
 
   return <div className="page-stack">
     <div className="page-heading"><div><div className="eyebrow">COLLECTION ECOSYSTEM</div><h1>Data sources, modules & plugins</h1><p>Inspect implemented collectors and their observed run history. Provider health is only shown when an explicit health check has actually run.</p></div><Badge className="status-muted">{data?.modules?.length || 0} registered modules</Badge></div>

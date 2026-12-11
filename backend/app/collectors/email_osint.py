@@ -16,10 +16,21 @@ def _password_data_implicated(value) -> bool:
     return normalized in {"plaintext", "easytocrack"}
 
 
+def _provider_bool(value):
+    if type(value) is bool:
+        return value
+    if isinstance(value, str):
+        if value.casefold() == "yes":
+            return True
+        if value.casefold() == "no":
+            return False
+    return None
+
+
 class EmailBreachCollector(Collector):
     module_id = "email.breaches"
     name = "Email breach & infostealer exposure"
-    description = "Checks public breach exposure feeds (XposedOrNot, Hudson Rock Cavalier, and optional HIBP API) for breach metadata and remediation steps; credential contents are intentionally excluded."
+    description = "Checks XposedOrNot and Hudson Rock Cavalier for exposure metadata and remediation steps; credential contents are intentionally excluded."
     supported_types = ("email",)
     reliability = 0.89
 
@@ -30,48 +41,32 @@ class EmailBreachCollector(Collector):
         sources_checked: list[str] = []
         breach_metrics: dict = {}
 
-        # 1. Optional Have I Been Pwned v3 API if configured
-        if settings.hibp_api_key:
-            hibp_url = f"https://haveibeenpwned.com/api/v3/breachedaccount/{quote(target, safe='')}?truncateResponse=false"
-            try:
-                st, _, body = safe_http_get(
-                    hibp_url,
-                    {"Accept": "application/json", "hibp-api-key": settings.hibp_api_key, "User-Agent": "ARGUS-OSINT/0.2"},
-                )
-                sources_checked.append(f"HIBP ({st})")
-                if st == 200:
-                    rows = json.loads(body.decode("utf-8", errors="replace"))
-                    for row in rows[:50]:
-                        name = row.get("Title") or row.get("Name")
-                        if name and name.lower() not in seen_names:
-                            seen_names.add(name.lower())
-                            breaches_found.append({
-                                "name": name,
-                                "date": row.get("BreachDate") or "",
-                                "added_date": row.get("AddedDate") or "",
-                                "domain": row.get("Domain") or "",
-                                "pwn_count": row.get("PwnCount"),
-                                "verified": bool(row.get("IsVerified", True)),
-                                "is_sensitive": bool(row.get("IsSensitive", False)),
-                                "is_malware": bool(row.get("IsMalware", False)),
-                                "data_classes": row.get("DataClasses") or [],
-                                "logo_url": row.get("LogoPath") or "",
-                                "references": [f"https://haveibeenpwned.com/PwnedWebsites#{row.get('Name', '')}"],
-                                "provider": "Have I Been Pwned",
-                            })
-            except (SafeFetchError, json.JSONDecodeError) as exc:
-                result.warnings.append(f"HIBP check failed: {exc}")
+        provider_outcomes: dict[str, str] = {}
 
-        # 2. XposedOrNot public breach analytics
+        # 1. XposedOrNot public breach analytics
         xon_url = f"https://api.xposedornot.com/v1/breach-analytics?email={quote(target, safe='')}"
         try:
             st, _, body = safe_http_get(xon_url, {"Accept": "application/json"}, max_bytes=2_500_000)
             sources_checked.append(f"XposedOrNot ({st})")
-            if st == 200:
-                payload = json.loads(body.decode("utf-8", errors="replace"))
-                breach_metrics = payload.get("BreachMetrics") or {}
-                exposed = (payload.get("ExposedBreaches") or {}).get("breaches_details") or []
-                for item in exposed[:60]:
+            if st == 404:
+                provider_outcomes["XposedOrNot"] = "no_match_reported"
+            elif st != 200:
+                provider_outcomes["XposedOrNot"] = "rate_limited" if st == 429 else "provider_error"
+            else:
+                payload = json.loads(body.decode("utf-8", errors="strict"))
+                if not isinstance(payload, dict) or payload.get("error") or payload.get("Error"):
+                    raise ValueError("Invalid analytics response")
+                details = payload.get("ExposedBreaches")
+                if "ExposedBreaches" in payload and details is None and payload.get("BreachesSummary") == {"site": ""}:
+                    exposed = []
+                elif isinstance(details, dict):
+                    exposed = details.get("breaches_details")
+                else:
+                    raise ValueError("Invalid analytics response")
+                if not isinstance(exposed, list) or any(not isinstance(item, dict) or not isinstance(item.get("breach"), str) or not item["breach"].strip() for item in exposed):
+                    raise ValueError("Invalid breach detail records")
+                provider_outcomes["XposedOrNot"] = "matches_reported" if exposed else "no_match_reported"
+                for item in exposed:
                     name = item.get("breach")
                     if name and name.lower() not in seen_names:
                         seen_names.add(name.lower())
@@ -86,35 +81,36 @@ class EmailBreachCollector(Collector):
                             "industry": item.get("industry") or "",
                             "xposed_records": item.get("xposed_records"),
                             "password_data_implicated": _password_data_implicated(item.get("password_risk")),
-                            "verified": item.get("verified"),
-                            "searchable": item.get("searchable"),
+                            "verified": _provider_bool(item.get("verified")),
+                            "searchable": _provider_bool(item.get("searchable")),
                             "data_classes": data_classes,
                             "logo_url": item.get("logo") or "",
                             "references": refs[:6],
                             "provider": "XposedOrNot",
                         })
-                if not exposed:
-                    st2, _, body2 = safe_http_get(f"https://api.xposedornot.com/v1/check-email/{quote(target, safe='')}", {"Accept": "application/json"})
-                    if st2 == 200:
-                        compact = json.loads(body2.decode("utf-8", errors="replace"))
-                        groups = compact.get("breaches") or []
-                        flat = [b for sub in groups for b in (sub if isinstance(sub, list) else [sub])]
-                        for name in flat[:60]:
-                            if isinstance(name, str) and name.lower() not in seen_names:
-                                seen_names.add(name.lower())
-                                breaches_found.append({"name": name, "date": "", "domain": "", "data_classes": [], "references": [], "provider": "XposedOrNot"})
-        except (SafeFetchError, json.JSONDecodeError) as exc:
-            result.warnings.append(f"XposedOrNot lookup warning: {exc}")
+        except (SafeFetchError, ValueError, UnicodeError):
+            provider_outcomes["XposedOrNot"] = "provider_error"
+        if provider_outcomes.get("XposedOrNot") in {"provider_error", "rate_limited"}:
+            result.warnings.append("XposedOrNot could not complete its lookup; exposure status is unknown.")
 
-        # 3. Hudson Rock Cavalier public infostealer check
+        # 2. Hudson Rock Cavalier public infostealer check
         hr_url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email={quote(target, safe='')}"
         stealers: list[dict] = []
         try:
             st, _, body = safe_http_get(hr_url, {"Accept": "application/json"})
             sources_checked.append(f"HudsonRock ({st})")
-            if st == 200:
-                hr = json.loads(body.decode("utf-8", errors="replace"))
-                stealers = hr.get("stealers") or []
+            if st == 404:
+                provider_outcomes["HudsonRock"] = "no_match_reported"
+            elif st != 200:
+                provider_outcomes["HudsonRock"] = "rate_limited" if st == 429 else "provider_error"
+            else:
+                hr = json.loads(body.decode("utf-8", errors="strict"))
+                if not isinstance(hr, dict) or not isinstance(hr.get("stealers"), list):
+                    raise ValueError("Invalid infostealer response")
+                stealers = hr["stealers"]
+                if any(not isinstance(item, dict) for item in stealers):
+                    raise ValueError("Invalid infostealer records")
+                provider_outcomes["HudsonRock"] = "partial" if len(stealers) > 20 else ("matches_reported" if stealers else "no_match_reported")
                 for idx, stealer in enumerate(stealers[:20]):
                     # Keep exposure metadata only; never retain credential fragments, host paths, or login inventories.
                     bname = f"Infostealer exposure #{idx + 1}"
@@ -132,13 +128,15 @@ class EmailBreachCollector(Collector):
                         "details": f"Infostealer telemetry reported by Hudson Rock Cavalier (OS: {stealer.get('operating_system') or 'unknown'}); host/device identifiers and credential inventories are intentionally withheld.",
                         "references": ["https://www.hudsonrock.com/"],
                     })
-        except (SafeFetchError, json.JSONDecodeError):
-            pass
+        except (SafeFetchError, ValueError, UnicodeError):
+            provider_outcomes["HudsonRock"] = "provider_error"
+        if provider_outcomes.get("HudsonRock") in {"provider_error", "rate_limited", "partial"}:
+            result.warnings.append("Hudson Rock results are unavailable or incomplete; do not infer absence.")
 
         for item in breaches_found:
             name = item["name"]
             item["remediation"] = build_breach_remediation(item)
-            prob_score = 0.94 if item.get("verified") is True or item["provider"] in {"Have I Been Pwned", "Hudson Rock Cavalier"} else 0.86
+            prob_score = 0.94 if item.get("verified") is True or item["provider"] == "Hudson Rock Cavalier" else 0.86
             item["probability"] = probability_assessment(
                 prob_score,
                 source_count=1,
@@ -158,10 +156,11 @@ class EmailBreachCollector(Collector):
         result.evidence.append(evidence(
             self.module_id,
             "Email breach exposure feeds",
-            xon_url,
+            "https://xposedornot.com/",
             {
                 "email": target,
                 "sources_checked": sources_checked,
+                "provider_outcomes": provider_outcomes,
                 "breach_count": len(breaches_found),
                 "infostealer_hits": len(stealers),
                 "breach_metrics": breach_metrics,
@@ -171,7 +170,10 @@ class EmailBreachCollector(Collector):
             "third_party_reported",
         ))
         if not breaches_found:
-            result.warnings.append("No public breaches or infostealer logs were reported by checked feeds.")
+            if provider_outcomes and all(status == "no_match_reported" for status in provider_outcomes.values()):
+                result.warnings.append("The checked providers reported no matching records; this does not establish that the address is safe.")
+            else:
+                result.warnings.append("No records were retained, but at least one provider did not complete successfully. Exposure status is unknown.")
         return result
 
 

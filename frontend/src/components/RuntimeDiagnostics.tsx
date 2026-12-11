@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Download, RefreshCw } from 'lucide-react'
 import { useConnectivity, useWorkspaceStatusLabel, workspaceMode } from '../lib/connectivity'
 import { canRestartLocalBackend, downloadOrShareFile, getPlatformKind, restartLocalBackend } from '../lib/platform'
+import { useEmbeddedWorker } from '../lib/embeddedJobs'
 import { useDomainDnsCapability } from '../lib/runtimeCapabilities'
 import { Button } from './ui/Button'
 import { Card } from './ui/Card'
@@ -18,6 +19,7 @@ export function RuntimeDiagnostics() {
   const backendVersion = useConnectivity((s) => s.backendVersion)
   const network = useConnectivity((s) => s.networkStatus)
   const dns = useDomainDnsCapability()
+  const localWorker = useEmbeddedWorker()
   const [restarting, setRestarting] = useState(false)
   const [message, setMessage] = useState('')
   const canRestart = canRestartLocalBackend()
@@ -49,6 +51,9 @@ export function RuntimeDiagnostics() {
       version, build_commit: sha, platform, workspace_mode: workspaceMode(),
       backend_status: backend, backend_version: backendVersion, network_status: network,
       domain_dns_status: dns.status,
+      local_worker_status: localWorker.data?.worker || null,
+      local_database_status: localWorker.data?.database || null,
+      local_queue_counts: localWorker.data?.counts || null,
       // Allowlisted fields only: no URL, headers, raw errors, filesystem paths,
       // provider data, auth details or investigation contents are serialized.
     }
@@ -67,7 +72,12 @@ export function RuntimeDiagnostics() {
       <dt>Build commit</dt><dd>{sha || 'Not embedded in this build'}</dd>
       <dt>Backend health</dt><dd>{backend}{backendVersion ? ` · v${backendVersion}` : ''}</dd>
       <dt>Internet</dt><dd>{network}</dd>
-      {platform === 'android' && workspaceMode() === 'local' && <><dt>Public DNS lookup</dt><dd>{dns.status.replace(/_/g, ' ')}</dd></>}
+      {platform === 'android' && workspaceMode() === 'local' && <><dt>Local database</dt><dd>{localWorker.data?.database || 'not confirmed'}</dd>
+        <dt>Investigation worker</dt><dd>{localWorker.data?.worker || 'not confirmed'}</dd>
+        <dt>Queue</dt><dd>{localWorker.data?.counts.queued || 0} queued · {localWorker.data?.counts.running || 0} running · {localWorker.data?.counts.recovering || 0} recovering</dd>
+        <dt>Failed runs</dt><dd>{localWorker.data?.counts.failed || 0}</dd>
+        <dt>Public DNS lookup</dt><dd>{dns.status.replace(/_/g, ' ')}</dd>
+        <dt>Live target types</dt><dd>{localWorker.data?.public_targets.join(', ') || 'not confirmed'}</dd></>}
     </dl>
     <div className="row-actions">
       {canRestart && <Button variant="secondary" disabled={restarting || backend === 'recovering'} onClick={() => void restart()}><RefreshCw size={14}/> {restarting ? 'Restarting…' : 'Restart local engine'}</Button>}

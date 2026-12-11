@@ -1,4 +1,7 @@
+import { usesEmbeddedAndroidBackend } from '../lib/platform'
 import { canRunExistingInvestigation } from '../lib/runtimeCapabilities'
+import { startEmbeddedJob, publicSourceDescription, useEmbeddedWorker } from '../lib/embeddedJobs'
+import { useConnectivity } from '../lib/connectivity'
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Camera, Copy, Download, Eye, EyeOff, Filter, FolderKanban, Image as ImageIcon, Plus, Radar, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
@@ -14,7 +17,7 @@ import { Input } from '../components/ui/Input'
 import { EmptyState } from '../components/EmptyState'
 
 const statusClass: Record<string, string> = {
-  running: 'status-running', pending: 'status-pending', paused: 'status-warning',
+  running: 'status-running', pending: 'status-pending', queued: 'status-pending', recovering: 'status-warning', paused: 'status-warning',
   completed: 'status-completed', partially_completed: 'status-warning', failed: 'status-failed', cancelled: 'status-muted',
 }
 
@@ -64,13 +67,26 @@ export function InvestigationsPage() {
 
   const create = useMutation({
     mutationFn: async (body: any) => {
-      const created = await api<Investigation>('/api/v1/investigations', { method: 'POST', body: JSON.stringify(body) })
-      if (body._autoRun && canRunInvestigation) {
-        await api(`/api/v1/investigations/${created.id}/run`, { method: 'POST', body: JSON.stringify({ mode: body.mode || 'standard' }) })
+      const { _autoRun, _localRun, _publicSources, ...payload } = body
+      const created = await api<Investigation>('/api/v1/investigations', { method: 'POST', body: JSON.stringify(payload) })
+      let autoStartError = ''
+      if (_autoRun && canRunInvestigation) {
+        try {
+          await api(`/api/v1/investigations/${created.id}/run`, { method: 'POST', body: JSON.stringify({ mode: payload.mode || 'standard' }) })
+        } catch (error) {
+          autoStartError = error instanceof Error ? error.message : 'The investigation could not start.'
+        }
       }
-      return created
+      if (_localRun && usesEmbeddedAndroidBackend()) {
+        try {
+          await startEmbeddedJob(created.id, _publicSources === true)
+        } catch (error) {
+          autoStartError = error instanceof Error ? error.message : 'The local investigation could not start.'
+        }
+      }
+      return { created, localRun: !!_localRun, autoStartError }
     },
-    onSuccess: (created) => {
+    onSuccess: ({ created, localRun, autoStartError }) => {
       queryClient.invalidateQueries({ queryKey: ['investigations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       closeModal()
@@ -78,7 +94,8 @@ export function InvestigationsPage() {
         const prompt = buildFullAISetupPrompt({ investigationId: created.id, target: created.target, targetType: created.target_type })
         navigator.clipboard?.writeText(prompt)
       }
-      navigate(created.ai_mode === 'ai_only' ? `/investigations/${created.id}?tab=ai_mode&copied=1` : `/investigations/${created.id}`)
+      const tab = localRun ? '?localRun=1' : created.ai_mode === 'ai_only' ? '?tab=ai_mode&copied=1' : ''
+      navigate(`/investigations/${created.id}${tab}`, { state: autoStartError ? { autoStartError } : null })
     },
   })
 
@@ -302,7 +319,7 @@ export function InvestigationsPage() {
                 </div>
                 <div className="investigation-metrics"><span><b>{item.entities_count}</b><small>ENTITIES</small></span><span><b>{item.evidence_count}</b><small>EVIDENCE</small></span></div>
                 {(item.is_hidden || item.exclude_from_correlation) && <Badge className="status-muted">Hidden · Not correlated</Badge>}
-                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
+                <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{usesEmbeddedAndroidBackend() && item.status === 'pending' ? 'Created' : item.status.replace(/_/g, ' ')}</Badge>
                 <div className="investigation-updated">{item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '—'}</div>
                 <ArrowRight className="item-arrow" size={16}/>
               </Link>
@@ -417,6 +434,10 @@ function CreateModal({
   const [secondaryRaw, setSecondaryRaw] = useState('')
   const [authorized, setAuthorized] = useState(false)
   const [autoRun, setAutoRun] = useState(canRunInvestigation)
+  const worker = useEmbeddedWorker()
+  const network = useConnectivity((s) => s.networkStatus)
+  const localReady = usesEmbeddedAndroidBackend() && worker.data?.worker === 'ready' && worker.data?.database === 'ready'
+  const sourceNotice = worker.data?.public_targets.includes(targetType) ? publicSourceDescription(targetType, target) : ''
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [uploaded, setUploaded] = useState<UploadedImage | null>(null)
@@ -461,8 +482,9 @@ function CreateModal({
     }
   }
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const action = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value
     const secondary_targets: { target_type: TargetType; target: string }[] = []
     for (const line of secondaryRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 10)) {
       try {
@@ -475,6 +497,8 @@ function CreateModal({
     onSubmit({
       title, description, target_type: targetType, target, mode, ai_mode: aiMode, max_hops: maxHops,
       secondary_targets, authorization_confirmed: authorized, _autoRun: canRunInvestigation && autoRun,
+      _localRun: action === 'public' || action === 'review',
+      _publicSources: action === 'public',
     })
   }
 
@@ -488,20 +512,20 @@ function CreateModal({
             <option value="domain">Domain</option>
             <option value="ip">Public IP</option>
             <option value="url">Public URL</option>
-            <option value="asn">ASN (BGP Prefixes)</option>
+            <option value="asn">{canRunInvestigation ? 'ASN (BGP Prefixes)' : 'ASN'}</option>
             <option value="cert">TLS Cert Fingerprint</option>
             <option value="hash">File Hash (MD5/SHA1/SHA256)</option>
-            <option value="email">Email (Breaches + Platforms)</option>
+            <option value="email">{canRunInvestigation ? 'Email (Breaches + Platforms)' : 'Email'}</option>
             <option value="gaia">Google numeric ID (GAIA-shaped, unverified)</option>
-            <option value="username">Username (Social + Leaks)</option>
+            <option value="username">{canRunInvestigation ? 'Username (Social + Leaks)' : 'Username'}</option>
             <option value="name">Full Name / Person</option>
             <option value="organization">Organization</option>
             <option value="phone">Phone Number</option>
             <option value="crypto">Crypto Wallet</option>
-            <option value="image">Image (EXIF + GPS + Hashes)</option>
+            <option value="image">{canRunInvestigation ? 'Image (EXIF + GPS + Hashes)' : 'Image (File Properties + SHA-256)'}</option>
           </select>
         </label>
-        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={TARGET_PLACEHOLDERS[targetType]}/></label>
+        <label>Target value<Input required value={target} onChange={(e) => { setTarget(e.target.value); setUploaded(null) }} placeholder={targetType === 'image' && !canRunInvestigation ? 'Upload an image below' : targetType === 'organization' && localReady ? 'Registry name, github:owner/repo or appstore:284910350' : TARGET_PLACEHOLDERS[targetType]}/></label>
       </div>
       {targetType === 'domain' && /[/:@#]/.test(target) && (
         <div className="scope-note">
@@ -549,17 +573,45 @@ function CreateModal({
           {showSetupPrompt && <pre className="ai-setup-pre">{setupPromptText}</pre>}
         </div>
       )}
-      <label>Max pivot hops (0–4)
+      {canRunInvestigation && <label>Max pivot hops (0–4)
         <Input type="number" min={0} max={4} value={maxHops} onChange={(e) => setMaxHops(Number(e.target.value))}/>
-      </label>
+      </label>}
       {targetType === 'image' && <div className="image-upload-box"><label className="upload-trigger"><Upload size={15}/><span>{uploading ? 'Uploading & verifying image...' : 'Upload local image (JPEG, PNG, WebP, GIF, TIFF)'}</span><input type="file" accept="image/*" onChange={handleFile} hidden/></label>{isCapacitorNative() && <div className="row-actions" style={{marginTop: 8}}><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('camera')}><Camera size={13}/> Camera</Button><Button type="button" size="sm" variant="secondary" disabled={uploading} onClick={() => void handleNativeImage('photos')}><ImageIcon size={13}/> Photo library</Button></div>}{uploaded && <div className="upload-preview"><AuthenticatedImage source={uploaded.target} alt={uploaded.original_name}/><div><b>{uploaded.original_name}</b><small>{uploaded.format} · {uploaded.width}×{uploaded.height} · {(uploaded.size_bytes / 1024).toFixed(1)} KB</small></div></div>}{uploadError && <div className="error-message">{uploadError}</div>}</div>}
       <label>Additional related targets <span className="optional">OPTIONAL (ONE PER LINE)</span><textarea className="input textarea" value={secondaryRaw} onChange={(e) => setSecondaryRaw(e.target.value)} placeholder="Add related domains, IPs, ASNs, or handles to analyze together..." rows={2}/></label>
       <label>Description & scope <span className="optional">OPTIONAL</span><textarea className="input textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Purpose, authorization reference, scope boundaries..." rows={2}/></label>
-      {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>I own this email address or have explicit authorization to assess its public exposure and registered platforms.</span></label>}
+      {targetType === 'email' && <label className="consent-line"><input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)}/><span>{canRunInvestigation ? 'I own this email address or have explicit authorization to assess its public exposure and registered platforms.' : 'I own this email address or have permission to include it in this case.'}</span></label>}
       {canRunInvestigation && <label className="consent-line"><input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)}/><span>Start adaptive OSINT collection immediately after creating workspace</span></label>}
-      <div className="scope-note"><span>COLLECTION SCOPE</span><p>{SCOPE_DESCRIPTIONS[targetType]}</p></div>
+      {localReady && sourceNotice && <p className="muted">{sourceNotice} {network === 'offline'
+        ? 'Live lookups need internet. You can create this case without them.'
+        : 'Create & run live includes all listed public lookups.'}</p>}
+      <div className="scope-note"><span>COLLECTION SCOPE</span><p>{canRunInvestigation ? SCOPE_DESCRIPTIONS[targetType]
+        : targetType === 'domain' || targetType === 'url'
+          ? 'On-device review and optional public sources. The app does not open URLs or scan hosts.'
+          : targetType === 'ip' || targetType === 'asn'
+            ? 'On-device review and optional RIPEstat routing data. The app does not contact the target.'
+            : targetType === 'email' || targetType === 'hash' || targetType === 'crypto'
+              ? (sourceNotice || 'This format has no embedded live lookup. You can still review the case offline.')
+              : targetType === 'organization'
+              ? 'The local engine can look up an exact ROR organization name or an explicit GitHub organization or repository.'
+              : targetType === 'image'
+            ? 'The local engine reads the properties and SHA-256 of an image you upload. It does not identify a location or source.'
+            : 'Review the supplied target and saved evidence on-device. No external lookup runs for this target type.'}</p></div>
       {error && <div className="error-message">{error}</div>}
-      <div className="modal-actions"><Button variant="secondary" type="button" onClick={onClose}>Cancel</Button><Button type="submit" disabled={loading || uploading || (targetType === 'email' && !authorized)}>{loading ? 'Creating...' : autoRun ? 'Create & run' : 'Create workspace'}<ArrowRight size={15}/></Button></div>
+      <div className="modal-actions">
+        <Button variant="secondary" type="button" onClick={onClose}>Cancel</Button>
+        {localReady && sourceNotice && network !== 'offline' && <Button type="submit" value="public"
+          disabled={loading || uploading || (targetType === 'email' && !authorized)}>
+          {loading ? 'Creating...' : 'Create & run live'}<ArrowRight size={15}/>
+        </Button>}
+        {localReady && (!sourceNotice || network === 'offline') && <Button type="submit" value="review"
+          disabled={loading || uploading || (targetType === 'email' && !authorized)}>
+          {loading ? 'Creating...' : 'Create & review offline'}<ArrowRight size={15}/>
+        </Button>}
+        <Button variant={localReady ? 'secondary' : 'primary'} type="submit" value="create"
+          disabled={loading || uploading || (targetType === 'email' && !authorized)}>
+          {loading ? 'Creating...' : canRunInvestigation && autoRun ? 'Create & run' : 'Create workspace'}
+        </Button>
+      </div>
     </form>
   </div></div>
 }

@@ -7,6 +7,7 @@ import { usesEmbeddedAndroidBackend } from './platform'
 type Capability = {
   status: CapabilityStatus
   reason?: string
+  targets?: string[]
 }
 
 type Registry = {
@@ -37,7 +38,7 @@ export function useRuntimeCapabilities() {
   })
 }
 
-export function useDomainDnsCapability(): Capability {
+export function useDomainDnsCapability(feature: "domain_dns" | "domain_case_run" | "url_case_dns" = "domain_dns"): Capability {
   const backend = useConnectivity((s) => s.backendStatus)
   const network = useConnectivity((s) => s.networkStatus)
   const query = useRuntimeCapabilities()
@@ -50,9 +51,9 @@ export function useDomainDnsCapability(): Capability {
   if (query.isError || !query.data) {
     return { status: 'temporarily_unavailable', reason: 'Waiting for the local backend to confirm DNS support.' }
   }
-  const cap = query.data.capabilities?.domain_dns
+  const cap = query.data.capabilities?.[feature]
   if (cap?.status !== 'available') {
-    return cap || { status: 'unsupported_platform', reason: 'This backend did not advertise manual DNS support.' }
+    return cap || { status: 'unsupported_platform', reason: 'This backend does not support this DNS action.' }
   }
   if (network !== 'online') {
     return {
@@ -74,4 +75,28 @@ export function useInvestigationExecutionCapability(): Capability {
     reason: capability?.status === 'unsupported_platform' && capability.reason
       ? capability.reason : unavailableExecution.reason,
   }
+}
+
+export function useScopedCaseCapability(feature: 'case_review' | 'public_routing', target: string): Capability {
+  const backend = useConnectivity((s) => s.backendStatus)
+  const network = useConnectivity((s) => s.networkStatus)
+  const query = useRuntimeCapabilities()
+  if (!usesEmbeddedAndroidBackend()) {
+    return { status: 'unsupported_platform', reason: 'This action belongs to the embedded Android engine.' }
+  }
+  if (backend !== 'ready' || query.isPending) {
+    return { status: 'temporarily_unavailable', reason: 'Waiting for the local backend.' }
+  }
+  if (query.isError) {
+    return { status: 'temporarily_unavailable', reason: 'The local backend could not confirm support for this action.' }
+  }
+  const cap = query.data?.capabilities[feature]
+  if (cap?.status !== 'available' || !cap.targets?.includes(target)) {
+    return { status: 'unsupported_platform', reason: 'This installed backend does not support this action for the case type.' }
+  }
+  if (feature === 'public_routing' && network !== 'online') {
+    return { status: 'requires_internet', reason: network === 'limited' ? 'Limited connectivity. Complete Wi-Fi sign-in or switch networks.'
+      : network === 'checking' ? 'Checking device internet connectivity.' : 'Connect to the internet to look up public routing data.' }
+  }
+  return cap
 }

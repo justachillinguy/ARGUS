@@ -901,8 +901,9 @@ class AppStoreCollector(Collector):
     def collect(self, target: str) -> CollectionResult:
         result = CollectionResult()
         if "@" in target:
-            domain_part = target.split("@", 1)[1]
-            term = domain_part.split(".", 1)[0]
+            # Consumer email domains do not establish developer identity or app usage.
+            result.warnings.append("An email address is not an app-store publisher identifier. Use an official publisher website, package ID or authorized developer records instead.")
+            return result
         elif "." in target and " " not in target:
             term = target.split(".", 1)[0]
         else:
