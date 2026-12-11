@@ -235,7 +235,8 @@ export default function App() {
         }
       } finally {
         inFlight = false
-        if (termuxConnection) queue(attempt ? Math.min(30000, 3000 * 2 ** Math.min(attempt, 4)) : 12000)
+        if (termuxConnection && attempt === 0) queue(12000)
+        else if (termuxConnection && attempt <= 4) queue(Math.min(30000, 3000 * 2 ** attempt))
         else if (attempt > 0 && attempt <= 4) queue(Math.min(30_000, 1000 * 2 ** attempt))
       }
     }

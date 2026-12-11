@@ -30,7 +30,7 @@ test('primary screens fit desktop and phone sizes with keyboard access to naviga
     await page.setViewportSize({ width, height })
     for (const route of routes) {
       await page.goto(route, { waitUntil: 'domcontentloaded' })
-      await expect(page.locator('main h1').first()).toBeVisible()
+      await expect(page.locator('main h1').first(), `Page ${route} at ${width} × ${height}`).toBeVisible()
       const widthGap = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
       expect(widthGap, `${route} at ${width} × ${height}`).toBeLessThanOrEqual(1)
     }

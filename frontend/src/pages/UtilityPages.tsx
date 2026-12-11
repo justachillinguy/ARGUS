@@ -21,6 +21,7 @@ import { PasswordChangeForm } from '../components/PasswordChangeForm'
 import { ServerConnectionPanel } from '../components/ServerConnectionPanel'
 import { RuntimeDiagnostics } from '../components/RuntimeDiagnostics'
 import { GuestConversionModal } from '../components/GuestConversionModal'
+import { STARTUP_MOTION_KEY, startupMotionEnabled } from '../components/ArgusBrand'
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
@@ -211,6 +212,7 @@ export function SettingsPage() {
   const [exportErr, setExportErr] = useState('')
   const [exportMsg, setExportMsg] = useState('')
   const [deletingGuest, setDeletingGuest] = useState(false)
+  const [startupMotion, setStartupMotion] = useState(startupMotionEnabled)
 
   const serverCfg = getServerConfig()
   const isGuest = Boolean(user?.is_guest)
@@ -275,6 +277,17 @@ export function SettingsPage() {
       <Link to="/search-fabric">Search providers</Link>
       {!hasEmbeddedAndroidBackend() && <Link to="/ai">AI assistance</Link>}
     </nav>
+
+    <Card className="settings-section-card">
+      <div className="card-heading"><h2>Appearance</h2></div>
+      <label className="consent-line">
+        <input type="checkbox" checked={startupMotion} onChange={(event) => {
+          setStartupMotion(event.target.checked)
+          try { localStorage.setItem(STARTUP_MOTION_KEY, event.target.checked ? 'on' : 'off') } catch { /* Storage is optional. */ }
+        }}/>
+        <span>Animate the ARGUS eye while the workspace loads</span>
+      </label>
+    </Card>
 
     <Card className="settings-section-card">
       <div className="card-heading">

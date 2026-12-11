@@ -30,8 +30,11 @@ for _ in {1..40}; do
     exit 1
   fi
   if curl --noproxy 127.0.0.1 -fsS "$ARGUS_E2E_URL/api/health" >/dev/null 2>&1; then
-    (cd "$root/e2e" && npm test)
-    exit
+    if (cd "$root/e2e" && npm test); then
+      exit 0
+    fi
+    tail -n 120 "$workspace/backend.log" >&2
+    exit 1
   fi
   sleep .25
 done
