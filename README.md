@@ -65,3 +65,13 @@ Public sources can rate-limit access, change their response formats, or return i
 [Configuration](docs/CONFIGURATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Changelog](CHANGELOG.md)
 
 [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+---
+
+## Support ARGUS
+
+Bitcoin donations are optional and support ARGUS development. Send BTC on Bitcoin mainnet to the address below.
+
+```text
+bc1q4jmwl8s4ee388rn6jrku2lmjaawym98eqyrh7x
+```
