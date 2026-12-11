@@ -47,7 +47,7 @@
 }
 .home-hero::before, .home-hero::after { content: ''; pointer-events: none; position: absolute; inset: 0; z-index: -1; }
 .home-hero::before {
-  background: url('/argus-iris.webp') no-repeat 100% 50% / 68% auto;
+  background: url('./assets/argus-iris.webp') no-repeat 100% 50% / 68% auto;
 }
 .home-hero::after {
   background: linear-gradient(90deg, #0c0d11 8%, #0c0d11 38%, #0c0d1150 62%, #0c0d1110);
