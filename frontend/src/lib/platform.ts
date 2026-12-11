@@ -541,7 +541,7 @@ export async function platformFetch(
   }
 }
 
-export async function testServerConnection(targetUrl: string, explicitServerTest = false): Promise<{
+export async function testServerConnection(targetUrl: string, explicitServerTest = false, requireArgus = false): Promise<{
   ok: boolean
   url: string
   statusText: string
@@ -563,6 +563,9 @@ export async function testServerConnection(targetUrl: string, explicitServerTest
       return { ok: false, url: base, statusText: `Server responded with HTTP ${healthRes.status}` }
     }
     const healthJson = await healthRes.json()
+    if (requireArgus && (healthJson?.status !== 'ok' || healthJson?.service !== 'argus-api')) {
+      return { ok: false, url: base, statusText: 'Not an ARGUS backend' }
+    }
     const statusRes = await platformFetch(`${base}/api/v1/auth/status`, {
       signal: controller.signal,
       cache: 'no-store',
@@ -570,6 +573,9 @@ export async function testServerConnection(targetUrl: string, explicitServerTest
       explicitServerTest,
     })
     const statusJson = statusRes.ok ? await statusRes.json() : {}
+    if (requireArgus && (!statusRes.ok || !statusJson || typeof statusJson.guest_enabled !== 'boolean')) {
+      return { ok: false, url: base, statusText: 'ARGUS authentication is not ready' }
+    }
     return {
       ok: true,
       url: base,

@@ -10,6 +10,8 @@ import {
   ensureDesktopLocalBackend,
   ensureAndroidLocalBackend,
   getAppFullscreenState,
+  getPlatformKind,
+  hasEmbeddedAndroidBackend,
   getServerConfig,
   isCapacitorNative,
   isTauriRuntime,
@@ -21,6 +23,7 @@ import { Layout } from './components/Layout'
 import { ArgusBootScreen, ArgusLogoLockup } from './components/ArgusBrand'
 import { ServerConnectionPanel } from './components/ServerConnectionPanel'
 import { Button } from './components/ui/Button'
+import { TermuxSetup } from './components/TermuxSetup'
 
 const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })))
 const PasswordChangePage = lazy(() => import('./pages/PasswordChangePage').then((module) => ({ default: module.PasswordChangePage })))
@@ -57,6 +60,8 @@ function Protected({ children }: { children: JSX.Element }) {
 }
 
 export default function App() {
+  const [needsTermuxSetup, setNeedsTermuxSetup] = useState(() =>
+    getPlatformKind() === 'android' && !hasEmbeddedAndroidBackend() && !getServerConfig().serverUrl)
   const [checking, setChecking] = useState(true)
   const queryClient = useQueryClient()
   const workspaceStatus = useWorkspaceStatusLabel()
@@ -170,8 +175,8 @@ export default function App() {
   }, [setUser])
 
   useEffect(() => {
-    void bootstrapSession()
-  }, [bootstrapSession])
+    if (!needsTermuxSetup) void bootstrapSession()
+  }, [bootstrapSession, needsTermuxSetup])
 
   useEffect(() => {
     if (checking) return
@@ -247,6 +252,7 @@ export default function App() {
     }
   }, [checking, bootError, bootstrapSession, queryClient, setUser])
 
+  if (needsTermuxSetup) return <TermuxSetup onConnected={() => setNeedsTermuxSetup(false)} />
   if (checking) return <ArgusBootScreen label={workspaceStatus.toUpperCase()} />
   if (bootError) {
     return (

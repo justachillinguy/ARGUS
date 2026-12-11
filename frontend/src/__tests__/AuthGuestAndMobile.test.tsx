@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthPage } from '../pages/AuthPage'
+import App from '../App'
 import { GuestConversionModal } from '../components/GuestConversionModal'
 import { Layout } from '../components/Layout'
 import { GraphPage } from '../pages/GraphPage'
@@ -264,6 +265,32 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(await screen.findByText(/Add your ARGUS server URL/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /local workspace/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /connected server/i })).toBeInTheDocument()
+  })
+
+  it('shows the Termux guide on first launch and opens login only after the local ARGUS endpoints respond', async () => {
+    let ready = false
+    const base = 'http://127.0.0.1:8000'
+    const request = vi.fn(async ({ url }: { url: string }) => ({
+      status: 200, url, headers: { 'content-type': 'application/json' },
+      data: url.endsWith('/api/health') ? (ready ? { service: 'argus-api', status: 'ok' } : { status: 'ok' })
+        : { guest_enabled: true, registration_open: true },
+    }))
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { CapacitorHttp: { request } },
+    })
+    render(wrap(<App />))
+    expect(screen.getByRole('heading', { name: /set up argus in termux/i })).toBeInTheDocument()
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /check connection and open argus/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/did not respond/i)
+    expect(getApiBase()).toBe('')
+    ready = true
+    fireEvent.click(screen.getByRole('button', { name: /check connection and open argus/i }))
+    await waitFor(() => expect(getApiBase()).toBe(base))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: /set up argus in termux/i })).not.toBeInTheDocument())
+    expect(request.mock.calls.every(([call]) => call.url.startsWith(base))).toBe(true)
   })
 
   it('rejects an invalid or unavailable Android backend bridge', async () => {
