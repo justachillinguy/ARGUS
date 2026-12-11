@@ -12,6 +12,7 @@ import { Badge } from './ui/Badge'
 import { Button } from './ui/Button'
 import { Input } from './ui/Input'
 import { EmptyState } from './EmptyState'
+import { usesEmbeddedAndroidBackend } from '../lib/platform'
 
 type IntelSection =
   | 'overview'
@@ -27,6 +28,8 @@ type IntelSection =
 
 export function IntelligenceEnginePanel({ investigationId }: { investigationId?: number }) {
   const queryClient = useQueryClient()
+  const embedded = usesEmbeddedAndroidBackend()
+  const mobileTextLimit = 256 * 1024
   const [selectedInvId, setSelectedInvId] = useState<string>(investigationId ? String(investigationId) : '')
   const [activeRecordId, setActiveRecordId] = useState<number | null>(null)
   const [section, setSection] = useState<IntelSection>('overview')
@@ -40,6 +43,7 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
   const [format, setFormat] = useState<'auto' | 'json' | 'html' | 'xml' | 'markdown' | 'csv' | 'text'>('auto')
   const [rawContent, setRawContent] = useState('')
   const [previewResult, setPreviewResult] = useState<any>(null)
+  const [fileError, setFileError] = useState('')
 
   // Attribute table filtering, sorting, pagination
   const [attrQuery, setAttrQuery] = useState('')
@@ -203,7 +207,7 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
 
   const submitIngest = (e: FormEvent) => {
     e.preventDefault()
-    if (rawContent.trim()) ingest.mutate()
+    if (rawContent.trim() && (!embedded || effectiveInvId)) ingest.mutate()
   }
 
   return (
@@ -212,16 +216,19 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
         <div className="card-heading">
           <div>
             <h2><Binary size={16}/> Universal Intelligence Ingestion, Decoding &amp; Extraction</h2>
-            <p>Ingest JSON, HTML, XML, Markdown, CSV, API responses, or obfuscated text. Preserves raw evidence immutably while decoding, classifying roles, extracting URLs, and tracking historical diffs.</p>
+            <p>{embedded ? 'Analyze pasted or uploaded evidence on-device. Open a case to save it. Extracted links are not fetched.'
+              : 'Ingest JSON, HTML, XML, Markdown, CSV, API responses, or obfuscated text. Preserves raw evidence immutably while decoding, classifying roles, extracting URLs, and tracking historical diffs.'}</p>
           </div>
           {!investigationId && invsData?.items && (
             <select className="input" style={{ maxWidth: '280px' }} value={effectiveInvId || ''} onChange={(e) => { setSelectedInvId(e.target.value); setActiveRecordId(null) }}>
-              <option value="">Auto-create workspace on ingest</option>
+              <option value="">{embedded ? 'Select an existing case' : 'Auto-create workspace on ingest'}</option>
               {invsData.items.map((inv) => <option key={inv.id} value={inv.id}>{inv.title} ({inv.target})</option>)}
             </select>
           )}
         </div>
 
+        {fileError && <p className="form-error" role="alert">{fileError}</p>}
+        {embedded && !effectiveInvId && <p>Create a case in Investigations before saving evidence. Preview still works here.</p>}
         <form className="modal-form" onSubmit={submitIngest}>
           <div className="intel-ingest-grid">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Record title (e.g. Play Store Listing v2)" />
@@ -243,6 +250,7 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
           <textarea
             className="input textarea mono"
             rows={5}
+            maxLength={embedded ? mobileTextLimit : undefined}
             value={rawContent}
             onChange={(e) => setRawContent(e.target.value)}
             placeholder='Paste any structured or unstructured payload: JSON, nested API responses, HTML, XML, CSV, Base64/Hex/ROT13/URL-encoded strings, defanged URLs (hxxps://example[.]com), developer metadata...'
@@ -252,13 +260,13 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
             <div className="row-actions">
               <label className="pivot-btn">
                 <Upload size={11}/> Load file
-                <input type="file" accept=".json,.txt,.html,.xml,.md,.csv" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setRawContent(await f.text()); if (!title) setTitle(f.name) } }}/>
+                <input type="file" accept=".json,.txt,.html,.xml,.md,.csv" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; if (embedded && f.size > mobileTextLimit) { setFileError('Choose a text file no larger than 256 KiB.'); return } setFileError(''); setRawContent(await f.text()); if (!title) setTitle(f.name) }}/>
               </label>
               <Button type="button" size="sm" variant="secondary" disabled={!rawContent.trim() || analyzePreview.isPending} onClick={() => analyzePreview.mutate()}>
                 <Sparkles size={12}/> {analyzePreview.isPending ? 'Analyzing...' : 'Preview decode & extract'}
               </Button>
             </div>
-            <Button type="submit" size="sm" disabled={!rawContent.trim() || ingest.isPending}>
+            <Button type="submit" size="sm" disabled={!rawContent.trim() || ingest.isPending || (embedded && !effectiveInvId)}>
               <Layers size={12}/> {ingest.isPending ? 'Ingesting & correlating...' : 'Ingest, store evidence & correlate'}
             </Button>
           </div>
@@ -295,7 +303,7 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
               ['timeline', '8. Historical Timeline'],
               ['evidence', '9. Evidence Ledger'],
               ['ai', '10. AI Analysis'],
-            ] as [IntelSection, string][]).map(([k, label]) => (
+            ] as [IntelSection, string][]).filter(([k]) => !embedded || k !== 'ai').map(([k, label]) => (
               <button key={k} className={section === k ? 'active' : ''} onClick={() => setSection(k)}>{label}</button>
             ))}
           </div>
@@ -313,7 +321,7 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
                 {record && (
                   <div className="row-actions">
                     <Button size="sm" variant="secondary" onClick={() => reprocess.mutate()} disabled={reprocess.isPending}><RefreshCw size={12}/> Reprocess</Button>
-                    <Button size="sm" variant="secondary" onClick={() => correlateNow.mutate(true)} disabled={correlateNow.isPending}><Globe2 size={12}/> Enrich URLs &amp; Correlate</Button>
+                    <Button size="sm" variant="secondary" onClick={() => correlateNow.mutate(!embedded)} disabled={correlateNow.isPending}><Globe2 size={12}/> {embedded ? 'Correlate locally' : 'Enrich URLs & Correlate'}</Button>
                     <Button size="sm" variant="secondary" onClick={downloadRecordJson}><Download size={12}/> JSON</Button>
                     <Button size="sm" variant="secondary" onClick={() => downloadReport(record.investigation_id, 'md').catch((e) => alert(e.message))}><Download size={12}/> MD</Button>
                     <Button size="sm" variant="secondary" onClick={() => downloadReport(record.investigation_id, 'pdf').catch((e) => alert(e.message))}><Download size={12}/> PDF</Button>
@@ -542,7 +550,7 @@ export function IntelligenceEnginePanel({ investigationId }: { investigationId?:
             </Card>
           )}
 
-          {section === 'ai' && (
+          {!embedded && section === 'ai' && (
             <Card className="evidence-card">
               <div className="card-heading">
                 <div><h2><FileText size={15}/> Evidence-Cited AI Analysis</h2><p>AI conclusions cite Evidence IDs and are never presented as direct source observations.</p></div>

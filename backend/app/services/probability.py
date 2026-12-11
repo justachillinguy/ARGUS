@@ -1,15 +1,15 @@
-"""Unified probability & confidence calibration across entities, relationships, breaches, and hypotheses."""
+"""Unified display of heuristic support scores across entities, relationships, breaches, and hypotheses."""
 from __future__ import annotations
 
 from typing import Any
 
 
 PROBABILITY_TIERS = (
-    (0.90, "confirmed", "Very High / Confirmed"),
-    (0.75, "high", "High Probability"),
-    (0.50, "moderate", "Moderate / Probable"),
-    (0.30, "low", "Low / Speculative"),
-    (0.00, "unlikely", "Unlikely / Contradicted"),
+    (0.90, "confirmed", "Very high support"),
+    (0.75, "high", "High support"),
+    (0.50, "moderate", "Moderate support"),
+    (0.30, "low", "Limited support"),
+    (0.00, "unlikely", "Weak support"),
 )
 
 
@@ -17,8 +17,8 @@ def classify_probability(score: float) -> tuple[str, str]:
     clamped = max(0.0, min(1.0, float(score or 0.0)))
     for threshold, level, label in PROBABILITY_TIERS:
         if clamped >= threshold:
-            return level, f"{label} ({round(clamped * 100)}%)"
-    return "unlikely", f"Unlikely ({round(clamped * 100)}%)"
+            return level, label
+    return "unlikely", "Weak support"
 
 
 def probability_assessment(
@@ -34,14 +34,14 @@ def probability_assessment(
     factors: list[str] = []
 
     if verification_status == "directly_observed":
-        factors.append("Directly observed from authoritative or primary public response")
+        factors.append("Marked directly observed by the collector; not independent verification")
     elif verification_status == "third_party_reported":
         factors.append("Reported by third-party OSINT feed")
     else:
         factors.append("Inferred via correlation / heuristic")
 
     if source_count >= 2:
-        factors.append(f"Corroborated across {source_count} collector sources")
+        factors.append(f"{source_count} recorded sources; their independence is not established")
     else:
         factors.append("Single collector observation")
 

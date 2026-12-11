@@ -57,6 +57,8 @@ def aggregate_relationships(edges: list[dict], investigation_id: int | str, *, g
     groups: dict[tuple[str, str, str, str, str], list[dict]] = defaultdict(list)
     for edge in edges:
         data = edge.get("data") or {}
+        if data.get("cross_match"):
+            continue
         rel_type = str(data.get("relationshipType") or edge.get("label") or "unknown").strip()
         family = str(data.get("relationshipFamily") or relationship_family(rel_type))
         direction = str(data.get("direction") or "directed")
@@ -420,10 +422,9 @@ def build_filtered_graph(
         entity_type_facets[entity.entity_type] = entity_type_facets.get(entity.entity_type, 0) + 1
 
     nodes = []
-    entity_id_by_norm: dict[str, str] = {}
+    displayed_entity_ids = {str(e.id) for e in paged_entities}
     for index, e in enumerate(paged_entities):
         edata = _safe_json(e.data_json)
-        entity_id_by_norm[e.normalized_value] = str(e.id)
         prob = probability_assessment(e.confidence, source_count=e.source_count or 1)
         nodes.append({
             "id": str(e.id),
@@ -511,8 +512,13 @@ def build_filtered_graph(
     # Cross-investigation bridge nodes
     if mode in {"standard", "clusters"}:
         added_bridges: set[int] = set()
+        added_candidates: set[tuple[str, int]] = set()
         for match in corr.get("cross_investigation_matches") or []:
             other_id = match["investigation_id"]
+            src_node_id = str(match.get("source_entity_id"))
+            if src_node_id not in displayed_entity_ids or (src_node_id, other_id) in added_candidates:
+                continue
+            added_candidates.add((src_node_id, other_id))
             bridge_node_id = f"inv-{other_id}"
             if other_id not in added_bridges:
                 added_bridges.add(other_id)
@@ -524,20 +530,19 @@ def build_filtered_graph(
                         "label": f"Investigation: {match['investigation_title']}",
                         "entityType": "cross_investigation",
                         "value": match["investigation_target"],
-                        "confidence": 0.9,
+                        "cross_match": True,
                         "meta": {"investigation_id": other_id},
                     },
                 })
-            src_node_id = entity_id_by_norm.get(str(match["value"]).strip().lower().rstrip("."))
-            if src_node_id:
-                edges.append({
-                    "id": f"x-{src_node_id}-{bridge_node_id}",
-                    "source": src_node_id,
-                    "target": bridge_node_id,
-                    "label": "linked in workspace",
-                    "animated": True,
-                    "data": {"explanation": match["reason"], "confidence": 0.9, "cross_match": True},
-                })
+            edges.append({
+                "id": f"x-{src_node_id}-{bridge_node_id}",
+                "source": src_node_id,
+                "target": bridge_node_id,
+                "label": "cross-case candidate",
+                "animated": False,
+                "data": {"explanation": match["reason"], "verificationStatus": "inferred",
+                         "isInferred": True, "cross_match": True},
+            })
 
     metrics = compute_graph_metrics(nodes, edges)
     return {
@@ -599,7 +604,7 @@ def entity_drilldown(db: Session, investigation: Investigation, entity_id: int) 
         })
 
     for ev in evidence_rows:
-        if ev.entity_id == entity_id or ent.normalized_value in (ev.normalized_json or "").lower():
+        if ev.entity_id == entity_id:
             linked_ev_ids.add(ev.id)
 
     supporting_ev_objs = [ev_map[eid] for eid in sorted(linked_ev_ids) if eid in ev_map]

@@ -48,7 +48,9 @@ def _respect_rate_limit(collector) -> None:
 
 
 def _cache_key(module_id: str, target_value: str) -> str:
-    return hashlib.sha256(f"{module_id}:{target_value.strip().lower()}".encode()).hexdigest()
+    # Older username results can contain site shells incorrectly recorded as profiles.
+    namespace = "username.platforms:profile-proof-v2" if module_id == "username.platforms" else module_id
+    return hashlib.sha256(f"{namespace}:{target_value.strip().lower()}".encode()).hexdigest()
 
 
 def _load_cached_result(db: Session, module_id: str, target_value: str) -> CollectionResult | None:
@@ -79,7 +81,7 @@ def _load_cached_result(db: Session, module_id: str, target_value: str) -> Colle
 
 
 def _save_cached_result(db: Session, collector, target_value: str, result: CollectionResult) -> None:
-    ttl = int(getattr(collector, "cache_ttl_seconds", 900) or 900)
+    ttl = int(getattr(collector, "cache_ttl_seconds", 900))
     if ttl <= 0:
         return
     key = _cache_key(collector.module_id, target_value)
@@ -206,9 +208,12 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
                 db.add(run)
                 db.flush()
 
-            if collector is None:
+            if collector is None or collector.execution_disabled_reason or task.target_type not in collector.supported_types:
                 task.status = "failed"
-                task.error_message = f"Unknown module '{task.module_id}'"
+                task.error_message = (
+                    f"Unknown module '{task.module_id}'" if collector is None
+                    else collector.execution_disabled_reason or "This source no longer supports the task target type."
+                )
                 task.finished_at = _now()
                 clear_lease(task)
                 run.status = "failed"
@@ -241,7 +246,9 @@ def execute_investigation(investigation_id: int, requested_module_ids: list[str]
             try:
                 lease_heartbeat = LeaseHeartbeat(task.id, worker_id).start()
                 before_ids = {e.id for e in db.query(Entity.id).filter_by(investigation_id=investigation_id).all()}
-                cached_result = None if limits["bypass_cache"] else _load_cached_result(db, collector.module_id, task.target_value)
+                cached_result = None
+                if not limits["bypass_cache"] and collector.cache_ttl_seconds > 0:
+                    cached_result = _load_cached_result(db, collector.module_id, task.target_value)
                 if cached_result is not None:
                     result = cached_result
                     run.cache_hit = True

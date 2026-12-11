@@ -371,6 +371,26 @@ def export_investigations_bundle(
     return bundle
 
 
+def duplicate_investigation(db: Session, owner_id: int, investigation_id: int) -> dict[str, Any]:
+    bundle = export_investigations_bundle(db, owner_id, investigation_id=investigation_id)
+    if not bundle["investigations"]:
+        raise ValueError("Investigation not found")
+    case = bundle["investigations"][0]
+    now = datetime.now(timezone.utc).isoformat()
+    case.update({
+        "title": f"{case['title'][:173]} (copy)",
+        "created_at": now,
+        "updated_at": now,
+        "status": "pending",
+        "is_hidden": False,
+        "exclude_from_correlation": True,
+    })
+    bundle["integrity"]["digest"] = _bundle_digest(bundle)
+    copied = import_investigations_bundle(db, owner_id, bundle)
+    return copied["investigations"][0]
+
+
+
 def _import_validated_bundle(db: Session, owner_id: int, raw_bundle: dict[str, Any] | list[Any]) -> dict[str, Any]:
     """Import an exported ARGUS bundle cleanly under owner_id with remapped IDs."""
     if isinstance(raw_bundle, list):

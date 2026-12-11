@@ -309,6 +309,12 @@ def test_google_oauth_module_status_is_honest_when_token_is_present(monkeypatch)
     assert "informational only" in integration["scope"]
     assert payload["modules"]
     assert all(module["runtime_health"] == "not_checked" for module in payload["modules"])
-    assert all(module["status"] == "implemented_not_health_checked" for module in payload["modules"])
-    assert all(module["supported_operations"] == ["collect"] for module in payload["modules"])
+    disabled = [module for module in payload["modules"] if module["status"] == "unavailable"]
+    assert [module["id"] for module in disabled] == ["email.breaches"]
+    assert disabled[0]["supported_operations"] == []
+    assert "account-owner verification" in disabled[0]["execution_disabled_reason"]
+    assert all(
+        module["supported_operations"] == ["collect"] for module in payload["modules"]
+        if module["status"] == "implemented_not_health_checked"
+    )
     assert all("recent_run_summary" in module for module in payload["modules"])

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
+from html.parser import HTMLParser
 import json
 import re
 from urllib.parse import quote, urlsplit
@@ -50,6 +51,64 @@ def _check_html_platform(platform: str, profile_url: str, marker: str, reject_ma
         return {"platform": platform, "status": "found", "url": final_url, "display_name": title, "avatar_url": avatar}
     except SafeFetchError as exc:
         return {"platform": platform, "status": "inconclusive", "error": str(exc)[:120], "url": profile_url}
+
+
+class _ProfileMetadata(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+        self._profile_script = False
+
+    def handle_starttag(self, tag, attrs):
+        self._profile_script = tag == "script" and dict(attrs).get("type") == "application/ld+json"
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._profile_script = False
+
+    def handle_data(self, data):
+        if self._profile_script:
+            try:
+                payload = json.loads(data)
+            except ValueError:
+                return
+            self.records.extend(payload if isinstance(payload, list) else [payload])
+
+
+def _check_exact_html_profile(platform: str, profile_url: str, username: str) -> dict:
+    """Accept an exact public profile only when the page declares its profile subject."""
+    result = {"platform": platform, "url": profile_url, "status": "inconclusive"}
+    try:
+        status, headers, body = safe_http_get(profile_url, max_redirects=2, max_bytes=1_000_000)
+        expected = urlsplit(profile_url)
+        actual = urlsplit(headers.get("x-argus-final-url", profile_url))
+        same_route = (
+            actual.scheme == expected.scheme
+            and actual.netloc.lower() == expected.netloc.lower()
+            and actual.path.rstrip("/").lower() == expected.path.rstrip("/").lower()
+        )
+        result["http_status"] = status
+        if not same_route:
+            return result
+        if status in {404, 410}:
+            return {**result, "status": "not_found"}
+        if status != 200:
+            return result
+        metadata = _ProfileMetadata()
+        metadata.feed(body.decode("utf-8", errors="replace"))
+        for page in metadata.records:
+            if not isinstance(page, dict) or page.get("@type") != "ProfilePage":
+                continue
+            subject = page.get("mainEntity")
+            if not isinstance(subject, dict) or subject.get("@type") not in ("Person", "Organization"):
+                continue
+            handle = subject.get("alternateName")
+            if isinstance(handle, str) and handle.removeprefix("@").casefold() == username.casefold():
+                return {**result, "status": "found", "display_name": username,
+                        "match_method": "exact structured profile handle"}
+        return result
+    except (SafeFetchError, ValueError):
+        return result
 
 
 def _check_roblox(username: str) -> dict:
@@ -427,9 +486,9 @@ def _platform_checks(username: str) -> list[dict]:
         lambda: _check_html_platform("Pinterest", f"https://www.pinterest.com/{u_q}/", marker="pinterest", reject_marker="User not found"),
         lambda: _check_html_platform("Gitea.com", f"https://gitea.com/{u_q}", marker="gitea", reject_marker="404"),
         lambda: _check_html_platform("Instructables", f"https://www.instructables.com/member/{u_q}/", marker="instructables", reject_marker="404"),
-        lambda: _check_html_platform("Thingiverse", f"https://www.thingiverse.com/{u_q}/designs", marker="thingiverse", reject_marker="404"),
+        lambda: _check_exact_html_profile("Thingiverse", f"https://www.thingiverse.com/{u_q}/designs", username),
         lambda: _check_html_platform("Unsplash", f"https://unsplash.com/@{u_q}", marker="unsplash", reject_marker="Page not found"),
-        lambda: _check_html_platform("500px", f"https://500px.com/p/{u_q}", marker="500px", reject_marker="404"),
+        lambda: _check_exact_html_profile("500px", f"https://500px.com/p/{u_q}", username),
         lambda: _check_html_platform("Trakt", f"https://trakt.tv/users/{u_q}", marker="trakt", reject_marker="404"),
         lambda: _check_html_platform("MySpace", f"https://myspace.com/{u_q}", marker="myspace", reject_marker="404"),
         lambda: _check_html_platform("LiveJournal", f"https://{u_sub}.livejournal.com/", marker="livejournal", reject_marker="Unknown user") if len(u_sub) >= 3 else {"platform": "LiveJournal", "status": "not_found", "url": ""},

@@ -1,4 +1,4 @@
-# Installation, configuration, and troubleshooting
+# Install ARGUS
 
 ARGUS is a local-first application. Native desktop development and Termux use SQLite by default. Docker Compose uses PostgreSQL. A Vercel project in this repository is for the static frontend only; the API and durable state must run elsewhere. These instructions do not claim a production deployment has been tested.
 
@@ -38,9 +38,9 @@ npm run dev
 
 For a local bundled UI, stop Vite, run `npm run build` in `frontend`, then start Uvicorn from `backend`; the API serves `frontend/dist` when that directory exists.
 
-## Linux and macOS — native local development
+## Linux source setup
 
-Install Python 3.11, Node.js/npm from a trusted package manager or official distribution, then:
+Install Python 3.11 and Node.js 22 from trusted sources, then run these commands from a checkout. Mac users can use the same commands as a development starting point. This revision has Linux host coverage.
 
 ```bash
 cd backend
@@ -87,34 +87,16 @@ docker compose ps
 
 The app is bound to `127.0.0.1:8000`; expose it remotely only through a trusted TLS reverse proxy and firewall. PostgreSQL and image media use named volumes. This Compose setup is a starting point, not a validated high-availability deployment. There is no distributed worker; do not horizontally scale the API. Docker/Compose execution, PostgreSQL migrations, upload persistence across upgrade, SearXNG runtime, and paired backup/restore are not verified in this environment. See [RELEASE.md](RELEASE.md) for operational gates.
 
-## Android / Termux
+## Packaged apps and Android
 
-### Windows PowerShell
-
-Run the automated Windows installer from the repository root:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-It creates `backend\.venv`, installs Python dependencies, builds `frontend\dist`, writes a loopback `backend\.env` with `ENVIRONMENT=development` and explicit `TRUSTED_HOSTS=127.0.0.1,localhost`, and launches ARGUS via `argus_cli.py start`.
-
-### Linux, macOS & Termux
-
-Use `bash install.sh` or the dedicated [`TERMUX.md`](TERMUX.md) steps. `install.sh` copies the source to `~/.argus`, builds the web app, installs dependencies, and creates a local `.env` with `ENVIRONMENT=development` and loopback operation. On a new empty local database it creates a captive `argus@localhost` administrator with initial password `argus`; the UI requires an immediate password change. This is a localhost-only convenience and must not be enabled for production/network exposure. Existing non-empty databases are not replaced by the bootstrap routine.
+- Follow [Windows](WINDOWS.md) for the published installer and the source build.
+- Follow [Android](ANDROID.md) for the Connected and Standalone Preview editions. Termux runs directly on the Android device.
 
 ## Vercel frontend — native Git integration
 
 Follow [`VERCEL.md`](VERCEL.md): connect the repository with Vercel's native Git integration, set the project root to `frontend`, and set `VITE_API_BASE` to the actual HTTPS API origin. Vercel hosts the built static frontend only. Keep FastAPI, database, uploads, and the single-process task execution on persistent infrastructure. Do not use serverless ephemeral files for SQLite or media, and never configure the browser to call localhost.
 
-## Environment and secrets
-
-- Native development settings are loaded from `backend/.env` when launching from `backend/`; the example is `backend/.env.example`.
-- Compose reads root `.env`; its template is root `.env.example`.
-- Keep all credentials, Fernet keys, session signing keys, database URLs with passwords, and provider keys out of the frontend and source control.
-- `VITE_API_BASE` is public frontend configuration. It must not contain credentials.
-- Production configuration validates a sufficiently long non-placeholder `SECRET_KEY`, explicit trusted hosts, HTTPS-only explicit CORS origins (or none), no default admin bootstrap, and access-token lifetimes from 5 to 120 minutes. These checks are not a complete security review and do not validate key entropy, backups, proxy headers, or service availability.
-- A locally configured AI/search/provider integration does not prove provider connectivity; use explicit provider workflows and review their privacy, rate, cost, and terms implications.
+See [Configuration](CONFIGURATION.md) for provider credentials, environment variables, and deployment settings.
 
 ## Updates, backups, and portability
 
@@ -122,20 +104,8 @@ Before any update that changes schema or stored files, take a consistent, protec
 
 Keep runtime configuration and private data when upgrading the Termux source copied to `~/.argus`; `install.sh` deliberately copies code but not the local `.env`, database, logs, PID, or virtual environment over an existing install.
 
-## Troubleshooting
-
-| Symptom | Checks |
-|---|---|
-| Frontend loads but API calls fail | Ensure FastAPI is running on port 8000. In Vite development, retain the `/api` proxy. On Vercel, set `VITE_API_BASE` to the actual HTTPS API origin and configure that origin's exact CORS allowlist. |
-| `Invalid host header` | Add the actual request hostname to production `TRUSTED_HOSTS`; never use `*` in production. |
-| Browser CORS error | Check the exact scheme/host/port of the frontend origin against `CORS_ORIGINS`. Production only accepts explicit HTTPS origins or an empty same-origin list. |
-| Production refuses to start | Replace placeholders; provide a unique secret of at least 32 characters, an explicit trusted-host list, valid HTTPS CORS origins, and a 5–120 minute token lifetime; leave bootstrap disabled. |
-| SQLite path/data seems missing | Launch native Uvicorn from `backend/`; SQLite path is relative to that working directory. Protect and back up `backend/data/` and `backend/.env`. |
-| Uploaded image is missing after restore | Restore the media directory together with the matching DB snapshot. A JSON investigation export only carries an upload if it exists and is within the export size limits. |
-| Termux process stops | Keep Termux available and review Android battery-optimization behavior. `argus status` and `argus logs` help diagnose local startup issues. |
-| npm/Python dependency install fails | Confirm supported runtime versions, internet access, disk space, and complete compiler libraries for the platform. Review the actual package error; do not silently replace hash-locked desktop installs with unreviewed versions. |
-| Docker command is missing | Install Docker Engine and the Compose plugin, or use the native SQLite setup instead. Docker is not a prerequisite for ARGUS. |
+See [Troubleshooting](TROUBLESHOOTING.md) for startup, network, and storage problems.
 
 ## Manual verification
 
-Run `./scripts/check.sh` from the repository root. It runs backend compile/tests, Python dependency audit if `pip-audit` is installed, and frontend clean install/audit/tests/build. It does not replace a container run, browser E2E, accessibility review, backup/restore rehearsal, live-provider check, or deployment smoke test. The project intentionally does not use GitHub Actions.
+Run `./scripts/check.sh` from the repository root. It runs backend compile/tests, Python dependency audit if `pip-audit` is installed, and frontend clean install/audit/tests/build. It does not replace a container run, browser E2E, accessibility review, backup/restore rehearsal, live-provider check, or deployment smoke test. GitHub Actions has separate source, Android and Windows checks.

@@ -47,3 +47,10 @@ When `ENVIRONMENT=production`, startup validation requires a non-placeholder sig
 ## Known limitations
 
 This delivery is a working local-first baseline, not a certified production security platform. There is no MFA, per-user API-key management, per-tenant organizations, external plugin sandbox, Celery/Redis queue, distributed locking, formal database migration chain or complete GDPR request workflow. See `DEVELOPMENT_STATUS.md` and the current technical-debt register in `docs/TECHNICAL_DEBT.md`.
+
+
+## Current source changes
+
+Plugin execution requires an administrator. A plugin path must resolve to a file within the configured plugin directory. Use only locally installed and reviewed code. A subprocess shares the operating-system permissions of the ARGUS service account.
+
+Public service breach collection calls the exact-domain XposedOrNot catalog and records third-party historical reports with individual evidence links. The automatically scheduled email exposure adapter is unavailable pending owner verification. Existing historical case records are kept for their owners.

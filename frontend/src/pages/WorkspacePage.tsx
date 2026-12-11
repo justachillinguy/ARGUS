@@ -1,6 +1,6 @@
 import { useWorkspaceStatusLabel } from '../lib/connectivity'
 import { useInvestigationExecutionCapability } from '../lib/runtimeCapabilities'
-import { ManualDnsLookup } from '../components/ManualDnsLookup'
+import { EmbeddedInvestigation } from '../components/EmbeddedInvestigation'
 import { FormEvent, Fragment, lazy, Suspense, useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -10,7 +10,7 @@ import {
   Phone, Play, Plug, Plus, RefreshCw, RotateCcw, Search, SearchCheck, ShieldAlert, ShieldCheck, Smartphone, Sparkles,
   StopCircle, Target, Trash2, User, X,
 } from 'lucide-react'
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useParams, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   api, BreachDetailItem, downloadInvestigationBundle, downloadReport, Entity, ImportantAppItem, InvestigationDetail,
   InvestigationMode, PlayCatalogItem, streamInvestigationEvents,
@@ -38,7 +38,7 @@ const statusClass: Record<string, string> = {
   running: 'status-running',
   pending: 'status-pending',
   paused: 'status-warning',
-  queued: 'status-pending',
+  queued: 'status-pending', recovering: 'status-warning',
   completed: 'status-completed',
   partially_completed: 'status-warning',
   failed: 'status-failed',
@@ -144,14 +144,16 @@ export function WorkspacePage() {
   const investigationCapability = useInvestigationExecutionCapability()
   const canRunInvestigation = investigationCapability.status === 'available'
   const [searchParams] = useSearchParams()
+  const autoStartError = (useLocation().state as { autoStartError?: string } | null)?.autoStartError
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const tabParam = searchParams.get('tab') as WorkspaceTab | null
-  const requestedTab = !canRunInvestigation && (tabParam === 'ai_mode' || tabParam === 'intel_engine') ? null : tabParam
+  const requestedTab = !canRunInvestigation && tabParam === 'ai_mode' ? null : tabParam
   const requestedEvidenceId = searchParams.get('evidenceId')
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab || 'overview')
   const [copiedAiSetup, setCopiedAiSetup] = useState(searchParams.get('copied') === '1')
   const [copiedInvId, setCopiedInvId] = useState(false)
+  const [localRunPanel, setLocalRunPanel] = useState<{ id: number; visible: boolean } | null>(null)
   const [expandedEvidence, setExpandedEvidence] = useState<number | null>(
     requestedEvidenceId && /^\d+$/.test(requestedEvidenceId) ? Number(requestedEvidenceId) : null,
   )
@@ -190,7 +192,8 @@ export function WorkspacePage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['investigation', id],
     queryFn: () => api<InvestigationDetail>(`/api/v1/investigations/${id}`),
-    refetchInterval: (query) => (query.state.data?.investigation.status === 'running' || query.state.data?.investigation.status === 'pending' ? 2500 : false),
+    refetchInterval: (query) => canRunInvestigation &&
+      (query.state.data?.investigation.status === 'running' || query.state.data?.investigation.status === 'pending') ? 2500 : false,
   })
 
   useEffect(() => {
@@ -331,7 +334,13 @@ export function WorkspacePage() {
   }
 
   const item = data.investigation
-  const running = ['running', 'pending'].includes(item.status)
+  const localAndroid = usesEmbeddedAndroidBackend()
+  const running = !localAndroid && ['running', 'pending'].includes(item.status)
+  const localReviewSaved = data.evidence.some((entry) => entry.module_id === 'local.case_review')
+  const caseStatus = localAndroid && item.status === 'pending'
+    ? (localReviewSaved ? 'Local review saved' : 'Created') : item.status.replace(/_/g, ' ')
+  const revealLocalRun = localRunPanel?.id === item.id ? localRunPanel.visible : Boolean(autoStartError
+    || ['queued', 'running', 'recovering'].includes(item.status) || searchParams.has('localRun'))
   const paused = item.status === 'paused'
   const relationships = data.relationships || []
   const contradictions = data.contradictions || []
@@ -348,6 +357,11 @@ export function WorkspacePage() {
   const visibleRelationships = !qLower
     ? relationships
     : relationships.filter((r) => `${r.source} ${r.type} ${r.target} ${r.explanation}`.toLowerCase().includes(qLower))
+  const hasLegacyProfiles = data.entities.some(entity =>
+    entity.type === 'social_profile'
+    && ['Thingiverse', '500px'].includes(String(entity.data?.platform))
+    && !entity.data?.match_method,
+  )
   const summary = data.ai_summary
   const corr = summary?.correlations || {}
   const crossMatches = corr.cross_investigation_matches || []
@@ -415,9 +429,7 @@ export function WorkspacePage() {
 
   return <div className="page-stack">
     <Link to="/investigations" className="back-link"><ArrowLeft size={15}/> All investigations</Link>
-    {usesEmbeddedAndroidBackend() && item.target_type === 'domain' && <ManualDnsLookup key={item.id} domain={item.target}/>}
-    {!canRunInvestigation && <p className="muted">{investigationCapability.reason}</p>}
-    <div className="workspace-heading">
+    <header className="workspace-heading">
       <div>
         <div className="eyebrow row-actions">
           <span>INVESTIGATION ID #{item.id} · #{item.public_id.slice(0, 8).toUpperCase()}</span>
@@ -434,7 +446,11 @@ export function WorkspacePage() {
           </button>
         </div>
         <h1>{item.title}</h1>
-        <p><Target size={14}/><span className="mono">{item.target}</span><span className="divider-dot">·</span>{item.target_type.toUpperCase()}<span className="divider-dot">·</span>{item.mode || 'standard'}<span className="divider-dot">·</span>ID #{item.id}</p>
+        <p className="workspace-target">
+          <Target size={14} aria-hidden="true"/>
+          <span className="mono workspace-target-value">{item.target}</span>
+          <span className="workspace-target-details">{item.target_type.toUpperCase()} · {item.mode || 'standard'}</span>
+        </p>
       </div>
       <div className="workspace-actions">
         {canRunInvestigation && <select className="input mode-select" value={runMode} onChange={(e) => setRunMode(e.target.value as InvestigationMode)} disabled={running}>
@@ -457,7 +473,7 @@ export function WorkspacePage() {
           <Download size={15}/> {exportingBundle ? 'Exporting...' : 'Portable export'}
         </Button>
         <Badge>{workspaceStatus}</Badge>
-        <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{item.status.replace('_', ' ')}</Badge>
+        <Badge className={statusClass[item.status] || ''}><i className="badge-dot"/>{caseStatus}</Badge>
         {canRunInvestigation && running && <>
           <Button variant="secondary" onClick={() => pauseRun.mutate()} disabled={pauseRun.isPending}><PauseCircle size={15}/> Pause</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
@@ -466,6 +482,12 @@ export function WorkspacePage() {
           <Button onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}><Play size={15}/> Resume</Button>
           <Button variant="danger" onClick={() => cancel.mutate()} disabled={cancel.isPending}><StopCircle size={15}/> Cancel</Button>
         </>}
+        {localAndroid && (
+          <Button aria-expanded={revealLocalRun} aria-controls="local-run-panel"
+            onClick={() => setLocalRunPanel({ id: item.id, visible: !revealLocalRun })}>
+            <Play size={15}/> Investigation run
+          </Button>
+        )}
         {canRunInvestigation && !running && !paused && (
           <Button onClick={() => run.mutate()} disabled={run.isPending}><Play size={15}/> {run.isPending ? 'Queuing...' : item.status === 'completed' || item.status === 'partially_completed' ? 'Run adaptive scan' : 'Start collection'}</Button>
         )}
@@ -487,7 +509,14 @@ export function WorkspacePage() {
           <Trash2 size={13}/> Delete
         </Button>
       </div>
-    </div>
+    </header>
+    {localAndroid && (
+      <div id="local-run-panel" hidden={!revealLocalRun}>
+        <EmbeddedInvestigation key={item.id} caseId={item.id} target={item.target}
+          targetType={item.target_type} autoStartError={autoStartError} onViewEvidence={() => setActiveTab('evidence')} />
+      </div>
+    )}
+    {!localAndroid && autoStartError && <p className="form-error" role="alert">{autoStartError}</p>}
     {bundleExportError && <div className="error-message" role="alert">{bundleExportError}</div>}
 
     {canRunInvestigation && item.ai_mode === 'ai_only' && (
@@ -551,8 +580,8 @@ export function WorkspacePage() {
       </div>
       <div className="brief-cell">
         <span>2. Engine &amp; Agents</span>
-        <b>{running ? 'Collection running' : paused ? 'Paused' : item.status.replace('_', ' ')}</b>
-        <small>{tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: {item.ai_mode || 'hybrid'}</small>
+        <b>{running ? 'Collection running' : paused ? 'Paused' : caseStatus}</b>
+        <small>{localAndroid ? 'On-device · local queue' : `${tasks.filter((t) => t.status === 'running' || t.status === 'queued').length} active task(s) · AI: ${item.ai_mode || 'hybrid'}`}</small>
       </div>
       <div className="brief-cell">
         <span>3. Sources Consulted</span>
@@ -575,10 +604,14 @@ export function WorkspacePage() {
     </div>
     {run.error && <div className="error-message">{run.error.message}</div>}
 
+    {hasLegacyProfiles && <p className="description-banner">
+      This case contains older Thingiverse or 500px matches. Treat them and any linked images as unverified. A new lookup requires evidence of the exact handle. Refresh the summary to drop old account and image recommendations.
+    </p>}
+
     <div className="workspace-tabs">
       <button className={activeTab === 'overview' ? 'active' : ''} onClick={() => setActiveTab('overview')}>{canRunInvestigation ? 'Overview & AI' : 'Overview'}</button>
       {canRunInvestigation && <button className={activeTab === 'ai_mode' ? 'active' : ''} onClick={() => setActiveTab('ai_mode')}>AI Mode & Agents</button>}
-      {canRunInvestigation && <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>}
+      <button className={activeTab === 'intel_engine' ? 'active' : ''} onClick={() => setActiveTab('intel_engine')}>Extraction & Decoding</button>
       <button className={activeTab === 'intelligence' ? 'active' : ''} onClick={() => setActiveTab('intelligence')}>Hypotheses, Conflicts & Matches ({hypotheses.length + contradictions.length + resolutions.length})</button>
       <button className={activeTab === 'map' ? 'active' : ''} onClick={() => setActiveTab('map')}>Map Intelligence ({discoveredLocations.length})</button>
       <button className={activeTab === 'timeline' ? 'active' : ''} onClick={() => setActiveTab('timeline')}>Timeline & Monitoring ({timeline.length})</button>
@@ -592,7 +625,7 @@ export function WorkspacePage() {
       <AIModePanel key={`aimode-${id}-${aiTargetApp}`} investigationId={id} initialTargetApp={aiTargetApp} target={item.target} targetType={item.target_type}/>
     )}
 
-    {canRunInvestigation && activeTab === 'intel_engine' && (
+    {activeTab === 'intel_engine' && (
       <IntelligenceEnginePanel investigationId={id}/>
     )}
 
@@ -751,7 +784,7 @@ export function WorkspacePage() {
         {hypotheses.length ? hypotheses.map((h) => (
           <div key={h.id} className="intel-panel-card">
             <div className="card-heading">
-              <div><b>{h.title}</b><small>{h.hypothesis_type} · {Math.round(h.confidence * 100)}% confidence</small></div>
+              <div><b>{h.title}</b><small>{h.hypothesis_type} · Support score {Math.round(h.confidence * 100)}/100</small></div>
               <div className="workspace-actions">
                 <Badge className={h.status === 'confirmed' ? 'status-completed' : h.status === 'refuted' ? 'status-failed' : 'status-pending'}>{h.status}</Badge>
                 {h.probability_label && (
@@ -1192,7 +1225,7 @@ export function WorkspacePage() {
 
     {activeTab === 'entities' && <>
       <Card className="wide-card">
-        <div className="card-heading"><div><h2>Discovered entities</h2><p>Normalized findings across OSINT collectors — <b>tap or double-click any finding</b> to inspect how to find &amp; verify it, probability tier, and removal options</p></div><Link className="text-link" to={`/investigations/${id}/graph`}>Open graph <GitFork size={14}/></Link></div>
+        <div className="card-heading"><div><h2>Discovered entities</h2><p>Normalized findings across OSINT collectors — <b>tap or double-click any finding</b> to inspect how to find &amp; verify it, source, verification and limitations</p></div><Link className="text-link" to={`/investigations/${id}/graph`}>Open graph <GitFork size={14}/></Link></div>
         <div className="list-toolbar" style={{marginBottom: 10}}>
           <div className="search-input">
             <Search size={14}/>
@@ -1223,7 +1256,7 @@ export function WorkspacePage() {
           </div>
         })}</div> : <EmptyState icon={<Target size={20}/>} title="No entities discovered" description="Start collection to discover public entities."/>}
       </Card>
-      {visibleRelationships.length > 0 && <Card className="evidence-card"><div className="card-heading"><div><h2>Entity connections</h2><p>Evidence-backed relationships with calibrated probability levels</p></div><Badge>{visibleRelationships.length} links</Badge></div><div className="rel-list">{visibleRelationships.map((rel) => <div className="rel-row" key={rel.id}><div className="rel-chain"><code className="rel-node">{rel.source}</code><span className="rel-type">{rel.type.replace(/_/g, ' ')}</span><code className="rel-node">{rel.target}</code>{rel.probability_label && <Badge className={`prob-badge prob-${rel.probability_level || 'moderate'}`}>{rel.probability_label}</Badge>}</div><small className="rel-exp">{rel.explanation}</small></div>)}</div></Card>}
+      {visibleRelationships.length > 0 && <Card className="evidence-card"><div className="card-heading"><div><h2>Entity connections</h2><p>Source observations and analyst interpretations</p></div><Badge>{visibleRelationships.length} links</Badge></div><div className="rel-list">{visibleRelationships.map((rel) => <div className="rel-row" key={rel.id}><div className="rel-chain"><code className="rel-node">{rel.source}</code><span className="rel-type">{rel.type.replace(/_/g, ' ')}</span><code className="rel-node">{rel.target}</code>{rel.probability_label && <Badge className={`prob-badge prob-${rel.probability_level || 'moderate'}`}>{rel.probability_label}</Badge>}</div><small className="rel-exp">{rel.explanation}</small></div>)}</div></Card>}
     </>}
 
     {activeTab === 'evidence' && <>
@@ -1240,7 +1273,7 @@ export function WorkspacePage() {
                     <td><b>{ev.module_id}</b><small>{ev.source_name} · v{ev.version || 1}</small></td>
                     <td className="numeric">{Math.round((ev.source_reliability ?? ev.confidence) * 100)}%</td>
                     <td><Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge></td>
-                    <td className="numeric">{Math.round(ev.confidence * 100)}%</td>
+                    <td className="numeric">{Math.round(ev.confidence * 100)}/100</td>
                     <td className="muted">{ev.collected_at ? new Date(ev.collected_at).toLocaleString() : '—'}</td>
                   </tr>
                   {open && <tr className="evidence-detail-row"><td colSpan={6}><div className="evidence-json-wrap"><div className="evidence-hash-line">SHA-256: <code>{ev.evidence_hash}</code> · Verification: <code>{ev.verification_status}</code></div><pre>{JSON.stringify(ev.data, null, 2)}</pre></div></td></tr>}
@@ -1254,7 +1287,7 @@ export function WorkspacePage() {
                   <button type="button" className="mobile-evidence-head" onClick={() => setExpandedEvidence(open ? null : ev.id)}>
                     <div>
                       <b>{ev.module_id}</b>
-                      <small>{ev.source_name} · {Math.round(ev.confidence * 100)}% conf · {ev.verification_status}</small>
+                      <small>{ev.source_name} · Score {Math.round(ev.confidence * 100)}/100 · {ev.verification_status}</small>
                     </div>
                     <div className="row-actions">
                       <Badge className={ev.freshness_status === 'fresh' ? 'status-completed' : 'status-warning'}>{ev.freshness_status || 'fresh'}</Badge>
@@ -1274,8 +1307,8 @@ export function WorkspacePage() {
 
         <div className="right-stack">
           <Card>
-            <div className="card-heading"><div><h2>Adaptive planner queue ({tasks.length})</h2><p>Prioritized durable task queue & per-module launcher</p></div><Activity size={17} className="muted-icon"/></div>
-            {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).length > 0 && (
+            <div className="card-heading"><div><h2>{localAndroid ? 'Local run history' : `Adaptive planner queue (${tasks.length})`}</h2><p>{localAndroid ? 'Recorded results from the embedded worker' : 'Prioritized durable task queue & per-module launcher'}</p></div><Activity size={17} className="muted-icon"/></div>
+            {!localAndroid && (modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).length > 0 && (
               <div className="module-runner-pills">
                 {(modulesCatalog?.modules || []).filter((m) => m.supported_types.includes(item.target_type)).map((m) => (
                   <button key={m.id} className="pivot-btn" disabled={!canRunInvestigation || running || runModule.isPending} title={`Run ${m.name}`} onClick={() => runModule.mutate(m.id)}><Play size={10}/> {m.id}</button>
@@ -1287,7 +1320,7 @@ export function WorkspacePage() {
                 <div className="run-main"><b>{t.module_id}</b><small>Hop {t.hop_depth} · Prio {t.priority} · {t.target_value}</small>{t.reason && <small>{t.reason}</small>}{t.error_message && <small className="run-error">{t.error_message}</small>}</div>
                 <Badge className={statusClass[t.status] || ''}>{t.status}</Badge>
               </div>
-            ))}</div> : (data.module_runs.length ? <div className="run-list">{data.module_runs.map((mrun) => <div className="run-item" key={mrun.id}><div className="run-main"><b>{mrun.module_id}</b><small>{mrun.found_count} records</small></div><Badge className={statusClass[mrun.status] || ''}>{mrun.status}</Badge></div>)}</div> : <div className="empty-inline">No tasks queued yet.</div>)}
+            ))}</div> : (data.module_runs.length ? <div className="run-list">{data.module_runs.map((mrun) => <div className="run-item" key={mrun.id}><div className="run-main"><b>{mrun.module_id}</b><small>{mrun.found_count} records</small></div><Badge className={statusClass[mrun.status] || ''}>{mrun.status}</Badge></div>)}</div> : <div className="empty-inline">{localAndroid ? 'No local run recorded yet.' : 'No tasks queued yet.'}</div>)}
           </Card>
 
           <Card>

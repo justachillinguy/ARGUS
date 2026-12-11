@@ -34,18 +34,28 @@ function wrap(ui: React.ReactNode) {
 
 describe('ARGUS 2.0 Frontend Components', () => {
   it('supports accessible mobile navigation open, Escape close, and scroll restoration', () => {
-    render(wrap(<Layout><div>Mobile layout content</div></Layout>))
-    const menu = screen.getByRole('button', { name: /Open navigation menu/i })
-    const sidebar = document.getElementById('primary-navigation')!
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(menu)
-    expect(menu).toHaveAttribute('aria-expanded', 'true')
-    expect(sidebar).toHaveClass('mobile-open')
-    expect(document.body.style.overflow).toBe('hidden')
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
-    expect(sidebar).not.toHaveClass('mobile-open')
-    expect(document.body.style.overflow).toBe('')
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })))
+    try {
+      render(wrap(<Layout><div>Mobile layout content</div></Layout>))
+      const menu = screen.getByRole('button', { name: /Open navigation menu/i })
+      const sidebar = document.getElementById('primary-navigation')!
+      expect(menu).toHaveAttribute('aria-expanded', 'false')
+      expect(sidebar).toHaveAttribute('aria-hidden', 'true')
+      fireEvent.click(menu)
+      expect(menu).toHaveAttribute('aria-expanded', 'true')
+      expect(sidebar).toHaveClass('mobile-open')
+      expect(screen.getByRole('dialog', { name: 'Primary navigation' })).toHaveAttribute('aria-modal', 'true')
+      expect(screen.getByRole('button', { name: 'Close navigation' })).toHaveFocus()
+      expect(document.body.style.overflow).toBe('hidden')
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(menu).toHaveAttribute('aria-expanded', 'false')
+      expect(sidebar).not.toHaveClass('mobile-open')
+      expect(document.body.style.overflow).toBe('')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps Provider Scout opt-in until external query disclosure is confirmed', async () => {
@@ -76,10 +86,10 @@ describe('ARGUS 2.0 Frontend Components', () => {
     expect(sentBody.confirm_external_search).toBe(true)
   })
 
-  it('renders SearchPage with NL Query mode switch and example prompts', () => {
+  it('renders SearchPage with question mode switch and example prompts', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ items: [] }) }))
     render(wrap(<SearchPage />))
-    const nlBtn = screen.getByRole('button', { name: /NL Query/i })
+    const nlBtn = screen.getByRole('button', { name: /Ask a question/i })
     fireEvent.click(nlBtn)
     expect(screen.getByText(/Show entities that appear in more than one investigation/i)).toBeInTheDocument()
   })

@@ -4,6 +4,8 @@ This is the current-state architecture of the existing ARGUS repository. It docu
 
 ## System at a glance
 
+The current release lineage is recorded in the [next-generation audit](NEXT_GENERATION_AUDIT.md). The web/PWA, Windows shell and both Android editions share the React frontend. Connected Android uses Termux or a remote backend. Standalone runs a guarded FastAPI instance, a scoped SQLite worker and app-private files. The [capability response](CAPABILITIES.md) describes the engine the client actually reached.
+
 ARGUS is a local-first, single-instance investigation workspace. It uses a React/TypeScript SPA, FastAPI API, SQLAlchemy persistence and an in-process task runner. SQLite is the default for a lightweight install; Docker includes a PostgreSQL option. The current web process is not a horizontally scalable worker architecture.
 
 ```text
@@ -34,7 +36,7 @@ SQLite / PostgreSQL       38 registered Collector instances
 
 | Concern | Implementation | Boundary / limitation |
 |---|---|---|
-| UI | React 18, TypeScript, Vite, React Router, TanStack Query, Zustand, React Flow | Component tests exist; no configured browser E2E or visual regression harness. |
+| UI | React 18, TypeScript, Vite, React Router, TanStack Query, Zustand, React Flow | Vitest and Playwright flow tests exist. Visual checks are run separately. |
 | HTTP API | FastAPI and Pydantic request schemas, routes mostly in `backend/app/main.py` | Static inspection found 105 route decorator declarations including aliases/repeats and SPA fallback; not 105 unique operations. |
 | Auth | Signed bearer JWT; first account is administrator; later accounts provisioned by admin | No MFA, SSO, password reset, auth rate-limit service or organization tenancy. |
 | Database | SQLAlchemy 2; SQLite default; PostgreSQL configuration supported | In-process runner and process-local live SSE fan-out limit multi-worker reliability. Schema maintenance is split between custom idempotent migration code and Alembic. |
@@ -43,7 +45,7 @@ SQLite / PostgreSQL       38 registered Collector instances
 | Plugins | Manifest validation plus subprocess execution | Subprocess isolation is not an OS/container sandbox; only trusted administrator-installed plugin paths should be used. |
 | AI | Configurable Anthropic, OpenAI-compatible or Ollama request; evidence-bounded analyst; AI task-prompt/approval workflow | Not a fully autonomous multi-agent system. Model output is an analysis/hypothesis, not primary evidence. |
 | Google OAuth | PKCE, matching verified owner account, encrypted tokens, scope-specific and consented API calls | Only documented owner-bound fields/endpoints; no arbitrary account lookup or unsupported private data. |
-| Events | Owner-scoped SSE API; SQL-persisted event records/replay plus thread-safe in-memory live fan-out | Event records/cursors survive restart; subscriber queues and live notifications are process-local, not a multi-worker transport. Saturation drops the oldest live queue item; browser-level reconnect/backpressure remains unverified. |
+| Events | Owner-scoped SSE API; SQL-persisted event records/replay plus thread-safe in-memory live fan-out | Durable rows are replayed in ID order, even after a local notification is dropped. A five-second wait bounds idle polling for events written by another process. Subscriber notifications remain process-local. |
 
 ## Backend layout
 
@@ -84,7 +86,7 @@ target input
 
 The SQL queue records tasks, retries, leases and module runs; atomic conditional claims, heartbeats, lease fencing and expired-lease recovery are implemented. Execution is nevertheless launched by FastAPI `BackgroundTasks`, uses blocking collectors, and is sequential in the current runner. It is not a standalone durable worker or parallel/multi-process execution system. Active TCP port checks are disabled by default and require explicit server-side opt-in.
 
-Provider cache is TTL-based and keyed from module and target. Cache output is currently re-persisted through the evidence pipeline; cache provenance/freshness needs to carry the original collection time. User-specific/authorized/private data must not be placed in this shared public-result cache.
+Provider cache is TTL-based and keyed by module and target. Replayed observations retain their original collection time. Historical public breach lookups bypass old cache entries from the prior collector scope. User-specific/authorized/private data must not be placed in this shared public-result cache.
 
 ## Database model areas
 
@@ -113,9 +115,9 @@ Most `/api/v1` routes require a bearer token and investigation reads/writes use 
 
 ## Integrations and configuration
 
-Backend `pydantic-settings` loads environment settings. Integration groups are optional HIBP, NVD, OTX/abuse.ch, owner-bound Google OAuth, and optional LLM providers. Several legacy/informational or unused fields are present; see the settings table in `AUDIT.md`. No API credential belongs in React code or a response payload.
+Backend `pydantic-settings` loads environment settings. Integration groups include the public XposedOrNot catalog, NVD, OTX/abuse.ch, owner-bound Google OAuth, and optional LLM providers. Several legacy/informational or unused fields are present; see the settings table in `AUDIT.md`. No API credential belongs in React code or a response payload.
 
-A module's configuration status is not provider health. A live health result requires a recorded, deliberate probe with timestamp and sanitized outcome. The app does not currently provide a general search-provider broker, provider-priority/fallback manager or approved dynamic source discovery interface.
+A module's configuration status is not provider health. A live health result requires a recorded, deliberate probe with timestamp and sanitized outcome. Search Fabric supports explicitly configured providers and stores source outcomes. Provider Scout presents reviewable candidates.
 
 ## Frontend route map
 

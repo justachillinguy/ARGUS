@@ -65,6 +65,7 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
     new_evidence_count = 0
 
     for item in result.evidence:
+        tier = item.get("observation_tier", "normalized_fact")
         normalized_json = json.dumps(item.get("normalized", {}), sort_keys=True, ensure_ascii=False)
         module_id = item.get("module_id", collector.module_id)
         source_url = item.get("source_url", "")
@@ -92,14 +93,14 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
         # Preserve older observations; mark prior version of same module+url as historical version
         prior_versions = (
             db.query(Evidence)
-            .filter_by(investigation_id=investigation_id, module_id=module_id, source_url=source_url)
+            .filter_by(investigation_id=investigation_id, module_id=module_id, source_url=source_url, observation_tier=tier)
             .all()
         )
         next_version = 1
         if prior_versions:
             next_version = max((ev.version or 1) for ev in prior_versions) + 1
             for old_ev in prior_versions:
-                if old_ev.freshness_status == "fresh":
+                if tier != "source_report" and old_ev.freshness_status == "fresh":
                     old_ev.freshness_status = "superseded"
 
         ttl_seconds = int(getattr(collector, "cache_ttl_seconds", 86400) or 86400)
@@ -121,7 +122,7 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
             confidence=float(item.get("confidence", 0.8)),
             source_reliability=float(item.get("source_reliability", collector_reliability)),
             verification_status=item.get("verification_status", "directly_observed"),
-            observation_tier=item.get("observation_tier", "normalized_fact"),
+            observation_tier=tier,
             freshness_status=compute_freshness(observation_time, expires_at),
             version=next_version,
         )
@@ -180,14 +181,32 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
     for record in all_entities:
         entity_map[(record.entity_type, record.normalized_value)] = record.id
 
+    candidates: dict[str, set[int]] = {}
+    for (_, normalized), entity_id in entity_map.items():
+        candidates.setdefault(normalized, set()).add(entity_id)
+
+    def endpoint(item: dict, side: str) -> int | None:
+        value = item.get(side)
+        if not isinstance(value, str):
+            return None
+        normalized = _normalize(value)
+        kind = item.get(f"{side}_type")
+        if isinstance(kind, str) and kind:
+            return entity_map.get((kind, normalized))
+        options = candidates.get(normalized, set())
+        return next(iter(options)) if len(options) == 1 else None
+
+    all_evidence_ids = list(dict.fromkeys(evidence_ids))
     seen_rels: dict[tuple[int, int, str], Relationship] = {}
     for item in result.relationships:
-        source_norm = _normalize(item["source"])
-        target_norm = _normalize(item["target"])
-        source_id = next((eid for (_kind, norm), eid in entity_map.items() if norm == source_norm), None)
-        target_id = next((eid for (_kind, norm), eid in entity_map.items() if norm == target_norm), None)
+        source_id = endpoint(item, "source")
+        target_id = endpoint(item, "target")
         if source_id is None or target_id is None or source_id == target_id:
             continue
+        indexes = item.get("evidence_indexes")
+        supporting_ids = all_evidence_ids if indexes is None else list(dict.fromkeys(
+            evidence_ids[index] for index in indexes if type(index) is int and 0 <= index < len(evidence_ids)
+        ))
         relationship_type = item.get("type", "related_to")
         rel_key = (source_id, target_id, relationship_type)
         record = seen_rels.get(rel_key) or db.query(Relationship).filter_by(
@@ -204,10 +223,11 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
                 relationship_type=relationship_type,
                 explanation=item.get("explanation", ""),
                 confidence=float(item.get("confidence", 0.5)),
-                evidence_ids_json=json.dumps(evidence_ids),
+                evidence_ids_json=json.dumps(supporting_ids),
                 collection_source=collector.module_id,
-                verification_status=item.get("verification_status", "directly_observed"),
-                is_inferred=bool(item.get("is_inferred", False)),
+                verification_status=("inferred" if not supporting_ids or item.get("is_inferred") else
+                                     item.get("verification_status", "directly_observed")),
+                is_inferred=bool(item.get("is_inferred") or not supporting_ids),
                 observation_count=1,
                 first_seen=now,
                 last_seen=now,
@@ -217,25 +237,19 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
         else:
             seen_rels[rel_key] = record
             record.last_seen = now
-            record.observation_count = (record.observation_count or 1) + 1
             record.confidence = max(record.confidence, float(item.get("confidence", 0.5)))
             try:
                 existing_ev_ids = json.loads(record.evidence_ids_json or "[]")
             except json.JSONDecodeError:
                 existing_ev_ids = []
-            merged_ids = list(dict.fromkeys([*existing_ev_ids, *evidence_ids]))
+            existing_ev_ids = existing_ev_ids if isinstance(existing_ev_ids, list) else []
+            prior_ids = {eid for eid in existing_ev_ids if type(eid) is int}
+            merged_ids = list(dict.fromkeys([*(eid for eid in existing_ev_ids if type(eid) is int), *supporting_ids]))
+            if not from_cache and set(supporting_ids) - prior_ids:
+                record.observation_count = (record.observation_count or 1) + 1
             record.evidence_ids_json = json.dumps(merged_ids)
 
-    # Link evidence to the best-matching entity discovered in this call (or primary entity)
-    if evidence_ids:
-        preferred_entity_id = next(iter(entity_map.values()), None)
-        primary = db.query(Entity).filter_by(investigation_id=investigation_id).order_by(Entity.id.asc()).first()
-        attach_id = preferred_entity_id or (primary.id if primary else None)
-        if attach_id:
-            for evidence_id in evidence_ids:
-                evidence_record = db.query(Evidence).filter_by(id=evidence_id).first()
-                if evidence_record and evidence_record.entity_id is None:
-                    evidence_record.entity_id = attach_id
-
+    # Observations without a typed entity binding belong to the case, not an
+    # arbitrary first entity. Explicit relationship provenance remains linked.
     db.commit()
-    return added_entities, new_evidence_count if new_evidence_count else len(evidence_ids)
+    return added_entities, new_evidence_count if new_evidence_count else len(all_evidence_ids)

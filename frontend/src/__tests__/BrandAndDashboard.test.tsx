@@ -62,7 +62,7 @@ describe('ARGUS Brand Identity, Navigation & Operational Dashboard', () => {
     expect(await screen.findByText(/Operational alerts/i)).toBeInTheDocument()
   })
 
-  it('renders DashboardPage with real findings, degraded collector alert, agent activity, and beginner onboarding', async () => {
+  it('renders DashboardPage with recent cases, source errors, and selected discoveries', async () => {
     localStorage.removeItem('argus_hide_onboarding')
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
       if (String(url).includes('/api/v1/dashboard')) {
@@ -87,6 +87,8 @@ describe('ARGUS Brand Identity, Navigation & Operational Dashboard', () => {
               total_prompts: 3, pending_prompts: 1, executed_prompts: 2, approved_prompts: 1,
               recent_prompts: [{ id: 1, title: 'Correlate domain infrastructure', status: 'executed', execution_mode: 'hybrid', executed_by: 'analyst', investigation_title: 'Acme Corp' }],
             },
+            recent_activity: [{ id: 1, title: 'Acme Corp', target: 'acme.org', status: 'running' }],
+            running_investigations: 1,
             recent_findings: [{ id: 8, investigation_id: 1, investigation_title: 'Acme Corp', type: 'ip', value: '93.184.216.34', label: '93.184.216.34', confidence: 0.94, source_count: 2 }],
             pending_resolution_items: [{ id: 3, investigation_id: 1, investigation_title: 'Acme Corp', classification: 'strong_candidate', confidence: 0.88, source_value: 'alice', target_value: 'alice@acme.org' }],
             recent_failed_runs: [{ id: 9, investigation_id: 1, investigation_title: 'Acme Corp', module_id: 'domain.ct', target_value: 'acme.org', error_message: 'HTTP 503' }],
@@ -104,12 +106,11 @@ describe('ARGUS Brand Identity, Navigation & Operational Dashboard', () => {
     }))
 
     render(wrap(<DashboardPage />))
-    expect(await screen.findByText(/NEW TO OSINT\? START IN 3 STEPS/i)).toBeInTheDocument()
-    expect(await screen.findByText(/1 degraded/i)).toBeInTheDocument()
-    expect(await screen.findByText(/Correlate domain infrastructure/i)).toBeInTheDocument()
-    expect((await screen.findAllByText(/93\.184\.216\.34/i)).length).toBeGreaterThanOrEqual(1)
-    expect(await screen.findByText(/Added IP 93\.184\.216\.34/i)).toBeInTheDocument()
-    expect(screen.getByPlaceholderText(/Quick investigation:/i)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /every clue has a connection/i })).toBeVisible()
+    expect(await screen.findByText('1 running')).toBeVisible()
+    expect(await screen.findByText(/domain.ct · HTTP 503/)).toBeVisible()
+    expect(await screen.findByText('93.184.216.34')).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Investigation target' })).toBeVisible()
   })
 
   it('renders AuthPage with ARGUS lockup and eye mark', async () => {

@@ -10,7 +10,7 @@ import {
   registerAccount,
   startGuestSession,
 } from '../lib/api'
-import { getServerConfig } from '../lib/platform'
+import { getServerConfig, usesEmbeddedAndroidBackend } from '../lib/platform'
 import { useConnectivity, useWorkspaceStatusLabel } from '../lib/connectivity'
 import { useAuth } from '../store/auth'
 import { Button } from '../components/ui/Button'
@@ -53,7 +53,7 @@ export function AuthPage() {
       })
       .catch((err) => {
         setStatus(null)
-        setShowServerConfig(true)
+        if (!usesEmbeddedAndroidBackend()) setShowServerConfig(true)
         setStatusError(err instanceof Error ? err.message : 'Unable to reach ARGUS backend')
       })
   }, [])
@@ -152,7 +152,7 @@ export function AuthPage() {
           )}
           {statusError && (
             <div className="error-message" role="alert">
-              <div>Backend unavailable: {statusError}. Check your server connection settings above.</div>
+              <div>Backend unavailable: {statusError}. {usesEmbeddedAndroidBackend() ? 'Retry the local connection. No server address is needed.' : 'Check your server connection settings above.'}</div>
               <div className="row-actions" style={{ marginTop: 8 }}>
                 <Button type="button" size="sm" variant="secondary" onClick={loadStatus}>
                   Retry connection

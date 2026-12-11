@@ -31,7 +31,6 @@ MODULE_PRIORITY = {
     "threat.vuln_intel": 72,
     "ip.ports": 75,
     "network.asn": 92,
-    "email.breaches": 95,
     "breach.universal": 92,
     "email.platforms": 90,
     "github.deep": 94,
@@ -64,19 +63,17 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
         ("ip.geolocation", "ip", 78, 0.7, "Enrich discovered public IP with geolocation and ASN"),
         ("ip.internetdb", "ip", 76, 0.7, "Check Shodan InternetDB ports, CPEs, and CVEs"),
         ("threat.intel", "ip", 80, 0.7, "Check OTX, Feodo Tracker, Tor, and RIPEstat abuse contacts"),
-        ("breach.universal", "ip", 75, 0.75, "Check Hudson Rock Cavalier infostealer exposure for discovered IP"),
     ],
     "domain": [
         ("domain.dns", "domain", 72, 0.8, "Resolve DNS records for discovered domain"),
         ("threat.intel", "domain", 74, 0.75, "Check threat pulses for discovered domain"),
-        ("breach.universal", "domain", 78, 0.8, "Check HIBP, XposedOrNot & Hudson Rock domain breach exposure"),
+        ("breach.universal", "domain", 78, 0.8, "Check the XposedOrNot public catalog for exact-domain service history"),
     ],
     "subdomain": [
         ("domain.dns", "domain", 64, 0.85, "Resolve DNS A/AAAA/CNAME for high-value subdomain"),
         ("domain.tls", "domain", 60, 0.85, "Inspect TLS certificate on subdomain"),
     ],
     "email": [
-        ("email.breaches", "email", 82, 0.8, "Check public breach exposure for discovered email"),
         ("email.platforms", "email", 75, 0.8, "Check registered public platforms for discovered email"),
         ("github.deep", "email", 74, 0.8, "Search GitHub accounts and commit authors for discovered email"),
         ("apps.google_ecosystem", "email", 72, 0.8, "Check Google Play Games & Google ecosystem signals"),
@@ -84,7 +81,6 @@ FOLLOWUP_RULES: dict[str, list[tuple[str, str, int, float, str]]] = {
     "username": [
         ("social.deep_extract", "username", 85, 0.85, "Extract public posts, likes, comments, shares, reposts, hashtags, and bio links across social platforms"),
         ("username.platforms", "username", 82, 0.82, "Enumerate public platforms for confirmed username"),
-        ("breach.universal", "username", 80, 0.82, "Check Hudson Rock, HIBP & XposedOrNot exposure for username"),
         ("username.connections", "username", 78, 0.82, "Extract profile connections and links for username"),
         ("github.deep", "username", 76, 0.82, "Inspect GitHub repos, SSH/GPG keys, social accounts, and commit emails"),
         ("apps.google_ecosystem", "username", 72, 0.82, "Check Google Play Games, YouTube, and gaming footprints"),
@@ -136,6 +132,9 @@ def enqueue_task(
     reason: str = "",
     allow_rerun: bool = False,
 ) -> InvestigationTask | None:
+    collector = COLLECTORS.get(module_id)
+    if collector and collector.execution_disabled_reason:
+        return None
     limits = effective_limits(investigation)
     if hop_depth > limits["max_hops"] and hop_depth > 0:
         return None
@@ -212,7 +211,7 @@ def plan_initial_tasks(
     # In rerun on same investigation, allow fresh tasks while still deduplicating within the same queue batch
     seen_batch: set[str] = set()
     for t in targets:
-        modules = collectors_for(t.target_type)
+        modules = [module for module in collectors_for(t.target_type) if not module.execution_disabled_reason]
         if requested_module_ids:
             valid = {m.module_id for m in modules}
             missing = [mid for mid in requested_module_ids if mid not in valid]

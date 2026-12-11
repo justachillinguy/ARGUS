@@ -1,6 +1,20 @@
 # ARGUS Development Status
 
-Last updated: 2026-12-09
+Last updated: 2026-12-11
+
+## v0.2.13
+
+- Investigation details and run controls now occupy separate rows. Long targets wrap within the case header on desktop and phone layouts.
+- The maintainer reported testing both Windows and Android packages from v0.2.12-rc.1. That feedback applies to the prerelease packages.
+
+## v0.2.11-rc.1 candidate source
+
+This branch builds on the latest published pre-release source, `fef234d8ed8fc3aa04338058779982895ef990c6` (v0.2.10-rc.1). The [next-generation audit](docs/NEXT_GENERATION_AUDIT.md) records the difference from main and open Android work.
+
+- **Source verification.** The baseline passed 248 backend, 44 frontend, six packaging and two Chromium tests. Candidate changes passed 257 backend tests, 44 frontend tests, TypeScript/Vite, the six packaging tests, the guarded embedded-host smoke, and the locked Python and npm advisory checks. The browser suite includes guest conversion, target review and viewport coverage.
+- **Native verification.** The Connected package compiles on Linux using Android SDK 34 and Temurin JDK 17. Five Android JVM tests passed. Packaged runtime and updates on physical ARM64, standalone APK rebuilding, and clean Windows installation/upgrades are separate checks. The Windows X invokes the Tauri close command in frontend tests.
+- **Remaining engineering.** Server execution uses the API process and a leased SQL queue. Full independent worker recovery, multi-worker PostgreSQL operation, production backup restoration and live provider verification remain open. The graph is 2D with a list view. Remote AI endpoint configuration still belongs to the backend operator. See [Capabilities](docs/CAPABILITIES.md) for edition details.
+- **Stable release gates.** Physical Android/Termux workflows, matching Android signing keys, fresh Windows installer smoke and upgrade/uninstall, signing, production hosting verification, and the unresolved operations checks above precede stable distribution.
 
 ## Termux Reliability, Native Cryptography & Map Intelligence — 2026-12-09
 

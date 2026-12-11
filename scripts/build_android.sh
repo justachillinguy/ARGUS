@@ -9,6 +9,8 @@ case "$variant" in debug) task=assembleDebug;; release) task=assembleRelease;; *
 java -version 2>&1 | grep -Eq 'version "17[."]' || { echo "Use JDK 17." >&2; exit 2; }
 export VITE_APP_VERSION="$(tr -d '\r\n' < "$root/VERSION")"
 export VITE_BUILD_COMMIT="$(git -C "$root" rev-parse --verify HEAD)"
+installer_digest="$(git -C "$root" show "$VITE_BUILD_COMMIT:install.sh" | sha256sum)"
+export VITE_TERMUX_INSTALLER_SHA256="${installer_digest%% *}"
 options=()
 case "$mode" in
   connected) ;;

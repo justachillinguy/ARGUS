@@ -48,7 +48,7 @@ from app.models import (
     AITaskPrompt, AnalystAnnotation, AuditLog, AuthSession, ChangeEvent, CollectionMember, Contradiction, Entity,
     EntityResolution, Evidence, ExtractedAttribute, Hypothesis, IntelligenceRecord, Investigation,
     InvestigationCollection, InvestigationSnapshot, InvestigationSummary, InvestigationTarget,
-    InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
+    EmbeddedCaseJob, InvestigationTask, ModuleRun, MonitoringSchedule, PluginManifest, Relationship, SavedSearch, User,
     GoogleOAuthConnection, GoogleOAuthState, InvestigationEvent, ProviderScoutCandidate, SearchFabricRun, UploadedMedia,
 )
 from app.schemas import (
@@ -73,7 +73,7 @@ from app.services.map_intelligence import (
     geocode_unresolved_investigation_locations,
 )
 from app.services.palantir_fusion import build_palantir_fusion_dossier
-from app.services.portability import MAX_BUNDLE_BYTES, export_investigations_bundle, import_investigations_bundle
+from app.services.portability import MAX_BUNDLE_BYTES, duplicate_investigation, export_investigations_bundle, import_investigations_bundle
 from app.services.ai_mode import (
     approve_task_actions, build_task_prompts, endpoint_configured, execute_task_prompt, serialize_task_prompt,
 )
@@ -94,6 +94,7 @@ from app.services.graph_engine import build_filtered_graph, entity_drilldown, fi
 from app.services.plugins import execute_isolated_plugin, register_plugin
 from app.services.reporting import build_report_data, render_csv_report, render_html_report
 from app.services.resolution import run_entity_resolution, serialize_resolution
+from app.services.runtime_capabilities import runtime_capabilities
 from app.services.runner import (
     execute_investigation, pause_investigation_tasks, recover_interrupted_tasks,
     resume_investigation_tasks, schedule_module_runs,
@@ -134,13 +135,21 @@ async def lifespan(_app: FastAPI):
         recovered = recover_interrupted_tasks(db)
         if recovered:
             _log.info("recovered interrupted tasks on startup", extra={"structured": {"recovered": recovered}})
+    embedded_worker = None
+    if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
+        from app.services.android_jobs import worker as embedded_worker
+        embedded_worker.start()
     _log.info("ARGUS API ready", extra={"structured": {"environment": settings.environment}})
-    yield
+    try:
+        yield
+    finally:
+        if embedded_worker is not None:
+            embedded_worker.stop()
 
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.2",
+    version="0.2.13",
     description="Adaptive, evidence-bound OSINT intelligence platform",
     docs_url="/docs" if settings.environment != "production" else None,
     redoc_url=None,
@@ -148,7 +157,9 @@ app = FastAPI(
 )
 if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
     from app.services.android_runtime import router as android_runtime_router
+    from app.services.android_jobs import router as android_jobs_router
     app.include_router(android_runtime_router)
+    app.include_router(android_jobs_router)
 
 _LOCAL_NATIVE_CORS_ORIGINS = (
     "https://localhost",
@@ -331,7 +342,7 @@ def serialize_investigation(record: Investigation, entities_count: int = 0, evid
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "argus-api", "name": settings.app_name, "version": app.version}
+    return {"status": "ok", "service": "argus-api", "name": settings.app_name, "version": app.version, "api_version": 1}
 
 
 @app.post("/api/v1/internal/shutdown", include_in_schema=False)
@@ -1027,7 +1038,7 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
     }
     if not investigation_ids:
         return {
-            "active_investigations": 0, "completed_investigations": 0, "entities": 0, "evidence": 0,
+            "active_investigations": 0, "running_investigations": 0, "completed_investigations": 0, "entities": 0, "evidence": 0,
             "relationships_count": 0,
             "high_confidence_relationships": 0, "unresolved_contradictions": 0, "change_events": 0,
             "active_hypotheses": 0, "pending_resolutions": 0, "recent_activity": [],
@@ -1144,6 +1155,7 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_us
     activity = [{"id": r.id, "title": r.title, "target": r.target, "target_type": r.target_type, "status": r.status, "mode": r.mode, "updated_at": r.updated_at.isoformat() if r.updated_at else None} for r in recent]
     return {
         "active_investigations": active,
+        "running_investigations": sum(item.status == "running" for item in inv_rows),
         "completed_investigations": completed,
         "entities": entities_count,
         "evidence": evidence_count,
@@ -1263,6 +1275,13 @@ def search_fabric_run_detail(run_id: int, db: Session = Depends(get_db), user: U
             "verification_status": "search_index_reference", "paid_spend_estimate_usd": row.estimated_cost_usd}
 
 
+if os.environ.get("ARGUS_EMBEDDED_ANDROID") != "1":
+    @app.get("/api/v1/runtime/capabilities")
+    def list_runtime_capabilities(response: Response, user: User = Depends(get_current_user)):
+        response.headers["Cache-Control"] = "no-store"
+        return runtime_capabilities(embedded=False, ai_configured=endpoint_configured())
+
+
 @app.get("/api/v1/modules")
 def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     plugins = db.query(PluginManifest).order_by(PluginManifest.created_at.desc()).all()
@@ -1295,7 +1314,7 @@ def list_modules(db: Session = Depends(get_db), user: User = Depends(get_current
         modules.append(module)
 
     provider_integrations = [
-        {"id": "hibp", "name": "Have I Been Pwned", "configured": bool(settings.hibp_api_key), "status": "configured" if settings.hibp_api_key else "optional", "scope": "Optional API key for HIBP v3; public XposedOrNot & Hudson Rock checks run automatically."},
+        {"id": "xon_catalog", "name": "XposedOrNot public breach catalog", "configured": True, "status": "public_feed", "scope": "Reports historical incidents for the exact service domain. Account-specific exposure checks require account-owner verification and are disabled."},
         {"id": "internetdb", "name": "Shodan InternetDB, GeoIP, OTX & RIPEstat", "configured": True, "status": "configured", "scope": "Built-in IP geolocation, ASN/BGP, open ports, CPEs, CVEs, AlienVault OTX pulses, Tor & Feodo feeds."},
         {"id": "nvd_kev", "name": "CISA KEV & NVD Vulnerability Feeds", "configured": True, "status": "configured" if settings.nvd_api_key else "public_feed", "scope": "Built-in CISA Known Exploited Vulnerabilities feed; optional NVD_API_KEY raises NVD lookup quota."},
         {"id": "abusech", "name": "abuse.ch ThreatFox, MalwareBazaar & Feodo", "configured": bool(settings.abusech_auth_key), "status": "configured" if settings.abusech_auth_key else "optional", "scope": "Optional ABUSECH_AUTH_KEY for ThreatFox and MalwareBazaar IOC lookups; Feodo Tracker runs without a key."},
@@ -1668,6 +1687,23 @@ def export_one_investigation(
     return _export_bundle_response(bundle, f"argus-investigation-{investigation_id}.json")
 
 
+@app.post("/api/v1/investigations/{investigation_id}/duplicate", status_code=201)
+def duplicate_investigation_route(investigation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    record = owned_investigation(db, user, investigation_id)
+    if record.status in {"running", "queued", "recovering"}:
+        raise HTTPException(status_code=409, detail="Stop the current collection before copying this case.")
+    if user.is_guest:
+        count = db.query(Investigation).filter(Investigation.owner_id == user.id).count()
+        if count >= settings.guest_max_investigations:
+            raise HTTPException(status_code=403, detail="This guest workspace has reached its investigation limit.")
+    try:
+        copy = duplicate_investigation(db, user.id, record.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit(db, user, "investigation.duplicate", "investigation", copy["id"], {"source_case_id": record.id})
+    return copy
+
+
 @app.post("/api/v1/investigations/import", status_code=201)
 async def import_all_investigations(
     request: Request,
@@ -1992,7 +2028,7 @@ def delete_investigation(investigation_id: int, db: Session = Depends(get_db), u
     for model in (
         ExtractedAttribute, IntelligenceRecord, AITaskPrompt, AnalystAnnotation, ChangeEvent,
         InvestigationSnapshot, Contradiction, Hypothesis, CollectionMember, MonitoringSchedule,
-        InvestigationSummary, InvestigationTask, InvestigationEvent, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
+        InvestigationSummary, EmbeddedCaseJob, InvestigationTask, InvestigationEvent, ModuleRun, Evidence, Relationship, Entity, InvestigationTarget,
     ):
         db.query(model).filter_by(investigation_id=record.id).delete(synchronize_session=False)
     db.delete(record)
@@ -2157,13 +2193,13 @@ async def stream_investigation_events(
                         yield format_sse(past)
                     continue
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    event_id = int(event.get("id") or 0)
-                    if event_id and event_id <= cursor:
-                        continue
-                    cursor = max(cursor, event_id)
-                    yield format_sse(event)
+                    event = await asyncio.wait_for(queue.get(), timeout=5.0)
+                    # Notifications can arrive out of order or be dropped. Only an
+                    # ordered database read can advance the persisted cursor.
+                    if event.get("id") is None:
+                        yield format_sse(event)
                 except asyncio.TimeoutError:
+                    # Cross-process publishers have no local subscriber to wake.
                     yield ": keepalive\n\n"
         finally:
             event_bus.unsubscribe(investigation_id, queue)
@@ -2496,7 +2532,7 @@ def register_plugin_route(payload: PluginRegisterRequest, db: Session = Depends(
 
 
 @app.post("/api/v1/plugins/{plugin_id}/execute")
-def run_plugin_route(plugin_id: str, payload: TargetAddRequest, db: Session = Depends(get_db), user: User = Depends(require_registered_user)):
+def run_plugin_route(plugin_id: str, payload: TargetAddRequest, db: Session = Depends(get_db), user: User = Depends(require_admin_user)):
     plugin = db.query(PluginManifest).filter_by(plugin_id=plugin_id).first()
     if not plugin:
         raise HTTPException(status_code=404, detail="Plugin not found")
@@ -2772,6 +2808,11 @@ def list_investigation_intelligence(investigation_id: int, db: Session = Depends
 @app.post("/api/v1/intelligence/ingest", status_code=201)
 @app.post("/api/intelligence/ingest", status_code=201, include_in_schema=False)
 def intelligence_ingest(payload: IntelligenceIngestRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1":
+        if payload.investigation_id is None:
+            raise HTTPException(422, "Open or create a case before ingesting evidence on Android.")
+        _embedded_intel_input(payload.raw_content)
+        enforce_rate_limit("android_intelligence_ingest", str(user.id), max_requests=8)
     if payload.investigation_id is not None:
         inv = owned_investigation(db, user, payload.investigation_id)
     else:
@@ -2810,9 +2851,21 @@ def intelligence_ingest(payload: IntelligenceIngestRequest, db: Session = Depend
     return serialize_intelligence_record(db, rec, include_attributes=True)
 
 
+def _embedded_intel_input(content: str):
+    if os.environ.get("ARGUS_EMBEDDED_ANDROID") != "1":
+        return
+    try:
+        size = len(content.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise HTTPException(422, "The text must be valid UTF-8.") from None
+    if size > 256 * 1024:
+        raise HTTPException(413, "On-device text analysis is limited to 256 KiB per record.")
+
+
 @app.post("/api/v1/intelligence/analyze")
 @app.post("/api/intelligence/analyze", include_in_schema=False)
 def intelligence_analyze(payload: IntelligenceTextRequest, user: User = Depends(get_current_user)):
+    _embedded_intel_input(payload.content)
     return analyze_content_preview(
         payload.content,
         content_format=payload.content_format,
@@ -2825,12 +2878,14 @@ def intelligence_analyze(payload: IntelligenceTextRequest, user: User = Depends(
 @app.post("/api/v1/intelligence/decode")
 @app.post("/api/intelligence/decode", include_in_schema=False)
 def intelligence_decode(payload: IntelligenceTextRequest, user: User = Depends(get_current_user)):
+    _embedded_intel_input(payload.content)
     return analyze_encodings_and_obfuscation(payload.content, max_depth=payload.max_depth)
 
 
 @app.post("/api/v1/intelligence/extract")
 @app.post("/api/intelligence/extract", include_in_schema=False)
 def intelligence_extract(payload: IntelligenceTextRequest, user: User = Depends(get_current_user)):
+    _embedded_intel_input(payload.content)
     preview = analyze_content_preview(
         payload.content,
         content_format=payload.content_format,
@@ -2852,6 +2907,11 @@ def intelligence_extract(payload: IntelligenceTextRequest, user: User = Depends(
 @app.post("/api/intelligence/correlate", include_in_schema=False)
 def intelligence_correlate(payload: IntelligenceCorrelateRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     inv = owned_investigation(db, user, payload.investigation_id)
+    embedded = os.environ.get("ARGUS_EMBEDDED_ANDROID") == "1"
+    if embedded and payload.enrich_urls:
+        raise HTTPException(422, "On-device correlation does not fetch URLs.")
+    if embedded and not 1 <= len(payload.record_ids) <= 16:
+        raise HTTPException(422, "Select between 1 and 16 evidence records to correlate on-device.")
     query = db.query(IntelligenceRecord).filter_by(investigation_id=inv.id, owner_id=user.id)
     if payload.record_ids:
         query = query.filter(IntelligenceRecord.id.in_(payload.record_ids))
@@ -2960,6 +3020,7 @@ def get_intelligence_record_evidence(record_id: int, db: Session = Depends(get_d
 @app.post("/api/intelligence/{record_id}/reprocess", include_in_schema=False)
 def reprocess_record_route(record_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rec, inv = _owned_record(db, user, record_id)
+    _embedded_intel_input(rec.raw_content)
     updated = reprocess_intelligence_record(db, inv, rec)
     refresh_investigation_summary(db, inv)
     audit(db, user, "intelligence.reprocess", "intelligence_record", updated.id)

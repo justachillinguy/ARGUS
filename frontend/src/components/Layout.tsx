@@ -1,16 +1,18 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown,
   Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Maximize2,
   Menu, Minimize2, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Radar, RefreshCw,
-  Search, Settings, Shield, Square, Terminal, UserPlus, Users, WifiOff,
+  Search, Settings, Shield, Square, Terminal, UserPlus, Users, WifiOff, X,
 } from 'lucide-react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/auth'
+import { useNarrowLayout } from '../lib/useNarrowLayout'
 import { api, downloadInvestigationBundle, Investigation, logoutSession } from '../lib/api'
 import { applyPwaUpdate, useConnectivity, useWorkspaceStatusLabel } from '../lib/connectivity'
 import {
+  closeDesktopWindow,
   getAppFullscreenState,
   getPlatformKind,
   getServerConfig,
@@ -25,26 +27,25 @@ import { Button } from './ui/Button'
 import { GuestConversionModal } from './GuestConversionModal'
 
 const nav = [
-  { label: 'Overview', path: '/', icon: LayoutDashboard },
+  { label: 'Home', path: '/', icon: LayoutDashboard },
   { label: 'Investigations', path: '/investigations', icon: BriefcaseBusiness },
-  { label: 'Intelligence engine', path: '/intelligence', icon: Binary },
-  { label: 'Intelligence graph', path: '/graph', icon: GitFork },
-  { label: 'Map intelligence', path: '/map', icon: MapPin },
-  { label: 'Entity explorer', path: '/entities', icon: Globe2 },
-  { label: 'Search center', path: '/search', icon: Search },
-  { label: 'Search Fabric', path: '/search-fabric', icon: Globe2 },
-  { label: 'Username workbench', path: '/usernames', icon: Fingerprint },
-  { label: 'GHDB Dorks & OSINT', path: '/dorks', icon: Terminal },
-  { label: 'AI analyst', path: '/ai', icon: BrainCircuit },
+  { label: 'Discover', path: '/intelligence', icon: Binary },
+  { label: 'Graph', path: '/graph', icon: GitFork },
+  { label: 'Search', path: '/search', icon: Search },
   { label: 'Reports', path: '/reports', icon: FileText },
+  { label: 'Settings', path: '/settings', icon: Settings },
 ]
 const systemNav = [
   { label: 'Data sources', path: '/sources', icon: Activity },
+  { label: 'Public search providers', path: '/search-fabric', icon: Globe2 },
+  { label: 'Map', path: '/map', icon: MapPin },
+  { label: 'Entities', path: '/entities', icon: Boxes },
+  { label: 'AI analyst', path: '/ai', icon: BrainCircuit },
   { label: 'Provider Scout', path: '/provider-scout', icon: Radar },
-  { label: 'Module marketplace', path: '/modules', icon: Boxes },
+  { label: 'Username workbench', path: '/usernames', icon: Fingerprint },
+  { label: 'Query builder', path: '/dorks', icon: Terminal },
   { label: 'User management', path: '/users', icon: Users },
   { label: 'Audit logs', path: '/audit', icon: Shield },
-  { label: 'Settings', path: '/settings', icon: Settings },
 ]
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -63,19 +64,26 @@ export function Layout({ children }: { children: ReactNode }) {
   const setInstallPromptEvent = useConnectivity((s) => s.setInstallPromptEvent)
 
   const activeRouteLabel = useMemo(() => {
-    const found = [...nav, ...systemNav].find((item) => item.path === '/' ? pathname === '/' : pathname.startsWith(item.path))
+    const found = [...nav, ...systemNav].find((item) => item.path === '/' ? pathname === '/' : (pathname === item.path || pathname.startsWith(item.path + '/')))
     return found?.label || 'Workspace detail'
   }, [pathname])
 
   const [mobileOpen, setMobileOpen] = useState(false)
+  const narrow = useNarrowLayout()
+  const drawerOpen = narrow && mobileOpen
+  const drawerRef = useRef<HTMLElement>(null)
+  const closeDrawerRef = useRef<HTMLButtonElement>(null)
+  const drawerTrigger = useRef<HTMLButtonElement | null>(null)
   const [showConvertModal, setShowConvertModal] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('argus_sidebar_collapsed') === '1' } catch { return false }
   })
+  const [toolsOpen, setToolsOpen] = useState(() => systemNav.some(item => pathname === item.path))
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [windowError, setWindowError] = useState('')
 
   useEffect(() => {
     void getAppFullscreenState().then(setIsFullscreen)
@@ -121,27 +129,51 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [collapsed])
 
   useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
+    setMobileOpen(false)
+    setWorkspaceOpen(false)
+    setNotifOpen(false)
+    if (systemNav.some(item => item.path === pathname)) setToolsOpen(true)
+  }, [pathname])
+
+  useEffect(() => {
+    if (!narrow) setMobileOpen(false)
+  }, [narrow])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMobileOpen(false)
         setWorkspaceOpen(false)
         setNotifOpen(false)
       }
+      if (!drawerOpen || event.key !== 'Tab') return
+      const targets = Array.from(drawerRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled])'
+      ) || []).filter((element) => element.getClientRects().length > 0)
+      const first = targets[0], last = targets[targets.length - 1]
+      if (!first || !last) return
+      const focused = document.activeElement
+      if (!drawerRef.current?.contains(focused) || (event.shiftKey ? focused === first : focused === last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
     }
-    document.addEventListener('keydown', closeOnEscape)
-    if (mobileOpen) {
+    document.addEventListener('keydown', onKey)
+    const previousOverflow = document.body.style.overflow
+    if (drawerOpen) {
       document.body.style.overflow = 'hidden'
-    } else {
-      document.body.style.overflow = ''
+      closeDrawerRef.current?.focus()
     }
     return () => {
-      document.removeEventListener('keydown', closeOnEscape)
-      document.body.style.overflow = ''
+      document.removeEventListener('keydown', onKey)
+      if (drawerOpen) {
+        document.body.style.overflow = previousOverflow
+        if (drawerTrigger.current?.getClientRects().length) drawerTrigger.current.focus()
+      }
     }
-  }, [mobileOpen])
+  }, [drawerOpen])
 
   const alertCount = (dash?.unresolved_contradictions || 0) + (dash?.pending_resolutions || 0) + (dash?.recent_failed_runs?.length || 0)
-  const registeredCount = dash?.source_summary?.registered_collectors
   const embeddedAndroid = usesEmbeddedAndroidBackend()
   const initials = useMemo(() => (user?.display_name || user?.email || 'A').slice(0, 1).toUpperCase(), [user])
   const serverCfg = getServerConfig()
@@ -175,7 +207,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const sidebar = <>
     <div className="brand-header-row">
       <Link to="/" className="brand" style={{ padding: 0 }} title="ARGUS Intelligence Platform" onClick={() => setMobileOpen(false)}>
-        <ArgusLogoLockup compact={collapsed} size={collapsed ? 'sm' : 'md'} subtitle="INTELLIGENCE PLATFORM" />
+        <ArgusLogoLockup compact={collapsed && !narrow} size={collapsed && !narrow ? 'sm' : 'md'} subtitle="INVESTIGATIONS" />
       </Link>
       <button
         type="button"
@@ -200,7 +232,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <div className="workspace-symbol"><Radar size={14} /></div>
         <div className="workspace-meta">
           <b>{isGuest ? 'Guest workspace' : 'Personal workspace'}</b>
-          <span>{embeddedAndroid ? 'On-device engine' : `${registeredCount ? `${registeredCount} registered · ` : ''}${isRemote ? 'Remote server' : 'Local node'}`}</span>
+          <span>{embeddedAndroid ? 'On-device engine' : isRemote ? 'Connected server' : 'Local engine'}</span>
         </div>
         <ChevronDown size={14} />
       </button>
@@ -250,8 +282,11 @@ export function Layout({ children }: { children: ReactNode }) {
         <Icon size={17} /><span>{label}</span>
       </NavLink>
     ))}</nav>
-    <div className="nav-label nav-label-spaced">MANAGE</div>
-    <nav aria-label="Management navigation">{visibleSystemNav.map(({ label, path, icon: Icon }) => (
+    <button className="nav-link advanced-nav-toggle" type="button" aria-expanded={toolsOpen}
+      aria-controls="advanced-navigation" onClick={() => setToolsOpen(value => !value)} title="Advanced tools">
+      <ChevronDown size={17} /><span>Advanced tools</span>
+    </button>
+    <nav id="advanced-navigation" aria-label="Advanced tools" hidden={!toolsOpen}>{visibleSystemNav.map(({ label, path, icon: Icon }) => (
       <NavLink
         key={path}
         to={path}
@@ -268,7 +303,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <span>
           {workspaceStatus}
         </span>
-        <small>{platform.toUpperCase()}</small>
+
       </div>
       {isGuest && (
         <button
@@ -289,12 +324,17 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to main content</a>
-    {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
-    <aside id="primary-navigation" className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${collapsed ? 'collapsed' : ''}`}>{sidebar}</aside>
+    {drawerOpen && <div className="mobile-scrim" aria-hidden="true" onClick={() => setMobileOpen(false)} />}
+    <aside ref={drawerRef} id="primary-navigation" role={drawerOpen ? 'dialog' : undefined}
+      aria-label="Primary navigation" aria-modal={drawerOpen || undefined} aria-hidden={narrow && !drawerOpen || undefined}
+      className={`sidebar ${drawerOpen ? 'mobile-open' : ''} ${collapsed && !narrow ? 'collapsed' : ''}`}>
+      {drawerOpen && <button ref={closeDrawerRef} type="button" className="icon-btn drawer-close" aria-label="Close navigation" onClick={() => setMobileOpen(false)}><X size={20} /></button>}
+      {sidebar}
+    </aside>
     <main className={`main-area ${collapsed ? 'sidebar-collapsed' : ''}`} id="main-content" tabIndex={-1}>
       <header className="topbar">
         <div className="mobile-brand">
-          <button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19} /></button>
+          <button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={drawerOpen} aria-controls="primary-navigation" onClick={(event) => { drawerTrigger.current = event.currentTarget; setMobileOpen(true) }}><Menu size={19} /></button>
           <ArgusEyeMark size={22} />
           <span>ARGUS</span>
         </div>
@@ -332,7 +372,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   {(dash?.pending_resolution_items || []).slice(0, 3).map((res: any) => (
                     <button key={`res-${res.id}`} type="button" className="popover-item" onClick={() => { setNotifOpen(false); navigate(`/investigations/${res.investigation_id}`) }}>
                       <div>
-                        <b>Match awaiting review ({Math.round(res.confidence * 100)}%)</b>
+                        <b>Possible match awaiting review</b>
                         <small>{res.source_value} ↔ {res.target_value}</small>
                       </div>
                       <Badge className="status-warning">Review</Badge>
@@ -383,6 +423,18 @@ export function Layout({ children }: { children: ReactNode }) {
               >
                 <Square size={13} />
               </button>
+              <button
+                type="button"
+                className="icon-btn window-close"
+                title="Close ARGUS"
+                aria-label="Close ARGUS"
+                onClick={() => {
+                  setWindowError('')
+                  void closeDesktopWindow().catch(() => setWindowError('ARGUS could not close. Use Alt+F4 to close the window.'))
+                }}
+              >
+                <X size={16} />
+              </button>
             </div>
           )}
           {platform !== 'android' && (
@@ -400,8 +452,9 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      {(hasNetworkWarning || hasBackendWarning || updateAvailable || isGuest) && (
+      {(hasNetworkWarning || hasBackendWarning || updateAvailable || isGuest || windowError) && (
         <div className="status-banner-stack">
+          {windowError && <div className="status-banner status-banner-warn" role="alert">{windowError}</div>}
           {hasBackendWarning && (
             <div className="status-banner status-banner-warn" role="status">
               <Activity size={14} />
@@ -455,7 +508,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
       <NavLink to="/" end className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
         <LayoutDashboard size={18} />
-        <span>Overview</span>
+        <span>Home</span>
       </NavLink>
       <NavLink to="/investigations" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
         <BriefcaseBusiness size={18} />
@@ -467,9 +520,11 @@ export function Layout({ children }: { children: ReactNode }) {
       </NavLink>
       <button
         type="button"
-        className={`mobile-nav-item ${mobileOpen ? 'active' : ''}`}
+        className={`mobile-nav-item ${drawerOpen ? 'active' : ''}`}
         aria-label="More navigation destinations"
-        onClick={() => setMobileOpen((v) => !v)}
+        aria-expanded={drawerOpen}
+        aria-controls="primary-navigation"
+        onClick={(event) => { drawerTrigger.current = event.currentTarget; setMobileOpen((v) => !v) }}
       >
         <MoreHorizontal size={18} />
         <span>More</span>

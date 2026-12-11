@@ -9,7 +9,8 @@ import {
   api, deleteGuestWorkspace, downloadInvestigationBundle, downloadReport, Entity,
   fetchGuestSummary, Investigation, logoutSession,
 } from '../lib/api'
-import { getApiBase, getPlatformKind, getServerConfig } from '../lib/platform'
+import { getApiBase, getPlatformKind, getServerConfig, hasEmbeddedAndroidBackend } from '../lib/platform'
+import { TermuxBackendUpdate } from '../components/TermuxSetup'
 import { useAuth } from '../store/auth'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -20,6 +21,7 @@ import { PasswordChangeForm } from '../components/PasswordChangeForm'
 import { ServerConnectionPanel } from '../components/ServerConnectionPanel'
 import { RuntimeDiagnostics } from '../components/RuntimeDiagnostics'
 import { GuestConversionModal } from '../components/GuestConversionModal'
+import { STARTUP_MOTION_KEY, startupMotionEnabled } from '../components/ArgusBrand'
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
@@ -60,10 +62,11 @@ export function SearchPage() {
 
   return <div className="page-stack">
     <div className="page-heading">
-      <div><div className="eyebrow">GLOBAL INTELLIGENCE INDEX</div><h1>Search & natural-language discovery</h1><p>Search across entities, evidence, relationships, contradictions, and uninvestigated indicators.</p></div>
+      <div><h1>Search</h1><p>Find records in your ARGUS workspace. Public search sends a query to the providers you approve.</p></div>
       <div className="layout-pills">
-        <button className={mode === 'keyword' ? 'active' : ''} onClick={() => setMode('keyword')}>Filtered search</button>
-        <button className={mode === 'nl' ? 'active' : ''} onClick={() => setMode('nl')}><Sparkles size={12}/> NL Query</button>
+        <button className={mode === 'keyword' ? 'active' : ''} onClick={() => setMode('keyword')}>Workspace</button>
+        <button className={mode === 'nl' ? 'active' : ''} onClick={() => setMode('nl')}><Sparkles size={12}/> Ask a question</button>
+        <Link className="text-link" to="/search-fabric">Public search <ArrowUpRight size={14} /></Link>
       </div>
     </div>
 
@@ -82,7 +85,7 @@ export function SearchPage() {
               <option key={t} value={t}>{t}</option>
             ))}
           </select>
-          <label className="conf-slider"><span>Min confidence: {Math.round(minConf * 100)}%</span><input type="range" min={0} max={0.95} step={0.05} value={minConf} onChange={(e) => setMinConf(Number(e.target.value))}/></label>
+          <label className="conf-slider"><span>Minimum support score {Math.round(minConf * 100)}/100</span><input type="range" min={0} max={0.95} step={0.05} value={minConf} onChange={(e) => setMinConf(Number(e.target.value))}/></label>
         </div>
       )}
       {mode === 'nl' && (
@@ -101,7 +104,18 @@ export function SearchPage() {
       {(savedSearches?.items?.length || 0) > 0 && (
         <div className="pivot-chips" style={{marginTop: '10px'}}>
           {savedSearches!.items.map((s: any) => (
-            <button key={s.id} className="pivot-btn" onClick={() => { setQuery(s.query_text); if (s.filters?.mode === 'nl') { setMode('nl'); nlSearch.mutate(s.query_text) } else { setMode('keyword'); setActive(s.query_text) } }}>
+            <button key={s.id} className="pivot-btn" onClick={() => {
+              setQuery(s.query_text)
+              setEntityType(typeof s.filters?.entityType === 'string' ? s.filters.entityType : '')
+              setMinConf(typeof s.filters?.minConf === 'number' ? s.filters.minConf : 0)
+              if (s.filters?.mode === 'nl') {
+                setMode('nl')
+                nlSearch.mutate(s.query_text)
+              } else {
+                setMode('keyword')
+                setActive(s.query_text)
+              }
+            }}>
               <Bookmark size={11}/> {s.name}
             </button>
           ))}
@@ -198,6 +212,7 @@ export function SettingsPage() {
   const [exportErr, setExportErr] = useState('')
   const [exportMsg, setExportMsg] = useState('')
   const [deletingGuest, setDeletingGuest] = useState(false)
+  const [startupMotion, setStartupMotion] = useState(startupMotionEnabled)
 
   const serverCfg = getServerConfig()
   const isGuest = Boolean(user?.is_guest)
@@ -248,12 +263,31 @@ export function SettingsPage() {
   return <div className="page-stack">
     <div className="page-heading">
       <div>
-        <div className="eyebrow">DEVICE &amp; WORKSPACE CONFIGURATION</div>
         <h1>Settings</h1>
-        <p>Manage account session security, guest workspace retention, backend server connection, and local backups.</p>
+        <p>Manage your account, engine connection, sources and workspace data.</p>
       </div>
       <Badge>{platform.toUpperCase()} · {serverCfg.mode === 'server' ? 'SERVER MODE' : 'LOCAL MODE'}</Badge>
     </div>
+
+    <nav className="settings-shortcuts" aria-label="Settings shortcuts">
+      <a href="#connection">Connection</a>
+      <a href="#diagnostics">Diagnostics</a>
+      <a href="#storage">Storage</a>
+      <Link to="/sources">Data sources</Link>
+      <Link to="/search-fabric">Search providers</Link>
+      {!hasEmbeddedAndroidBackend() && <Link to="/ai">AI assistance</Link>}
+    </nav>
+
+    <Card className="settings-section-card">
+      <div className="card-heading"><h2>Appearance</h2></div>
+      <label className="consent-line">
+        <input type="checkbox" checked={startupMotion} onChange={(event) => {
+          setStartupMotion(event.target.checked)
+          try { localStorage.setItem(STARTUP_MOTION_KEY, event.target.checked ? 'on' : 'off') } catch { /* Storage is optional. */ }
+        }}/>
+        <span>Animate the ARGUS eye while the workspace loads</span>
+      </label>
+    </Card>
 
     <Card className="settings-section-card">
       <div className="card-heading">
@@ -310,7 +344,7 @@ export function SettingsPage() {
       </Card>
     )}
 
-    <Card className="settings-section-card">
+    <Card id="connection" className="settings-section-card">
       <div className="card-heading">
         <div>
           <h2><Server size={16} style={{ display: 'inline', verticalAlign: '-2px' }} /> Server connection &amp; operating mode</h2>
@@ -321,11 +355,12 @@ export function SettingsPage() {
         </Badge>
       </div>
       <ServerConnectionPanel onChanged={() => setServerVersion((v) => v + 1)} />
+      {getPlatformKind() === 'android' && !hasEmbeddedAndroidBackend() && <TermuxBackendUpdate />}
     </Card>
 
-    <RuntimeDiagnostics />
+    <div id="diagnostics"><RuntimeDiagnostics /></div>
 
-    <div className="settings-grid">
+    <div id="storage" className="settings-grid">
       <Card className="settings-card">
         <div className="settings-icon"><Database size={18}/></div>
         <div>

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { initConnectivityAndPwa, probeBackendHealth, useConnectivity, workspaceStatusLabel } from '../lib/connectivity'
+import { EmbeddedInvestigation } from '../components/EmbeddedInvestigation'
+import { LocalCaseReview } from '../components/LocalCaseReview'
 import { ManualDnsLookup } from '../components/ManualDnsLookup'
 import { ensureAndroidLocalBackend, ensureDesktopLocalBackend, platformFetch, saveNativeRefreshToken, loadNativeRefreshToken, setServerConfig } from '../lib/platform'
 import { useAuth } from '../store/auth'
@@ -116,29 +118,108 @@ describe('independent runtime status and scope', () => {
     expect(await loadNativeRefreshToken()).toBe('windows-token')
   })
 
-  it('keeps manual DNS disabled offline and sends only the selected domain on explicit request after reconnecting', async () => {
+  it('runs only an authorized local case after reconnecting, and reports saved evidence', async () => {
     installAndroid()
     await ensureAndroidLocalBackend()
     useConnectivity.getState().setBackendStatus('ready')
     useConnectivity.getState().setNetworkStatus('offline')
     const nativeFetch = vi.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith('capabilities')) return response({ capabilities: { domain_dns: { status: 'available' } } })
-      if (url.endsWith('dns-lookup')) return response({ domain: 'example.com', records: [{ type: 'A', value: '192.0.2.10' }], observed_at: '2026-12-10T00:00:00Z' })
+      if (url.endsWith('capabilities')) return response({ capabilities: { domain_case_run: { status: 'available' } } })
+      if (url.endsWith('/domain-cases/12/run')) return response({ domain: 'example.com', records: [{ type: 'A', value: '192.0.2.10' }], observed_at: '2026-12-10T00:00:00Z', evidence_id: 7 })
       throw new Error('Unexpected request')
     })
     vi.stubGlobal('CapacitorWebFetch', nativeFetch)
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={queryClient}><ManualDnsLookup domain="example.com" /></QueryClientProvider>)
-    const button = screen.getByRole('button', { name: /look up dns/i })
+    const onSettled = vi.fn()
+    render(<QueryClientProvider client={queryClient}><ManualDnsLookup domain="example.com" caseId={12} onSettled={onSettled} /></QueryClientProvider>)
+    const button = screen.getByRole('button', { name: /run domain check/i })
     expect(button).toBeDisabled()
     expect(await screen.findByText(/connect to the internet/i)).toBeInTheDocument()
     expect(nativeFetch).toHaveBeenCalledTimes(1)
     useConnectivity.getState().setNetworkStatus('online')
+    expect(button).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /authorized to assess/i }))
     await waitFor(() => expect(button).toBeEnabled())
     expect(nativeFetch).toHaveBeenCalledTimes(1)
     fireEvent.click(button)
     expect(await screen.findByText('192.0.2.10')).toBeInTheDocument()
-    expect(JSON.parse(nativeFetch.mock.calls[1][1].body)).toEqual({ domain: 'example.com' })
+    expect(JSON.parse(nativeFetch.mock.calls[1][1].body)).toEqual({ authorized: true })
+    expect(await screen.findByText(/saved to case/i)).toBeInTheDocument()
+    expect(onSettled).toHaveBeenCalledOnce()
     expect(nativeFetch).toHaveBeenCalledTimes(2)
   })
+  it('saves an offline hash review on the loopback backend without enabling the online routing action', async () => {
+    installAndroid('offline')
+    await ensureAndroidLocalBackend()
+    useConnectivity.getState().setNetworkStatus('offline')
+    useConnectivity.getState().setBackendStatus('ready')
+    const nativeFetch = vi.fn(async (url: string, _init: RequestInit) => {
+      if (url.endsWith('/runtime/capabilities')) {
+        return response({ capabilities: {
+          case_review: { status: 'available', targets: ['hash'], requires_internet: false },
+          public_routing: { status: 'available', targets: ['ip'], requires_internet: true },
+        }})
+      }
+      expect(url).toBe(`${local}/api/v1/runtime/cases/17/review`)
+      return response({ facts: { Bits: 256 }, case_counts: { 'Saved evidence': 0 }, limitation: 'Format only.' })
+    })
+    vi.stubGlobal('CapacitorWebFetch', nativeFetch)
+    const onSaved = vi.fn()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}>
+      <LocalCaseReview caseId={17} targetType="hash" onSaved={onSaved} />
+      <LocalCaseReview caseId={18} targetType="ip" action="routing" onSaved={onSaved} />
+    </QueryClientProvider>)
+    const button = screen.getByRole('button', { name: 'Review case data' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(screen.getByRole('checkbox', { name: /authorized to look up/i }))
+    expect(screen.getByRole('button', { name: 'Look up routing data' })).toBeDisabled()
+    fireEvent.click(button)
+    expect(await screen.findByText('256')).toBeInTheDocument()
+    expect(screen.getByText(/review saved to evidence/i)).toBeInTheDocument()
+    expect(onSaved).toHaveBeenCalledOnce()
+    expect(nativeFetch).toHaveBeenCalledTimes(2)
+    expect(new Headers(nativeFetch.mock.calls[1][1].headers).get('X-Argus-Local-Key')).toBe(key)
+  })
+
+  it('starts a durable embedded job and opens its real evidence when the worker finishes', async () => {
+    installAndroid('online')
+    await ensureAndroidLocalBackend()
+    useConnectivity.getState().setNetworkStatus('online')
+    useConnectivity.getState().setBackendStatus('ready')
+    let queued = false
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/runtime/worker')) {
+        return response({ worker: 'ready', database: 'ready', counts: {}, public_targets: ['domain'] })
+      }
+      expect(url).toBe(`${local}/api/v1/runtime/cases/19/job`)
+      expect(new Headers(init?.headers).get('X-Argus-Local-Key')).toBe(key)
+      if (init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ include_public_sources: true })
+        queued = true
+        return response({ status: 'queued', reason: 'waiting_for_worker', completed_steps: 0, total_steps: 3,
+          saved_steps: 0, step: 'Local case review', can_cancel: true }, 202)
+      }
+      return response(queued
+        ? { status: 'completed', reason: '', completed_steps: 3, total_steps: 3, saved_steps: 3, can_cancel: false }
+        : { status: 'created', reason: 'not_started', total_steps: 0, completed_steps: 0, saved_steps: 0, can_cancel: false })
+    })
+    vi.stubGlobal('CapacitorWebFetch', fetch)
+    const openEvidence = vi.fn()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}>
+      <EmbeddedInvestigation caseId={19} targetType="domain" target="example.com" onViewEvidence={openEvidence} />
+    </QueryClientProvider>)
+    const button = await screen.findByRole('button', { name: 'Run all supported steps' })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Review offline only' })).toBeEnabled()
+    fireEvent.click(button)
+    expect(await screen.findByText('Queued')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel run' })).toBeEnabled()
+    const saved = await screen.findByRole('button', { name: 'View saved evidence' }, { timeout: 3500 })
+    expect(screen.getByText('Completed')).toBeInTheDocument()
+    fireEvent.click(saved)
+    expect(openEvidence).toHaveBeenCalledOnce()
+  })
+
 })

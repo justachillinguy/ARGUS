@@ -1,4 +1,4 @@
-"""Smoke-test the bundled desktop Python entry point (not the NSIS installer)."""
+"""Smoke-test the desktop backend entry point or its installed frozen executable."""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -13,6 +13,13 @@ import pytest
 
 def test_desktop_loopback_guard_and_restart_preserve_workspace(tmp_path):
     backend = Path(__file__).resolve().parents[1]
+    frozen = os.environ.get("ARGUS_TEST_DESKTOP_EXE")
+    if frozen:
+        executable = Path(frozen).resolve(strict=True)
+        assert executable.is_file()
+        command = [str(executable)]
+    else:
+        command = [sys.executable, "-m", "desktop_entry"]
     data_dir = tmp_path / "workspace"
     shared = {
         **os.environ,
@@ -33,8 +40,8 @@ def test_desktop_loopback_guard_and_restart_preserve_workspace(tmp_path):
         log_path = tmp_path / f"{name}.log"
         with log_path.open("wb") as log:
             process = subprocess.Popen(
-                [sys.executable, "-m", "desktop_entry"],
-                cwd=backend,
+                command,
+                cwd=tmp_path if frozen else backend,
                 env={
                     **shared,
                     "ARGUS_DESKTOP_READY_FILE": str(ready_file),

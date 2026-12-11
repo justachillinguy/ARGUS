@@ -319,7 +319,6 @@ def build_task_prompts(
             "registered_accounts": [r for r in app_matrix if r.get("registered")][:25],
         }
         suggested = [
-            {"action": "run_module", "module_id": "email.breaches", "reason": "Refresh breach & infostealer telemetry"},
             {"action": "run_module", "module_id": "email.platforms", "reason": "Check email registration across major platforms"},
         ]
         prompt_text = _format_task_prompt(

@@ -1,5 +1,11 @@
 import { clsx } from 'clsx'
 
+export const STARTUP_MOTION_KEY = 'argus_startup_motion'
+
+export function startupMotionEnabled() {
+  try { return localStorage.getItem(STARTUP_MOTION_KEY) !== 'off' } catch { return true }
+}
+
 type EyeMarkProps = {
   size?: number
   className?: string
@@ -44,15 +50,16 @@ export function ArgusLogoLockup({ compact = false, size = 'md', subtitle = 'INTE
 }
 
 export function ArgusBootScreen({ label = 'INITIALIZING ARGUS' }: { label?: string }) {
+  const animated = startupMotionEnabled()
   return (
     <div className="boot-screen" role="status" aria-live="polite">
       <div className="boot-emblem">
-        <div className="boot-orbit" aria-hidden="true" />
-        <ArgusEyeMark size={58} animated />
+        {animated && <div className="boot-orbit" aria-hidden="true" />}
+        <ArgusEyeMark size={58} animated={animated} />
       </div>
       <div className="boot-wordmark">ARGUS</div>
       <span className="boot-label">{label}</span>
-      <div className="boot-line" aria-hidden="true" />
+      {animated && <div className="boot-line" aria-hidden="true" />}
     </div>
   )
 }

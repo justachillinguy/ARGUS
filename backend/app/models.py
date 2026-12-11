@@ -202,6 +202,22 @@ class ModuleRun(Base):
     error_message: Mapped[str] = mapped_column(Text, default="")
 
 
+class EmbeddedCaseJob(Base):
+    """One durable, scoped Android job per case, separate from the server collector queue."""
+    __tablename__ = "embedded_case_jobs"
+    investigation_id: Mapped[int] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), primary_key=True)
+    target_digest: Mapped[str] = mapped_column(String(64))
+    plan_json: Mapped[str] = mapped_column(String(160))
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    cursor: Mapped[int] = mapped_column(Integer, default=0)
+    saved_steps: Mapped[int] = mapped_column(Integer, default=0)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(String(64), default="")
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class InvestigationTask(Base):
     __tablename__ = "investigation_tasks"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -89,7 +89,7 @@ def apk_details(path, mode, version, aapt, apksigner):
             require(not any(n.startswith("assets/chaquopy/") or re.match(r"lib/[^/]+/libpython", n) for n in names),
                     "Connected APK unexpectedly bundles Python")
     badging = subprocess.check_output([aapt, "dump", "badging", str(path)], text=True)
-    package_name = "org.argus.osint.standalone" if mode == "standalone" else "org.argus.osint"
+    package_name = "org.argus.osint.standalone" if mode == "standalone" else "org.argus.osint.guided"
     package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
     gradle = read_text("mobile/android/app/build.gradle")
     version_code = re.search(r"^\s*versionCode\s+([0-9]+)", gradle, re.M)[1]

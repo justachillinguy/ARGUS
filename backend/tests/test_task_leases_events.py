@@ -119,3 +119,37 @@ def test_persisted_events_are_investigation_scoped_and_replayable_by_id():
         assert len(recent_persisted_events(db, inv.id, after_id=page[0]["id"])) == 1
         assert len(db.query(InvestigationEvent).filter_by(investigation_id=other.id).all()) == 1
         assert format_sse(page[0]).startswith(f"id: {page[0]['id']}\nevent: task.completed\n")
+
+
+def test_sse_wakeup_replays_older_database_rows_before_the_notified_event(monkeypatch):
+    from app import main
+
+    _, session = make_session()
+    with session() as db:
+        investigation_id = make_investigation(db).id
+    bus = InvestigationEventBus()
+    monkeypatch.setattr(main, "event_bus", bus)
+    monkeypatch.setattr(main, "_ephemeral_db", session)
+    monkeypatch.setattr(main, "resolve_bearer_user", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(main, "owned_investigation", lambda *_args: None)
+
+    async def newest_notification(awaitable, timeout):
+        awaitable.close()
+        with session() as db:
+            bus.publish(investigation_id, "task.first", {}, db=db)
+            bus.publish(investigation_id, "task.second", {}, db=db)
+            return recent_persisted_events(db, investigation_id)[-1]
+
+    monkeypatch.setattr(main.asyncio, "wait_for", newest_notification)
+
+    async def consume():
+        request = type("Request", (), {"url": type("URL", (), {"path": "/events"})()})()
+        response = await main.stream_investigation_events(investigation_id, request, None, None, 0)
+        stream = response.body_iterator
+        try:
+            assert "event: task.first" in await anext(stream)
+            assert "event: task.second" in await anext(stream)
+        finally:
+            await stream.aclose()
+
+    asyncio.run(consume())

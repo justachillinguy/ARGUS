@@ -3,12 +3,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthPage } from '../pages/AuthPage'
+import App from '../App'
 import { GuestConversionModal } from '../components/GuestConversionModal'
 import { Layout } from '../components/Layout'
 import { GraphPage } from '../pages/GraphPage'
 import { SettingsPage } from '../pages/UtilityPages'
 import { ensureAndroidLocalBackend, getApiBase, platformFetch, setServerConfig, testServerConnection, validateServerUrl } from '../lib/platform'
 import { useAuth } from '../store/auth'
+import { useConnectivity } from '../lib/connectivity'
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
@@ -266,6 +268,92 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(screen.getByRole('button', { name: /connected server/i })).toBeInTheDocument()
   })
 
+  it('shows the Termux guide on first launch and opens login only after the local ARGUS endpoints respond', async () => {
+    let ready = false
+    let apiVersion = 2
+    const base = 'http://127.0.0.1:8000'
+    const request = vi.fn(async ({ url }: { url: string }) => ({
+      status: 200, url, headers: { 'content-type': 'application/json' },
+      data: url.endsWith('/api/health') ? (ready ? { service: 'argus-api', status: 'ok', api_version: apiVersion } : { status: 'ok' })
+        : { guest_enabled: true, registration_open: true },
+    }))
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { CapacitorHttp: { request } },
+    })
+    render(wrap(<App />))
+    expect(screen.getByRole('heading', { name: 'Welcome to ARGUS' })).toBeVisible()
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Get started' }))
+    fireEvent.click(screen.getByRole('button', { name: 'I already installed it' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Installation finished' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection now' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not an argus backend/i)
+    expect(getApiBase()).toBe('')
+    ready = true
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection now' }))
+    expect(await screen.findByText('Update required')).toBeVisible()
+    expect(getApiBase()).toBe('')
+    apiVersion = 1
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open ARGUS' }))
+    await waitFor(() => expect(getApiBase()).toBe(base))
+    expect(screen.queryByRole('heading', { name: 'Welcome to ARGUS' })).not.toBeInTheDocument()
+    expect(request.mock.calls.every(([call]) => call.url.startsWith(base))).toBe(true)
+  })
+
+  it('offers the Android store for missing Termux and opens Termux after installation', async () => {
+    let installed = false
+    const action = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { ArgusNetwork: {
+        getStatus: () => Promise.resolve({ status: 'online' }),
+        getTermuxStatus: () => Promise.resolve({ installed }),
+        openTermuxOrStore: action,
+      } },
+    })
+    render(wrap(<App />))
+    fireEvent.click(screen.getByRole('button', { name: 'Get started' }))
+    fireEvent.click(await screen.findByRole('button', { name: /install termux from google play/i }))
+    expect(action).toHaveBeenCalledTimes(1)
+    installed = true
+    window.dispatchEvent(new Event('argus-native-resume'))
+    expect(await screen.findByRole('button', { name: 'Open Termux' })).toBeInTheDocument()
+    expect(action).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns when the saved Termux server drops and clears the warning after restarting it', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const base = 'http://127.0.0.1:8000'
+    let ready = true
+    const request = vi.fn(async ({ url }: { url: string }) => ({
+      status: ready ? 200 : 503,
+      url,
+      headers: { 'content-type': 'application/json' },
+      data: url.endsWith('/api/health') ? { service: 'argus-api', status: 'ok' } : { guest_enabled: true },
+    }))
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { CapacitorHttp: { request } },
+    })
+    setServerConfig({ mode: 'server', serverUrl: base, allowInsecureLan: false })
+    render(wrap(<App />))
+    await waitFor(() => expect(useConnectivity.getState().backendStatus).toBe('ready'))
+    ready = false
+    window.dispatchEvent(new Event('argus-native-resume'))
+    expect(await screen.findByText(/connection to termux lost/i)).toBeInTheDocument()
+    expect(screen.getByText('argus start')).toBeInTheDocument()
+    ready = true
+    fireEvent.click(screen.getByRole('button', { name: /check again/i }))
+    await waitFor(() => expect(screen.queryByText(/connection to termux lost/i)).not.toBeInTheDocument())
+    expect(getApiBase()).toBe(base)
+  })
+
   it('rejects an invalid or unavailable Android backend bridge', async () => {
     vi.stubGlobal('Capacitor', {
       isNativePlatform: () => true,
@@ -307,7 +395,7 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     expect(calls[1].headers?.Authorization).toBeUndefined()
   })
 
-  it('renders Windows desktop minimize, maximize, and fullscreen controls in Layout and invokes Tauri commands', async () => {
+  it('renders Windows desktop minimize, maximize, fullscreen, and close controls in Layout and invokes Tauri commands', async () => {
     const invokeMock = vi.fn().mockResolvedValue(true)
     vi.stubGlobal('__TAURI_INTERNALS__', { invoke: invokeMock })
     useAuth.setState({ user: { id: 1, email: 'desktop@example.org', display_name: 'Desktop', role: 'analyst' } })
@@ -320,6 +408,9 @@ describe('Auth, Guest Sessions, Server Connection, and Mobile Navigation', () =>
     fireEvent.click(screen.getByRole('button', { name: /Maximize window/i }))
     fireEvent.click(screen.getByRole('button', { name: /Enter fullscreen/i }))
 
+    fireEvent.click(screen.getByRole('button', { name: 'Close ARGUS' }))
+
+    expect(invokeMock).toHaveBeenCalledWith('window_close', undefined)
     expect(invokeMock).toHaveBeenCalledWith('window_minimize', undefined)
     expect(invokeMock).toHaveBeenCalledWith('window_toggle_maximize', undefined)
     expect(invokeMock).toHaveBeenCalledWith('window_toggle_fullscreen', undefined)

@@ -1,6 +1,7 @@
 import { onlineManager } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { getApiBase, getPlatformKind, getServerConfig, platformFetch } from './platform'
+import { usesTermuxConnection } from './termux'
 
 export type WorkspaceMode = 'local' | 'remote'
 export type BackendStatus = 'starting' | 'ready' | 'recovering' | 'unavailable' | 'error'
@@ -115,7 +116,7 @@ export function initConnectivityAndPwa(): () => void {
   // (including login and case creation) even when the embedded backend is healthy.
   onlineManager.setEventListener((setOnline) => {
     const sync = () => setOnline(
-      (getPlatformKind() !== 'web' && workspaceMode() === 'local') || navigator.onLine !== false,
+      (getPlatformKind() !== 'web' && workspaceMode() === 'local') || usesTermuxConnection() || navigator.onLine !== false,
     )
     window.addEventListener('online', sync)
     window.addEventListener('offline', sync)

@@ -41,12 +41,11 @@ android {
     namespace "org.argus.osint"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId (standalone ? "org.argus.osint.standalone" : "org.argus.osint")
+        applicationId (standalone ? "org.argus.osint.standalone" : "org.argus.osint.guided")
         minSdkVersion (standalone ? 24 : rootProject.ext.minSdkVersion)
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "0.2.2"
-        resValue "string", "argus_edition_label", standalone ? "ARGUS Local" : "ARGUS"
+        versionCode 17
+        versionName "0.2.13"
         if (standalone) ndk { abiFilters(*localAbis) }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
