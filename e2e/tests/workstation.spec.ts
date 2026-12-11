@@ -88,7 +88,9 @@ test('running case details and actions do not overlap at desktop or phone widths
   const form = page.getByRole('dialog', { name: 'Create investigation' })
   const target = `${'analyst'.repeat(7)}@example.org`
   await form.getByLabel('Investigation title').fill('Running workspace')
+  await form.getByLabel('Target type').selectOption('email')
   await form.getByLabel('Target value').fill(target)
+  await form.getByRole('checkbox', { name: /own these email addresses/i }).check()
   await form.getByRole('checkbox', { name: /collection immediately/i }).uncheck()
   await page.route(/\/api\/v1\/investigations\/\d+$/, async route => {
     const response = await route.fetch()
