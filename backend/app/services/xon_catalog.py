@@ -24,9 +24,16 @@ def _text(value: object, max_len: int) -> str:
 def normalize_catalog(payload: object, domain: str) -> tuple[list[dict], bool]:
     """Return exact-domain records and an explicit partial-response flag."""
     target = canonical_domain(domain)
-    if not isinstance(payload, dict) or payload.get("error") or payload.get("Error") or payload.get("status", "success") != "success":
+    if not isinstance(payload, dict) or payload.get("error") or payload.get("Error"):
         raise ValueError("Invalid catalog response")
     rows = payload.get("exposedBreaches")
+    status = payload.get("status", "success")
+    # The public endpoint returns HTTP 200 with a null list for an exact-domain miss.
+    if (status == "Not Found" and "exposedBreaches" in payload and rows is None
+            and payload.get("message") == "No breaches found for the provided criteria"):
+        return [], False
+    if status != "success":
+        raise ValueError("Invalid catalog response")
     if not isinstance(rows, list):
         raise ValueError("Invalid catalog response")
     records: dict[str, dict] = {}

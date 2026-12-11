@@ -24,6 +24,16 @@ def test_catalog_empty_and_invalid_are_distinct():
         normalize_catalog({"status": "error"}, "example.com")
 
 
+def test_public_catalog_documented_http_success_with_explicit_no_matches():
+    no_matches = {"status": "Not Found", "message": "No breaches found for the provided criteria",
+                  "exposedBreaches": None}
+    assert normalize_catalog(no_matches, "example.com") == ([], False)
+    with pytest.raises(ValueError):
+        normalize_catalog({**no_matches, "status": "success"}, "example.com")
+    with pytest.raises(ValueError):
+        normalize_catalog({**no_matches, "message": "Service unavailable"}, "example.com")
+
+
 def test_conflicting_duplicates_are_partial():
     data = {"exposedBreaches": [row("Same"), row("Same", classes=["Names"])]}
     matches, partial = normalize_catalog(data, "example.com")
