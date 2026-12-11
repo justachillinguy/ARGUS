@@ -46,7 +46,6 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 14
         versionName "0.2.10"
-        resValue "string", "argus_edition_label", standalone ? "ARGUS Local" : "ARGUS Connected"
         if (standalone) ndk { abiFilters(*localAbis) }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

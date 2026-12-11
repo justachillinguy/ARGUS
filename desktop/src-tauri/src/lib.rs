@@ -573,6 +573,11 @@ fn shutdown_local_backend(app: &AppHandle) {
 }
 
 #[tauri::command]
+fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
 }
@@ -689,6 +694,7 @@ pub fn run() {
             store_secure_secret,
             load_secure_secret,
             delete_secure_secret,
+            window_close,
             window_minimize,
             window_toggle_maximize,
             window_toggle_fullscreen,

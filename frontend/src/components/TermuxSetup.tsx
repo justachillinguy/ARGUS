@@ -6,22 +6,25 @@ import { copyTextCrossPlatform, getServerConfig, setServerConfig, testServerConn
 
 import { TERMUX_ORIGIN, openTermuxOrStore, termuxInstalled } from '../lib/termux'
 const releaseTag = 'v0.2.10-rc.1'
-const checkoutRelease = `git fetch origin tag ${releaseTag} && git checkout --detach refs/tags/${releaseTag}`
-const updateBackend = [
-  'cd ~/argus-connected',
-  checkoutRelease,
-  'argus stop',
-  'bash install.sh',
-  'argus start',
-].join(' && ')
-const commands = [
-  'pkg update && pkg install -y python python-cryptography nodejs-lts git unzip',
-  [
-    'git clone https://github.com/justachillinguy/ARGUS.git ~/argus-connected',
-    `cd ~/argus-connected && ${checkoutRelease} && bash install.sh`,
-  ].join('\n'),
-  'argus start\nargus status',
+const installerCommit = 'fef234d8ed8fc3aa04338058779982895ef990c6'
+const installerSum = 'c92a6953d39ea332dc3411b335542c55bfbc98e57b8c90e233349dcafa484f0d'
+const checkout = '~/argus-connected'
+const verifyInstaller = [
+  `cd ${checkout}`,
+  `git fetch origin tag ${releaseTag}`,
+  `git checkout --detach refs/tags/${releaseTag}`,
+  `test "$(git rev-parse HEAD)" = "${installerCommit}"`,
+  `printf '%s  install.sh\\n' '${installerSum}' | sha256sum -c -`,
 ]
+const installCommand = [
+  'pkg update',
+  'pkg install -y python python-cryptography nodejs-lts git unzip',
+  `(test -d ${checkout}/.git || git clone https://github.com/justachillinguy/ARGUS.git ${checkout})`,
+  ...verifyInstaller,
+  'bash install.sh',
+].join(' && ')
+const updateBackend = [...verifyInstaller, 'argus stop', 'bash install.sh', 'argus start'].join(' && ')
+const steps = ['Welcome to ARGUS', 'Install Termux', 'Install the ARGUS engine', 'Start the engine', 'Connect to ARGUS', 'You’re ready']
 
 function Command({ command }: { command: string }) {
   const [message, setMessage] = useState('')
@@ -33,11 +36,18 @@ function Command({ command }: { command: string }) {
 }
 
 export function TermuxBackendUpdate() {
-  return <details>
-    <summary>Update the Termux backend to match this release</summary>
-    <p>Installing the APK does not update the backend. Run this in Termux to get the investigation changes, then return to ARGUS. If you cloned ARGUS to another directory, substitute that path for <code>~/argus-connected</code>. Export important cases first.</p>
-    <Command command={updateBackend} />
-  </details>
+  const [reviewing, setReviewing] = useState(false)
+  return <>
+    <Button variant="secondary" onClick={() => setReviewing(value => !value)} aria-expanded={reviewing}>
+      {reviewing ? 'Hide Termux setup' : 'Open Termux setup guide'}
+    </Button>
+    {reviewing && <TermuxSetup review onConnected={() => setReviewing(false)} />}
+    <details>
+      <summary>Reinstall the published Termux backend</summary>
+      <p>This installs the source from {releaseTag}. ARGUS keeps your local database. Use the same checkout directory you used at setup.</p>
+      <Command command={updateBackend} />
+    </details>
+  </>
 }
 
 function TermuxAction() {
@@ -61,67 +71,128 @@ function TermuxAction() {
       {installed === false ? 'Install Termux from Google Play' : installed === true ? 'Open Termux' : 'Open or install Termux'}
     </Button>
     {unavailable && <p role="status">Could not open Termux. Use the official installation link below.</p>}
-    {' '}<a href="https://github.com/termux/termux-app#installation" target="_blank" rel="noreferrer">Official install options</a>
+    <a href="https://github.com/termux/termux-app#installation" target="_blank" rel="noreferrer">Official install options</a>
   </>
 }
 
 export function TermuxReconnectNotice() {
-  return <aside aria-label="Termux connection" className="card"
-    style={{ position: 'fixed', insetInline: 12, bottom: 'calc(12px + env(safe-area-inset-bottom))',
-      maxWidth: 620, marginInline: 'auto', zIndex: 95, padding: 14, display: 'grid', gap: 8 }}>
-    <div role="alert"><strong>Connection to Termux lost</strong><br />
-      Open Termux and run <code>argus start</code> again. Return here when ARGUS is ready.</div>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+  const [copied, setCopied] = useState(false)
+  return <aside aria-label="Termux connection" className="card termux-reconnect">
+    <div role="status"><strong>Connection to Termux lost</strong><br />
+      Open Termux and run <code>argus start</code> to reconnect.</div>
+    <div className="row-actions">
       <TermuxAction />
+      <Button variant="secondary" onClick={async () => setCopied(await copyTextCrossPlatform('argus start'))}>
+        {copied ? 'Copied start command' : 'Copy start command'}
+      </Button>
       <Button onClick={() => window.dispatchEvent(new Event('argus-termux-retry'))}>Check again</Button>
     </div>
+    <details><summary>Diagnostics</summary><p>Engine: <code>{TERMUX_ORIGIN}</code>. In Termux, run <code>argus status</code> or <code>argus doctor</code>.</p></details>
   </aside>
 }
 
-export function TermuxSetup({ onConnected }: { onConnected: () => void }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+export function TermuxSetup({ onConnected, review = false }: { onConnected: () => void; review?: boolean }) {
+  const [step, setStep] = useState(0)
+  const [state, setState] = useState('Waiting for ARGUS')
+  const [detail, setDetail] = useState('')
+  const [connection, setConnection] = useState<Awaited<ReturnType<typeof testServerConnection>>>()
+  const busy = state === 'Connecting' || state === 'Checking compatibility'
+
   async function connect() {
-    setError('')
-    setBusy(true)
-    try {
-      const result = await testServerConnection(TERMUX_ORIGIN, true, true)
-      if (!result.ok) {
-        setError('ARGUS did not respond at 127.0.0.1:8000. In Termux, run argus start and argus status. If it still fails, run argus doctor.')
-        return
-      }
-      setServerConfig({ mode: 'server', serverUrl: TERMUX_ORIGIN, allowInsecureLan: false })
-      if (getServerConfig().serverUrl !== TERMUX_ORIGIN) {
-        setError('Could not save your local connection. Check available app storage and try again.')
-        return
-      }
-      onConnected()
-    } catch {
-      setError('Could not reach ARGUS. Check argus status in Termux and try again.')
-    } finally {
-      setBusy(false)
+    setDetail('')
+    setState('Connecting')
+    const result = await testServerConnection(TERMUX_ORIGIN, true, true)
+    setState('Checking compatibility')
+    if (!result.ok) {
+      setState('Connection failed')
+      setDetail(result.statusText + '. In Termux, run argus start and try again.')
+      return
     }
+    const version = result.version?.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/)
+    const legacyCompatible = version && Number(version[1]) === 0 && Number(version[2]) === 2 && Number(version[3]) >= 10
+    if (result.apiVersion === undefined ? !legacyCompatible : result.apiVersion !== 1) {
+      setState('Update required')
+      setDetail('Install a compatible ARGUS engine using the instructions in step 3.')
+      return
+    }
+    setConnection(result)
+    setState('Connected')
+    setStep(5)
   }
 
-  return <main className="boot-screen" style={{ minHeight: '100dvh', height: 'auto', padding: '22px 14px' }}>
-    <div className="boot-error-card" style={{ maxWidth: 620, textAlign: 'left' }}>
-      <ArgusLogoLockup size="lg" subtitle="CONNECTED ANDROID" />
-      <h1>Set up ARGUS in Termux</h1>
-      <p>The app connects to a server on this phone. It won’t install or run any commands automatically.</p>
-      <ol style={{ display: 'grid', gap: 14, paddingInlineStart: 22 }}>
-        <li><TermuxAction /><p>Open the Termux shell directly. If Google Play is unavailable or incompatible, use the official F-Droid build. Don’t use Ubuntu, PRoot, or root.</p></li>
-        <li><strong>Install the dependencies.</strong><Command command={commands[0]} /></li>
-        <li><strong>Install the ARGUS server.</strong> Paste each line in order and wait for it to finish. If you already have this checkout, skip the clone line. Your backend data is stored separately.<Command command={commands[1]} /></li>
-        <li><strong>Start ARGUS.</strong> When it reports ready, keep Termux open in the background and return here.<Command command={commands[2]} /></li>
-      </ol>
-      <Button disabled={busy} onClick={() => void connect()}>{busy ? 'Checking…' : 'Check connection and open ARGUS'}</Button>
-      {error && <p role="alert">{error}</p>}
-      <p>If Android stops Termux later, reopen it and run <code>argus start</code> again. App accounts and cases belong to the server you connect to.</p>
-      <details>
-        <summary>Already have an ARGUS server?</summary>
-        <ServerConnectionPanel compact onChanged={onConnected} />
-      </details>
-      <p><a href="https://github.com/justachillinguy/ARGUS/blob/main/docs/TERMUX.md" target="_blank" rel="noreferrer">Termux troubleshooting guide</a></p>
+  useEffect(() => {
+    if (step !== 4) return
+    const retryOnReturn = () => {
+      if (!busy && state === 'Waiting for ARGUS') void connect()
+    }
+    window.addEventListener('argus-native-resume', retryOnReturn)
+    const firstCheck = window.setTimeout(retryOnReturn, 900)
+    return () => {
+      window.clearTimeout(firstCheck)
+      window.removeEventListener('argus-native-resume', retryOnReturn)
+    }
+  }, [step, busy, state])
+
+  function finish() {
+    if (!review) {
+      setServerConfig({ mode: 'server', serverUrl: TERMUX_ORIGIN, allowInsecureLan: false })
+      if (getServerConfig().serverUrl !== TERMUX_ORIGIN) {
+        setDetail('Could not save your local connection. Check available app storage and try again.')
+        return
+      }
+    }
+    onConnected()
+  }
+
+  return <section className={review ? 'termux-guide termux-guide-inline' : 'termux-guide'} aria-label="Set up ARGUS in Termux">
+    <div className="termux-guide-card">
+      <header className="termux-header">
+        <ArgusLogoLockup size="lg" subtitle="ANDROID · CONNECTED" />
+        <span className="termux-step-count">Step {step + 1} of {steps.length}</span>
+      </header>
+      <progress value={step + 1} max={steps.length} aria-label="Setup progress" />
+      <h1>{steps[step]}</h1>
+      {step === 0 && <>
+        <p>ARGUS uses a local research engine to run investigations. Setting it up once unlocks compatible research tools on your phone.</p>
+        <Button onClick={() => setStep(1)}>Get started</Button>
+        {!review && <details>
+          <summary>Already have an ARGUS server?</summary>
+          <ServerConnectionPanel compact onChanged={onConnected} />
+        </details>}
+      </>}
+      {step === 1 && <>
+        <p>Termux runs the ARGUS engine on your phone. Install it from an official source, then open its shell once.</p>
+        <div className="row-actions"><TermuxAction /><a href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noreferrer">Official F-Droid build</a></div>
+        <Button onClick={() => setStep(2)}>I already installed it</Button>
+      </>}
+      {step === 2 && <>
+        <p>Copy this command, open Termux, then long-press in the shell and tap Paste. Press Enter and wait for installation to finish.</p>
+        <Command command={installCommand} />
+        <div className="row-actions"><TermuxAction /></div>
+        <p><a href={`https://github.com/justachillinguy/ARGUS/blob/${installerCommit}/docs/TERMUX.md`} target="_blank" rel="noreferrer">Installation instructions</a></p>
+        <Button onClick={() => setStep(3)}>Installation finished</Button>
+      </>}
+      {step === 3 && <>
+        <p>Run this command in Termux to start your ARGUS engine.</p>
+        <Command command="argus start" />
+        <details><summary>Troubleshooting commands</summary>
+          <p>Check startup with <code>argus status</code>, diagnose with <code>argus doctor</code>, or repair a legacy Termux setup with <code>argus repair</code>.</p>
+        </details>
+        <Button onClick={() => { setState('Waiting for ARGUS'); setStep(4) }}>Check connection</Button>
+      </>}
+      {step === 4 && <>
+        <p>ARGUS checks the local engine at <code>{TERMUX_ORIGIN}</code>.</p>
+        <p role="status"><strong>{state}</strong></p>
+        <Button disabled={busy} onClick={() => void connect()}>{busy ? 'Checking…' : 'Check connection now'}</Button>
+      </>}
+      {step === 5 && <>
+        <p role="status"><strong>Connected</strong>{connection?.version && ` · Engine ${connection.version}`}</p>
+        <p>Your engine runs on this phone. Public data sources may still need internet access.</p>
+        <Button onClick={finish}>{review ? 'Finish review' : 'Open ARGUS'}</Button>
+        {!review && <p>On the next screen, continue as a guest, sign in, or create an account when supported by your engine.</p>}
+      </>}
+      {detail && <p className="error-message" role="alert">{detail}</p>}
+      {step > 0 && step < 5 && <Button variant="ghost" disabled={busy} onClick={() => { setDetail(''); setStep(step - 1) }}>Back</Button>}
     </div>
-  </main>
+  </section>
 }

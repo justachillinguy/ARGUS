@@ -9,8 +9,7 @@ import {
   api, deleteGuestWorkspace, downloadInvestigationBundle, downloadReport, Entity,
   fetchGuestSummary, Investigation, logoutSession,
 } from '../lib/api'
-import { getApiBase, getPlatformKind, getServerConfig } from '../lib/platform'
-import { usesTermuxConnection } from '../lib/termux'
+import { getApiBase, getPlatformKind, getServerConfig, hasEmbeddedAndroidBackend } from '../lib/platform'
 import { TermuxBackendUpdate } from '../components/TermuxSetup'
 import { useAuth } from '../store/auth'
 import { Card } from '../components/ui/Card'
@@ -323,7 +322,7 @@ export function SettingsPage() {
         </Badge>
       </div>
       <ServerConnectionPanel onChanged={() => setServerVersion((v) => v + 1)} />
-      {usesTermuxConnection() && <TermuxBackendUpdate />}
+      {getPlatformKind() === 'android' && !hasEmbeddedAndroidBackend() && <TermuxBackendUpdate />}
     </Card>
 
     <RuntimeDiagnostics />

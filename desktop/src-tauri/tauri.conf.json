@@ -10,7 +10,7 @@
   "app": {
     "windows": [
       {
-        "title": "ARGUS — Intelligence Platform",
+        "title": "ARGUS",
         "width": 1360,
         "height": 860,
         "minWidth": 420,
