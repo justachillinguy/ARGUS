@@ -48,6 +48,9 @@ with TemporaryDirectory() as workspace:
                 return {"maxAge": "600s"}
             if endpoint == "https://rdap.verisign.com/com/v1/domain/example.com":
                 return {"objectClassName": "domain", "ldhName": "EXAMPLE.COM"}
+            if endpoint == "https://api.xposedornot.com/v1/breaches":
+                assert params == {"domain": "example.com"}
+                return {"exposedBreaches": []}
             assert endpoint == "https://archive.org/wayback/available"
             return {"url": "https://example.com/", "archived_snapshots": {}}
         android_runtime._provider_json = fixture_source
@@ -63,9 +66,9 @@ with TemporaryDirectory() as workspace:
         assert call("GET", path)["status"] == "created"
         assert call("POST", path, 202, json={"include_public_sources": True})["status"] == "queued"
         job = settle(path)
-        assert job["status"] == "completed" and job["saved_steps"] == 5, job
+        assert job["status"] == "completed" and job["saved_steps"] == 6, job
         saved = call("GET", f"investigations/{case_id}")
-        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap", "local.asset_links"}
+        assert {e["module_id"] for e in saved["evidence"]} == {"local.case_review", "local.domain_dns", "local.homepage_archive", "local.domain_rdap", "local.asset_links", "local.service_breach_history"}
         assert any(edge["type"] == "resolves_to" for edge in saved["relationships"])
         # Test the shared desktop evidence panel's API without allowing
         # network enrichment or any external model to see the case text.

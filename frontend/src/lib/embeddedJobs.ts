@@ -45,8 +45,8 @@ export const startEmbeddedJob = (id: number, publicSources: boolean) => api<Embe
 
 export function publicSourceDescription(type: string, target: string) {
   switch (type) {
-    case 'domain': return 'Cloudflare, the Internet Archive and Google receive the hostname for DNS, archive availability and published Android App Links. For .com, .net and .org, the registry also receives the registered domain.'
-    case 'url': return 'Cloudflare, the Internet Archive and Google receive only the hostname for DNS, archive availability and published Android App Links; for .com, .net and .org the registry gets the registered domain. ARGUS never opens the URL or sends its path or query.'
+    case 'domain': return 'Cloudflare, the Internet Archive, Google and XposedOrNot receive the hostname for DNS, archive availability, published Android App Links and public service breach history (not individual account exposure). For .com, .net and .org, the registry also receives the registered domain.'
+    case 'url': return 'Cloudflare, the Internet Archive, Google and XposedOrNot receive only the hostname for DNS, archive availability, published Android App Links and public service breach history; for .com, .net and .org the registry gets the registered domain. ARGUS never opens the URL or sends its path or query.'
     case 'ip': return 'RIPEstat and the relevant public IP registry receive the address. ARGUS does not contact the target.'
     case 'asn': return 'RIPEstat receives the public ASN. ARGUS does not contact the target.'
     case 'email': return 'Cloudflare receives the domain only to check MX, SPF and DMARC. The mailbox is not sent.'
