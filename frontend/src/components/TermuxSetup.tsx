@@ -5,11 +5,20 @@ import { ServerConnectionPanel } from './ServerConnectionPanel'
 import { copyTextCrossPlatform, getServerConfig, setServerConfig, testServerConnection } from '../lib/platform'
 
 import { TERMUX_ORIGIN, openTermuxOrStore, termuxInstalled } from '../lib/termux'
+const releaseTag = 'v0.2.10-rc.1'
+const checkoutRelease = `git fetch origin tag ${releaseTag} && git checkout --detach refs/tags/${releaseTag}`
+const updateBackend = [
+  'cd ~/argus-connected',
+  checkoutRelease,
+  'argus stop',
+  'bash install.sh',
+  'argus start',
+].join(' && ')
 const commands = [
   'pkg update && pkg install -y python python-cryptography nodejs-lts git unzip',
   [
     'git clone https://github.com/justachillinguy/ARGUS.git ~/argus-connected',
-    'cd ~/argus-connected && git checkout --detach b4bb943f248a6f49d6545f68b6f594adedcbc441 && bash install.sh',
+    `cd ~/argus-connected && ${checkoutRelease} && bash install.sh`,
   ].join('\n'),
   'argus start\nargus status',
 ]
@@ -21,6 +30,14 @@ function Command({ command }: { command: string }) {
     <Button onClick={async () => setMessage(await copyTextCrossPlatform(command) ? 'Copied' : 'Select and copy the command above')}>Copy command</Button>
     <span role="status">{message}</span>
   </>
+}
+
+export function TermuxBackendUpdate() {
+  return <details>
+    <summary>Update the Termux backend to match this release</summary>
+    <p>Installing the APK does not update the backend. Run this in Termux to get the investigation changes, then return to ARGUS. If you cloned ARGUS to another directory, substitute that path for <code>~/argus-connected</code>. Export important cases first.</p>
+    <Command command={updateBackend} />
+  </details>
 }
 
 function TermuxAction() {

@@ -1,13 +1,14 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, Bell, Binary, Boxes, BrainCircuit, BriefcaseBusiness, ChevronDown,
   Download, FileText, Fingerprint, GitFork, Globe2, LayoutDashboard, LogOut, MapPin, Maximize2,
   Menu, Minimize2, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Radar, RefreshCw,
-  Search, Settings, Shield, Square, Terminal, UserPlus, Users, WifiOff,
+  Search, Settings, Shield, Square, Terminal, UserPlus, Users, WifiOff, X,
 } from 'lucide-react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/auth'
+import { useNarrowLayout } from '../lib/useNarrowLayout'
 import { api, downloadInvestigationBundle, Investigation, logoutSession } from '../lib/api'
 import { applyPwaUpdate, useConnectivity, useWorkspaceStatusLabel } from '../lib/connectivity'
 import {
@@ -68,6 +69,11 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [pathname])
 
   const [mobileOpen, setMobileOpen] = useState(false)
+  const narrow = useNarrowLayout()
+  const drawerOpen = narrow && mobileOpen
+  const drawerRef = useRef<HTMLElement>(null)
+  const closeDrawerRef = useRef<HTMLButtonElement>(null)
+  const drawerTrigger = useRef<HTMLButtonElement | null>(null)
   const [showConvertModal, setShowConvertModal] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('argus_sidebar_collapsed') === '1' } catch { return false }
@@ -121,24 +127,48 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [collapsed])
 
   useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
+    setMobileOpen(false)
+    setWorkspaceOpen(false)
+    setNotifOpen(false)
+  }, [pathname])
+
+  useEffect(() => {
+    if (!narrow) setMobileOpen(false)
+  }, [narrow])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMobileOpen(false)
         setWorkspaceOpen(false)
         setNotifOpen(false)
       }
+      if (!drawerOpen || event.key !== 'Tab') return
+      const targets = Array.from(drawerRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled])'
+      ) || []).filter((element) => element.getClientRects().length > 0)
+      const first = targets[0], last = targets[targets.length - 1]
+      if (!first || !last) return
+      const focused = document.activeElement
+      if (!drawerRef.current?.contains(focused) || (event.shiftKey ? focused === first : focused === last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
     }
-    document.addEventListener('keydown', closeOnEscape)
-    if (mobileOpen) {
+    document.addEventListener('keydown', onKey)
+    const previousOverflow = document.body.style.overflow
+    if (drawerOpen) {
       document.body.style.overflow = 'hidden'
-    } else {
-      document.body.style.overflow = ''
+      closeDrawerRef.current?.focus()
     }
     return () => {
-      document.removeEventListener('keydown', closeOnEscape)
-      document.body.style.overflow = ''
+      document.removeEventListener('keydown', onKey)
+      if (drawerOpen) {
+        document.body.style.overflow = previousOverflow
+        if (drawerTrigger.current?.getClientRects().length) drawerTrigger.current.focus()
+      }
     }
-  }, [mobileOpen])
+  }, [drawerOpen])
 
   const alertCount = (dash?.unresolved_contradictions || 0) + (dash?.pending_resolutions || 0) + (dash?.recent_failed_runs?.length || 0)
   const registeredCount = dash?.source_summary?.registered_collectors
@@ -175,7 +205,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const sidebar = <>
     <div className="brand-header-row">
       <Link to="/" className="brand" style={{ padding: 0 }} title="ARGUS Intelligence Platform" onClick={() => setMobileOpen(false)}>
-        <ArgusLogoLockup compact={collapsed} size={collapsed ? 'sm' : 'md'} subtitle="INTELLIGENCE PLATFORM" />
+        <ArgusLogoLockup compact={collapsed && !narrow} size={collapsed && !narrow ? 'sm' : 'md'} subtitle="INTELLIGENCE PLATFORM" />
       </Link>
       <button
         type="button"
@@ -289,12 +319,17 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to main content</a>
-    {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
-    <aside id="primary-navigation" className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${collapsed ? 'collapsed' : ''}`}>{sidebar}</aside>
+    {drawerOpen && <div className="mobile-scrim" aria-hidden="true" onClick={() => setMobileOpen(false)} />}
+    <aside ref={drawerRef} id="primary-navigation" role={drawerOpen ? 'dialog' : undefined}
+      aria-label="Primary navigation" aria-modal={drawerOpen || undefined} aria-hidden={narrow && !drawerOpen || undefined}
+      className={`sidebar ${drawerOpen ? 'mobile-open' : ''} ${collapsed && !narrow ? 'collapsed' : ''}`}>
+      {drawerOpen && <button ref={closeDrawerRef} type="button" className="icon-btn drawer-close" aria-label="Close navigation" onClick={() => setMobileOpen(false)}><X size={20} /></button>}
+      {sidebar}
+    </aside>
     <main className={`main-area ${collapsed ? 'sidebar-collapsed' : ''}`} id="main-content" tabIndex={-1}>
       <header className="topbar">
         <div className="mobile-brand">
-          <button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={19} /></button>
+          <button className="icon-btn menu-btn" aria-label="Open navigation menu" aria-expanded={drawerOpen} aria-controls="primary-navigation" onClick={(event) => { drawerTrigger.current = event.currentTarget; setMobileOpen(true) }}><Menu size={19} /></button>
           <ArgusEyeMark size={22} />
           <span>ARGUS</span>
         </div>
@@ -467,9 +502,11 @@ export function Layout({ children }: { children: ReactNode }) {
       </NavLink>
       <button
         type="button"
-        className={`mobile-nav-item ${mobileOpen ? 'active' : ''}`}
+        className={`mobile-nav-item ${drawerOpen ? 'active' : ''}`}
         aria-label="More navigation destinations"
-        onClick={() => setMobileOpen((v) => !v)}
+        aria-expanded={drawerOpen}
+        aria-controls="primary-navigation"
+        onClick={(event) => { drawerTrigger.current = event.currentTarget; setMobileOpen((v) => !v) }}
       >
         <MoreHorizontal size={18} />
         <span>More</span>

@@ -1,3 +1,4 @@
+import { useNarrowLayout } from '../lib/useNarrowLayout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -86,7 +87,7 @@ function EntityGraphNode({ data, selected }: NodeProps) {
         </span>
         <span className="cgn-head-right">
           <span className={`cgn-conf ${probLevel ? `prob-${probLevel}` : ''}`}>
-            {Math.round(Number(d.confidence || 0) * 100)}%
+            {d.cross_match ? "Candidate" : Math.round(Number(d.confidence || 0) * 100) + "%"}
           </span>
           <GripVertical size={12} className="cgn-grip" aria-hidden="true"/>
         </span>
@@ -158,6 +159,7 @@ function downloadSvgDrawing(nodes: Node[], edges: Edge[], title: string) {
 }
 
 function GraphCanvasInner() {
+  const narrow = useNarrowLayout()
   const routeParams = useParams()
   const navigate = useNavigate()
   const rf = useReactFlow()
@@ -410,7 +412,7 @@ function GraphCanvasInner() {
 
   return <div className="page-stack graph-page">
     <div className="page-heading">
-      <div><div className="eyebrow">KNOWLEDGE GRAPH 2.0</div><h1>Interactive Intelligence Graph</h1><p>Touch-friendly drag, pinch/wheel zoom, shortest-path trace, and instant Entity → Evidence drill-down.</p></div>
+      <div><div className="eyebrow">KNOWLEDGE GRAPH 2.0</div><h1>Interactive Intelligence Graph</h1><p>Touch-friendly drag, pinch zoom, shortest-path trace, and instant Entity → Evidence drill-down.</p></div>
       <div className="graph-controls-top">
         <div className="graph-select"><span>INVESTIGATION</span><select value={investigationId} onChange={(e) => { draggedPositionsRef.current = {}; setSelectedId(e.target.value); setSelectedNodeId(null); setSelectedEdge(null); setPathSource(''); setPathTarget('') }}><option value="">Select investigation</option>{list?.items.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}</select></div>
         <div className="layout-pills">
@@ -545,7 +547,7 @@ function GraphCanvasInner() {
                     <small className="muted">
                       {edge.data?.isBundle
                         ? `${edge.data.count} records · ${edge.data.relationshipFamily}`
-                        : `${edge.data?.verificationStatus || 'observed'} · ${Math.round(Number(edge.data?.confidence || 0) * 100)}% confidence`}
+                        : edge.data?.cross_match ? 'Unscored candidate' : `${edge.data?.verificationStatus || 'observed'} · ${Math.round(Number(edge.data?.confidence || 0) * 100)}% confidence`}
                     </small>
                   </button>
                 )
@@ -554,20 +556,21 @@ function GraphCanvasInner() {
           </Card>
         ) : (
           <Card className="graph-canvas">
-          <div className="graph-toolbar">
+          <div className="graph-toolbar" aria-label="Graph canvas controls">
             <span><i className="status-dot"/> {nodes.length} nodes <i>·</i> {edges.length} edges {metrics ? `· density ${metrics.density}` : ''}</span>
             <div className="graph-canvas-actions">
-              <button type="button" className="graph-tool-btn" onClick={() => rf.zoomIn({ duration: 200 })} title="Zoom in"><ZoomIn size={13}/></button>
-              <button type="button" className="graph-tool-btn" onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={13}/></button>
+              <button type="button" className="graph-tool-btn" onClick={() => rf.zoomIn({ duration: 200 })} title="Zoom in" aria-label="Zoom in"><ZoomIn size={13}/></button>
+              <button type="button" className="graph-tool-btn" onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out" aria-label="Zoom out"><ZoomOut size={13}/></button>
               <button type="button" className="graph-tool-btn" onClick={() => rf.fitView({ padding: 0.2, duration: 300 })} title="Fit view"><Maximize2 size={13}/> Fit</button>
               <button type="button" className="graph-tool-btn" onClick={resetLayout} title="Reset dragged node positions"><RotateCcw size={13}/> Reset</button>
               <button type="button" className={`graph-tool-btn ${dragLocked ? 'active' : ''}`} onClick={() => setDragLocked((v) => !v)} title={dragLocked ? 'Unlock node dragging' : 'Lock node positions'}>
                 {dragLocked ? <Lock size={13}/> : <Unlock size={13}/>} {dragLocked ? 'Locked' : 'Drag'}
               </button>
-              <button type="button" className={`graph-tool-btn ${showMinimap ? 'active' : ''}`} onClick={() => setShowMinimap((v) => !v)} title="Toggle minimap"><MapIcon size={13}/></button>
+              <button type="button" className={`graph-tool-btn ${showMinimap ? 'active' : ''}`} onClick={() => setShowMinimap((v) => !v)} title="Toggle minimap" aria-label="Toggle minimap" aria-pressed={showMinimap}><MapIcon size={13}/></button>
               <Badge>{detail?.investigation?.target || 'Target'}</Badge>
             </div>
           </div>
+          <div className="graph-viewport">
           {nodes.length ? (
             <ReactFlow
               nodes={nodes}
@@ -582,8 +585,9 @@ function GraphCanvasInner() {
               maxZoom={2.5}
               panOnDrag={true}
               zoomOnPinch={true}
+              zoomOnScroll={!narrow}
               zoomOnDoubleClick={false}
-              preventScrolling={!dragLocked}
+              preventScrolling={!narrow && !dragLocked}
               nodesDraggable={!dragLocked}
               nodesConnectable={false}
               elementsSelectable={true}
@@ -604,6 +608,7 @@ function GraphCanvasInner() {
           ) : (
             <EmptyState icon={<GitFork size={22}/>} title="Drawing is empty" description="Adjust filters or start collection in the workspace." action={<Link className="text-link" to={`/investigations/${investigationId}`}>Open investigation <ArrowLeft size={14}/></Link>}/>
           )}
+          </div>
           </Card>
         )}
 
@@ -620,7 +625,7 @@ function GraphCanvasInner() {
                   )}
                   {selectedEdge.data?.isBundle
                     ? <Badge>{selectedEdge.data.count} relationship records</Badge>
-                    : <Badge>{Math.round(Number(selectedEdge.data?.confidence || 0) * 100)}%</Badge>}
+                    : <Badge>{selectedEdge.data?.cross_match ? "Unscored candidate" : Math.round(Number(selectedEdge.data?.confidence || 0) * 100) + "%"}</Badge>}
                 </div>
               </div>
               <p className="inspector-desc">{selectedEdge.data?.isBundle
@@ -659,7 +664,7 @@ function GraphCanvasInner() {
                       {selData.probabilityLabel}
                     </Badge>
                   )}
-                  <Badge>{Math.round(Number(selData.confidence || 0) * 100)}%</Badge>
+                  <Badge>{selData.cross_match ? "Unscored candidate" : Math.round(Number(selData.confidence || 0) * 100) + "%"}</Badge>
                 </div>
               </div>
               {selImg && <AuthenticatedImage className="inspector-img" source={selImg} alt={selData.label} referrerPolicy="no-referrer"/>}
@@ -714,7 +719,7 @@ function GraphCanvasInner() {
                 {metrics.top_degree_hubs?.length > 0 && <small>Top hubs: {metrics.top_degree_hubs.slice(0, 3).map((h: any) => `${h.label} (${h.degree})`).join(', ')}</small>}
                 {metrics.bridge_entities?.length > 0 && <small>Bridge nodes: {metrics.bridge_entities.slice(0, 3).map((b: any) => b.label).join(', ')}</small>}
               </div>
-              <div className="graph-tip"><Info size={15}/><p>Drag any node freely, pinch or scroll to zoom, click to inspect, or <b>double-click any node</b> for step-by-step discovery &amp; verification instructions.</p></div>
+              <div className="graph-tip"><Info size={15}/><p>Drag any node freely, pinch or use the zoom buttons, click to inspect, or <b>double-click any node</b> for step-by-step discovery &amp; verification instructions.</p></div>
             </Card>
           )}
         </div>

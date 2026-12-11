@@ -6,6 +6,16 @@ The guided Connected APK opens this setup before the sign-in screen. After you s
 
 If Termux is missing, **Install Termux from Google Play** opens the official listing in the Play Store (or opens the listing in a browser). Use **Official install options** for F-Droid or GitHub if the Play edition is unavailable. If the running backend disappears, the app shows a warning with **Open Termux** and **Check again**. Run `argus start` in Termux and return to ARGUS; no command is run by the APK.
 
+### Updating an existing guided installation
+
+The APK update alone does not update the Termux server. Export important cases first. In the source checkout used for your original install (usually `~/argus-connected`), fetch the release and use the explicit version from the GitHub release notes:
+
+```bash
+cd ~/argus-connected && git fetch origin tag v0.2.10-rc.1 && git checkout --detach refs/tags/v0.2.10-rc.1 && argus stop && bash install.sh && argus start
+```
+
+This updates the runtime without uninstalling the app or deleting the Termux data directory. On Android the saved server connection remains in place. If you use a remote server, ask its operator to update the backend instead.
+
 ## Before running
 
 1. Open Termux (use a current Termux build from a trusted F-Droid/GitHub release) and install required system packages — **using Termux's native `python-cryptography` package** so pip never has to compile Rust/C cryptography extensions from source:

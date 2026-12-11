@@ -221,9 +221,10 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
                     continue
                 seen_match_keys.add(mkey)
                 cross_matches.append({
+                    "source_entity_id": ent["id"],
                     "entity_type": ent["type"],
                     "value": ent["value"],
-                    "reason": f"Shared {ent['type']} observed in another investigation",
+                    "reason": f"Matching {ent['type']} value in another investigation; not proof of shared ownership",
                     "investigation_id": inv_ref.id,
                     "investigation_title": inv_ref.title,
                     "investigation_target": f"{inv_ref.target_type}:{inv_ref.target}",
@@ -247,9 +248,10 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
                         continue
                     seen_match_keys.add(mkey)
                     cross_matches.append({
+                        "source_entity_id": ent["id"],
                         "entity_type": "username",
                         "value": handle,
-                        "reason": f"Matching handle '@{handle}' appears in '{inv_ref.title}'",
+                        "reason": f"Matching handle '@{handle}' appears in '{inv_ref.title}'; not proof of shared identity",
                         "investigation_id": inv_ref.id,
                         "investigation_title": inv_ref.title,
                         "investigation_target": f"{inv_ref.target_type}:{inv_ref.target}",
@@ -270,9 +272,10 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
                             continue
                         seen_match_keys.add(mkey)
                         cross_matches.append({
+                            "source_entity_id": ent["id"],
                             "entity_type": "image",
                             "value": ent["value"],
-                            "reason": f"Image {hkey.upper()} ({hval[:12]}...) matches image in '{inv_ref.title}'",
+                            "reason": f"Image {hkey.upper()} ({hval[:12]}...) matches an image in '{inv_ref.title}'; not proof of shared ownership",
                             "investigation_id": inv_ref.id,
                             "investigation_title": inv_ref.title,
                             "investigation_target": f"{inv_ref.target_type}:{inv_ref.target}",
@@ -319,6 +322,14 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
     google_ip_set = set(google_ips)
     risks: list[dict] = []
     breaches = [e for e in entities if e["type"] == "breach" and (e.get("data") or {}).get("ip") not in google_ip_set]
+    service_history = [e for e in breaches if (e.get("data") or {}).get("scope") == "public_service_breach_history"]
+    breaches = [e for e in breaches if (e.get("data") or {}).get("scope") != "public_service_breach_history"]
+    if service_history:
+        risks.append({
+            "severity": "info",
+            "category": "Public Service Breach History",
+            "detail": f"{len(service_history)} public service incident(s) reported; this does not establish individual exposure.",
+        })
     if google_ips:
         risks.append({
             "severity": "info",
@@ -329,7 +340,7 @@ def correlate_intelligence(db: Session, investigation: Investigation, context: d
         risks.append({
             "severity": "high",
             "category": "Breach Exposure",
-            "detail": f"{len(breaches)} breach/infostealer exposure(s) observed ({', '.join(b['value'] for b in breaches[:4])}).",
+            "detail": f"{len(breaches)} provider-reported exposure record(s) ({', '.join(b['value'] for b in breaches[:4])}).",
         })
     threats = [e for e in entities if e["type"] == "threat_indicator"]
     if threats:
@@ -617,22 +628,20 @@ def build_app_matrix(
         if account_observations:
             values = [o["confidence"] for o in account_observations]
             mean_confidence = sum(values) / len(values)
-            independent_sources = max(o["source_count"] for o in account_observations)
-            # A small corroboration uplift is capped; source_count is already
-            # deduplicated by the evidence/entity pipeline and never overrides low-quality matches.
-            corroboration = min(0.06, max(0, independent_sources - 1) * 0.02)
-            row["confidence"] = round(min(0.95, mean_confidence + corroboration), 3)
+            recorded_sources = max(o["source_count"] for o in account_observations)
+            # Collector IDs may share an upstream dataset; do not score them as independent.
+            row["confidence"] = round(min(0.95, mean_confidence), 3)
             stated_basis = next((o["basis"] for o in account_observations if o["basis"]), "")
             row["confidence_basis"] = (
                 f"Evidence-weighted from {len(account_observations)} account/listing observation(s); "
-                f"{independent_sources} independent collector source(s) reported by entity provenance. "
+                f"{recorded_sources} recorded collector source(s); independence was not established. "
                 "Catalog presence and breach exposure are not treated as proof of an active account."
                 + (f" Source basis: {stated_basis}" if stated_basis else "")
             )
-            row["verification"] = "corroborated_observation" if independent_sources > 1 else account_observations[0]["verification"]
+            row["verification"] = account_observations[0]["verification"]
             prob = probability_assessment(
                 row["confidence"],
-                source_count=independent_sources,
+                source_count=recorded_sources,
                 verification_status="directly_observed" if any(o["kind"] == "account_profile" for o in account_observations) else "inferred",
                 extra_factors=["Account presence is separate from app publisher ownership."],
             )
@@ -707,7 +716,8 @@ def generate_hypotheses(db: Session, investigation: Investigation, context: dict
     specs: list[dict] = []
     ips = [e for e in entities if e["type"] == "ip"]
     subdomains = [e for e in entities if e["type"] == "subdomain"]
-    breaches = [e for e in entities if e["type"] == "breach"]
+    breaches = [e for e in entities if e["type"] == "breach"
+                and (e.get("data") or {}).get("scope") != "public_service_breach_history"]
     profiles = [e for e in entities if e["type"] == "social_profile"]
     threats = [e for e in entities if e["type"] == "threat_indicator"]
 

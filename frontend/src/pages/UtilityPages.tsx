@@ -10,6 +10,8 @@ import {
   fetchGuestSummary, Investigation, logoutSession,
 } from '../lib/api'
 import { getApiBase, getPlatformKind, getServerConfig } from '../lib/platform'
+import { usesTermuxConnection } from '../lib/termux'
+import { TermuxBackendUpdate } from '../components/TermuxSetup'
 import { useAuth } from '../store/auth'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -321,6 +323,7 @@ export function SettingsPage() {
         </Badge>
       </div>
       <ServerConnectionPanel onChanged={() => setServerVersion((v) => v + 1)} />
+      {usesTermuxConnection() && <TermuxBackendUpdate />}
     </Card>
 
     <RuntimeDiagnostics />

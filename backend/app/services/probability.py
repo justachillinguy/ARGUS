@@ -5,11 +5,11 @@ from typing import Any
 
 
 PROBABILITY_TIERS = (
-    (0.90, "confirmed", "Very High / Confirmed"),
+    (0.90, "confirmed", "Very high heuristic score"),
     (0.75, "high", "High Probability"),
     (0.50, "moderate", "Moderate / Probable"),
     (0.30, "low", "Low / Speculative"),
-    (0.00, "unlikely", "Unlikely / Contradicted"),
+    (0.00, "unlikely", "Very low heuristic score"),
 )
 
 
@@ -34,14 +34,14 @@ def probability_assessment(
     factors: list[str] = []
 
     if verification_status == "directly_observed":
-        factors.append("Directly observed from authoritative or primary public response")
+        factors.append("Marked directly observed by the collector; not independent verification")
     elif verification_status == "third_party_reported":
         factors.append("Reported by third-party OSINT feed")
     else:
         factors.append("Inferred via correlation / heuristic")
 
     if source_count >= 2:
-        factors.append(f"Corroborated across {source_count} collector sources")
+        factors.append(f"{source_count} recorded sources; their independence is not established")
     else:
         factors.append("Single collector observation")
 

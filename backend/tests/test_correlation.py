@@ -29,10 +29,28 @@ def test_entities_are_deduplicated_and_edges_are_evidence_linked():
         )
         added, evidence_count = persist_result(db, investigation.id, FakeCollector(), result)
         assert added == 1 and evidence_count == 1
+        assert db.query(Relationship).one().observation_count == 1
         persist_result(db, investigation.id, FakeCollector(), result)
         assert db.query(Entity).filter_by(investigation_id=investigation.id).count() == 2
         assert db.query(Relationship).filter_by(investigation_id=investigation.id).count() == 1
         evidence = db.query(Evidence).filter_by(investigation_id=investigation.id).first()
         assert len(evidence.evidence_hash) == 64
         assert json.loads(evidence.normalized_json)["a"] == "1.1.1.1"
+        edge = db.query(Relationship).one()
+        assert edge.observation_count == 1
+        assert json.loads(edge.evidence_ids_json) == [evidence.id]
+
+        db.add(Entity(investigation_id=investigation.id, entity_type="organization",
+                      value="example.com", normalized_value="example.com", label="Same label"))
+        db.flush()
+        ambiguous = CollectionResult(relationships=[
+            {"source": "example.com", "target": "1.1.1.1", "type": "ambiguous"}
+        ])
+        persist_result(db, investigation.id, FakeCollector(), ambiguous)
+        assert not db.query(Relationship).filter_by(relationship_type="ambiguous").count()
+        ambiguous.relationships[0]["source_type"] = "domain"
+        persist_result(db, investigation.id, FakeCollector(), ambiguous)
+        candidate = db.query(Relationship).filter_by(relationship_type="ambiguous").one()
+        assert candidate.source_entity_id == db.query(Entity).filter_by(entity_type="domain").one().id
+        assert candidate.is_inferred and candidate.verification_status == "inferred"
     Base.metadata.drop_all(engine)

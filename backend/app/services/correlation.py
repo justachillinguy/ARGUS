@@ -180,12 +180,26 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
     for record in all_entities:
         entity_map[(record.entity_type, record.normalized_value)] = record.id
 
+    candidates: dict[str, set[int]] = {}
+    for (_, normalized), entity_id in entity_map.items():
+        candidates.setdefault(normalized, set()).add(entity_id)
+
+    def endpoint(item: dict, side: str) -> int | None:
+        value = item.get(side)
+        if not isinstance(value, str):
+            return None
+        normalized = _normalize(value)
+        kind = item.get(f"{side}_type")
+        if isinstance(kind, str) and kind:
+            return entity_map.get((kind, normalized))
+        options = candidates.get(normalized, set())
+        return next(iter(options)) if len(options) == 1 else None
+
+    evidence_ids = list(dict.fromkeys(evidence_ids))
     seen_rels: dict[tuple[int, int, str], Relationship] = {}
     for item in result.relationships:
-        source_norm = _normalize(item["source"])
-        target_norm = _normalize(item["target"])
-        source_id = next((eid for (_kind, norm), eid in entity_map.items() if norm == source_norm), None)
-        target_id = next((eid for (_kind, norm), eid in entity_map.items() if norm == target_norm), None)
+        source_id = endpoint(item, "source")
+        target_id = endpoint(item, "target")
         if source_id is None or target_id is None or source_id == target_id:
             continue
         relationship_type = item.get("type", "related_to")
@@ -206,8 +220,9 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
                 confidence=float(item.get("confidence", 0.5)),
                 evidence_ids_json=json.dumps(evidence_ids),
                 collection_source=collector.module_id,
-                verification_status=item.get("verification_status", "directly_observed"),
-                is_inferred=bool(item.get("is_inferred", False)),
+                verification_status=("inferred" if not evidence_ids or item.get("is_inferred") else
+                                     item.get("verification_status", "directly_observed")),
+                is_inferred=bool(item.get("is_inferred") or not evidence_ids),
                 observation_count=1,
                 first_seen=now,
                 last_seen=now,
@@ -217,25 +232,19 @@ def persist_result(db: Session, investigation_id: int, collector, result) -> tup
         else:
             seen_rels[rel_key] = record
             record.last_seen = now
-            record.observation_count = (record.observation_count or 1) + 1
             record.confidence = max(record.confidence, float(item.get("confidence", 0.5)))
             try:
                 existing_ev_ids = json.loads(record.evidence_ids_json or "[]")
             except json.JSONDecodeError:
                 existing_ev_ids = []
-            merged_ids = list(dict.fromkeys([*existing_ev_ids, *evidence_ids]))
+            existing_ev_ids = existing_ev_ids if isinstance(existing_ev_ids, list) else []
+            prior_ids = {eid for eid in existing_ev_ids if type(eid) is int}
+            merged_ids = list(dict.fromkeys([*(eid for eid in existing_ev_ids if type(eid) is int), *evidence_ids]))
+            if not from_cache and set(evidence_ids) - prior_ids:
+                record.observation_count = (record.observation_count or 1) + 1
             record.evidence_ids_json = json.dumps(merged_ids)
 
-    # Link evidence to the best-matching entity discovered in this call (or primary entity)
-    if evidence_ids:
-        preferred_entity_id = next(iter(entity_map.values()), None)
-        primary = db.query(Entity).filter_by(investigation_id=investigation_id).order_by(Entity.id.asc()).first()
-        attach_id = preferred_entity_id or (primary.id if primary else None)
-        if attach_id:
-            for evidence_id in evidence_ids:
-                evidence_record = db.query(Evidence).filter_by(id=evidence_id).first()
-                if evidence_record and evidence_record.entity_id is None:
-                    evidence_record.entity_id = attach_id
-
+    # Observations without a typed entity binding belong to the case, not an
+    # arbitrary first entity. Explicit relationship provenance remains linked.
     db.commit()
     return added_entities, new_evidence_count if new_evidence_count else len(evidence_ids)

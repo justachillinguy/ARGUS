@@ -305,6 +305,12 @@ def test_graph_analytics_shortest_path_snapshots_reports_nl_and_plugins():
             cmp_res = client.get(f"/api/v1/collections/{col['id']}/compare", headers=admin_headers).json()
             assert any(s["value"] == "example.com" for s in cmp_res["shared_indicators"])
 
+            graph = client.get(f"/api/v1/investigations/{i1}/graph", headers=admin_headers).json()
+            candidates = [edge for edge in graph["edges"] if edge["data"].get("cross_match")]
+            assert candidates and all("confidence" not in edge["data"] for edge in candidates)
+            assert all(edge["data"]["verificationStatus"] == "inferred" for edge in candidates)
+            assert len({edge["id"] for edge in candidates}) == len(candidates)
+
             # NL Search
             nl = client.post("/api/v1/search/nl", headers=admin_headers, json={"query": "Show entities that appear in more than one investigation"}).json()
             assert nl["intent"] == "cross_investigation_overlap" and len(nl["results"]) >= 1
