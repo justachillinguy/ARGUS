@@ -31,6 +31,7 @@
 
 - **Windows x64:** [Download the current installer](https://github.com/an0nperson/ARGUS/releases/latest). It bundles the local backend. The v0.2.13 installer is unsigned; verify the checksum and read the release notes before installing.
 - **Android:** The same release offers the **Connected** APK. It needs the ARGUS engine running in **Termux** and is debug-signed. Follow the in-app setup guide and check the upgrade notes before replacing an older APK.
+- **Support development:** [Optional Bitcoin donations](#15-support-argus).
 - **Try the first-case challenge:** [Follow one graph link back to its source and tell us where you got stuck](https://github.com/an0nperson/ARGUS/issues/30).
 - **Help improve ARGUS:** [Report a bug or suggest an improvement](https://github.com/an0nperson/ARGUS/issues). Include your platform and version, but leave out real targets, credentials, and case data.
 
