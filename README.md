@@ -25,6 +25,16 @@
 
 ---
 
+## Get started
+
+**ARGUS helps you turn public evidence into a case you can explain.** Start with a domain or website you own or are authorized to research. Review the source behind a finding, then use the graph to follow relationships without confusing a possible match with a confirmed one.
+
+- **Windows x64:** [Download the current installer](https://github.com/an0nperson/ARGUS/releases/latest). It bundles the local backend. The v0.2.13 installer is unsigned; verify the checksum and read the release notes before installing.
+- **Android:** The same release offers the **Connected** APK. It needs the ARGUS engine running in **Termux** and is debug-signed. Follow the in-app setup guide and check the upgrade notes before replacing an older APK.
+- **Help improve ARGUS:** [Report a bug or suggest an improvement](https://github.com/an0nperson/ARGUS/issues). Include your platform and version, but leave out real targets, credentials, and case data.
+
+---
+
 ## Table of Contents
 
 1. [What is ARGUS?](#1-what-is-argus)
@@ -56,7 +66,7 @@ Most investigators start with dozens of browser tabs, spreadsheets, and disconne
 - **Experienced analyst?** Inspect raw collector evidence, review entity resolution candidates, trace shortest paths in Knowledge Graph 2.0, inspect competing hypotheses and contradictions, pivot across 38 registered collectors, and export portable 15-section intelligence dossiers.
 
 > [!NOTE]
-> **Truthfulness guarantee:** Every observation in ARGUS is stored with its source collector, timestamp, confidence score, and provenance. Direct public observations are strictly separated from heuristic inferences, hypotheses, and unverified external candidates.
+> **Evidence and uncertainty:** Follow source references to review observations. Inferences, hypotheses, and candidate matches are not verified facts. A confidence label is not a guarantee of accuracy.
 
 ---
 
@@ -122,7 +132,7 @@ Choose your platform below. Each installer creates an isolated Python virtual en
 ### Windows (PowerShell)
 
 ```powershell
-git clone https://github.com/justachillinguy/ARGUS.git
+git clone https://github.com/an0nperson/ARGUS.git
 cd ARGUS
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
@@ -139,7 +149,7 @@ python argus_cli.py start
 ### Linux & macOS
 
 ```bash
-git clone https://github.com/justachillinguy/ARGUS.git
+git clone https://github.com/an0nperson/ARGUS.git
 cd ARGUS
 bash install.sh
 ```
@@ -159,7 +169,7 @@ Install required Termux packages first (using Termux's native `python-cryptograp
 
 ```bash
 pkg install -y python python-cryptography nodejs-lts git
-git clone https://github.com/justachillinguy/ARGUS.git
+git clone https://github.com/an0nperson/ARGUS.git
 cd ARGUS
 bash install.sh
 argus
@@ -183,7 +193,7 @@ argus
 
 ### 4.5 Multi-Platform Apps (PWA, Android & Windows)
 
-Prebuilt installers for **Windows (`ARGUS-Setup-x64.exe`)** and **Android (`ARGUS-Android-v0.2.0-debug.apk`)** are published directly on [GitHub Releases](https://github.com/justachillinguy/ARGUS/releases).
+Get the current **Windows x64 installer** or **Connected Android APK** from [GitHub Releases](https://github.com/an0nperson/ARGUS/releases/latest). The release notes list the exact filenames, signing status, setup requirements, and checksums.
 
 ARGUS delivers one shared frontend (`frontend/src/`) and FastAPI contract across three platforms (see [docs/MULTIPLATFORM_ARCHITECTURE.md](docs/MULTIPLATFORM_ARCHITECTURE.md) for full architecture and build details):
 
